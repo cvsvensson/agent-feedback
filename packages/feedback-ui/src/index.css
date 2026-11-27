@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light dark;
+  --af-bg: var(--vscode-editor-background, #ffffff);
+  --af-surface: var(--vscode-sideBar-background, #f6f8fa);
+  --af-surface-elevated: var(--vscode-editorWidget-background, #ffffff);
+  --af-text: var(--vscode-editor-foreground, #1f2328);
+  --af-text-muted: var(--vscode-descriptionForeground, #656d76);
+  --af-border: var(--vscode-panel-border, #d0d7de);
+  --af-accent: var(--vscode-button-background, #0969da);
+  --af-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --af-status-open: #cf222e;
+  --af-status-clarification: #9a6700;
+  --af-status-addressed: #1a7f37;
+  --af-status-resolved: #656d76;
+  --af-font-sans: var(--vscode-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --af-font-mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --af-bg: var(--vscode-editor-background, #0d1117);
+    --af-surface: var(--vscode-sideBar-background, #161b22);
+    --af-surface-elevated: var(--vscode-editorWidget-background, #1c2128);
+    --af-text: var(--vscode-editor-foreground, #e6edf3);
+    --af-text-muted: var(--vscode-descriptionForeground, #8b949e);
+    --af-border: var(--vscode-panel-border, #30363d);
+    --af-accent: var(--vscode-button-background, #2f81f7);
+    --af-accent-fg: var(--vscode-button-foreground, #ffffff);
+    --af-status-open: #f85149;
+    --af-status-clarification: #d29922;
+    --af-status-addressed: #3fb950;
+    --af-status-resolved: #8b949e;
+  }
+}
+
+[data-theme="dark"] {
+  --af-bg: var(--vscode-editor-background, #0d1117);
+  --af-surface: var(--vscode-sideBar-background, #161b22);
+  --af-surface-elevated: var(--vscode-editorWidget-background, #1c2128);
+  --af-text: var(--vscode-editor-foreground, #e6edf3);
+  --af-text-muted: var(--vscode-descriptionForeground, #8b949e);
+  --af-border: var(--vscode-panel-border, #30363d);
+  --af-accent: var(--vscode-button-background, #2f81f7);
+  --af-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --af-status-open: #f85149;
+  --af-status-clarification: #d29922;
+  --af-status-addressed: #3fb950;
+  --af-status-resolved: #8b949e;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--af-bg);
+  color: var(--af-text);
+  font-family: var(--af-font-sans);
+}
+
+.af-stub {
+  padding: 24px;
+}
+
+.af-stub-title {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.af-stub-subtitle {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--af-text-muted);
+}

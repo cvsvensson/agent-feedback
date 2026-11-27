@@ -1,0 +1,18 @@
+# Rust / Cargo
+/target
+
+# Node / npm
+node_modules/
+packages/feedback-ui/dist
+packages/vscode-extension/dist
+packages/vscode-extension/bin
+*.vsix
+
+# AgentFeedback local runtime caches & locks
+.agent-feedback/.cache
+.agent-feedback/.locks
+.agent-feedback/**/*.tmp*
+
+# OS junk
+.DS_Store
+Thumbs.db

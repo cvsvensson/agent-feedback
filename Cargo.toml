@@ -1,0 +1,88 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/*",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal workspace crates
+feedback-domain = { path = "crates/feedback-domain" }
+feedback-store = { path = "crates/feedback-store" }
+feedback-git = { path = "crates/feedback-git" }
+feedback-resolvers = { path = "crates/feedback-resolvers" }
+feedback-app = { path = "crates/feedback-app" }
+feedback-mcp = { path = "crates/feedback-mcp" }
+feedback-server = { path = "crates/feedback-server" }
+
+# Serialization & Schema
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
+ts-rs = { version = "12.0", features = ["chrono-impl", "uuid-impl", "serde-compat"] }
+toml = "1.2"
+
+# Primitives & Crypto
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.23"
+thiserror = "2"
+anyhow = "1"
+
+# Async, HTTP & WebSocket
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws", "macros", "json"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["cors", "fs", "trace"] }
+futures = "0.3"
+futures-util = "0.3"
+async-trait = "0.1"
+tokio-stream = "0.1"
+
+# Embedded UI & Compression
+rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+flate2 = "1"
+mime_guess = "2"
+
+# Storage, Locks & Filesystem
+fd-lock = "4"
+tempfile = "3"
+notify = "9"
+ignore = "0.4"
+walkdir = "2"
+lru = "0.19"
+parking_lot = "0.13"
+rand = "0.10"
+
+# Parsing, Resolvers & Images
+pulldown-cmark = "0.13"
+typst-syntax = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+resvg = "0.50"
+unicode-normalization = "0.1"
+regex = "1"
+lopdf = "0.47"
+
+# MCP
+rmcp = { version = "3.12", features = ["server", "transport-io", "macros"] }
+
+# CLI & Diagnostics
+clap = { version = "4", features = ["derive", "env"] }
+open = "5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Test & Dev
+assert_cmd = "2"
+predicates = "3"
+pretty_assertions = "1"
+tokio-tungstenite = "0.30"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+proptest = "1"

@@ -1,0 +1,36 @@
+\documentclass{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{graphicx}
+
+\title{AgentFeedback Deterministic Anchoring}
+\author{Verification Fixture}
+\date{}
+
+\begin{document}
+\section{Introduction}
+
+AgentFeedback anchors review comments deterministically across compiled artifacts.
+Instead of storing fragile line offsets alone, each anchor preserves both a structural selector and a normalized context quote.
+
+This allows humans and AI agents to inspect code, Markdown, and PDFs side by side while tracking resolution state cleanly.
+
+\subsection{Methodology}
+
+Each anchor separates the target artifact from its internal selector.
+When a PDF is recompiled, text spans are re-anchored using NFKC normalization and prefix/suffix bookends.
+
+Visual selections additionally record a content-addressed PNG crop alongside normalized viewport coordinates in big points.
+
+\begin{figure}[htbp]
+  \centering
+  \fbox{\parbox{0.75\textwidth}{\centering Throughput Bar Chart Placeholder}}
+  \caption{Throughput across batch sizes}
+  \label{fig:throughput}
+\end{figure}
+
+\subsection{Verification Loop}
+
+Agents transition open threads to addressed with a concise summary and artifact digest.
+Human reviewers then inspect the updated diff or PDF before approving resolution.
+
+\end{document}

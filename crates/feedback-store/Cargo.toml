@@ -1,0 +1,25 @@
+[package]
+name = "feedback-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+fd-lock.workspace = true
+feedback-domain.workspace = true
+flate2.workspace = true
+hex.workspace = true
+image.workspace = true
+rand.workspace = true
+resvg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+pretty_assertions.workspace = true

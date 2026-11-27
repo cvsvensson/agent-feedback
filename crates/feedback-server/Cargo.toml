@@ -1,0 +1,35 @@
+[package]
+name = "feedback-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+embed-ui = ["dep:rust-embed"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+feedback-app.workspace = true
+feedback-domain.workspace = true
+futures.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+mime_guess.workspace = true
+rand.workspace = true
+rust-embed = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+tokio-tungstenite.workspace = true

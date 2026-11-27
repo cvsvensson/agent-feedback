@@ -1,0 +1,46 @@
+{
+  "name": "agent-feedback-vscode",
+  "displayName": "AgentFeedback",
+  "description": "Editor-independent anchored review threads for code, diffs, Markdown, PDFs, and images.",
+  "version": "0.1.0",
+  "publisher": "agent-feedback",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentFeedback.openStudio",
+        "title": "AgentFeedback: Open Review Studio"
+      }
+    ],
+    "configuration": {
+      "title": "AgentFeedback",
+      "properties": {
+        "agentFeedback.binaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the agent-feedback binary."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.25.3",
+    "typescript": "^5.8.0"
+  }
+}
