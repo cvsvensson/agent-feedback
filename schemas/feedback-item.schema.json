@@ -1,0 +1,1202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FeedbackItem",
+  "description": "Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.",
+  "type": "object",
+  "properties": {
+    "addressed": {
+      "description": "Present iff status == Addressed (full history preserved in `messages`).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AddressedInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "anchor": {
+      "$ref": "#/$defs/ArtifactAnchor"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_by": {
+      "$ref": "#/$defs/Author"
+    },
+    "deleted_at": {
+      "description": "Soft-delete tombstone so offline `import` bundles never resurrect deleted items.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "id": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "messages": {
+      "description": "Non-empty, ordered chronologically.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ThreadMessage"
+      }
+    },
+    "resolved": {
+      "description": "Present iff status == Resolved (full history preserved in `messages`).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResolvedInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "severity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Severity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source_hints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SourceHint"
+      }
+    },
+    "status": {
+      "$ref": "#/$defs/FeedbackStatus"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "status",
+    "anchor",
+    "created_by",
+    "created_at",
+    "updated_at",
+    "messages"
+  ],
+  "$defs": {
+    "AddressedInfo": {
+      "description": "Metadata recorded when an actor marks a thread as `Addressed`.",
+      "type": "object",
+      "properties": {
+        "addressed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "addressed_by": {
+          "$ref": "#/$defs/Author"
+        },
+        "artifact_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit_oid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files_touched": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SafeRelativePath"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary",
+        "addressed_by",
+        "addressed_at"
+      ]
+    },
+    "AnchorSelector": {
+      "description": "Where inside an artifact a feedback thread is anchored (`DESIGN.md §3.3`).",
+      "oneOf": [
+        {
+          "description": "Whole-file or whole-diff-entry comment.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "whole_artifact"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Source code, plain text, or raw Markdown line/column span.",
+          "type": "object",
+          "properties": {
+            "heading_or_symbol_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "text_range"
+            },
+            "lines": {
+              "$ref": "#/$defs/LineSpan"
+            },
+            "quote": {
+              "$ref": "#/$defs/TextQuote"
+            }
+          },
+          "required": [
+            "kind",
+            "lines",
+            "quote"
+          ]
+        },
+        {
+          "description": "Local Git diff line(s), side-by-side span, or unified hunk range.",
+          "type": "object",
+          "properties": {
+            "hunk_header": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "diff_range"
+            },
+            "new_lines": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineSpan"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "old_lines": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineSpan"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "quote": {
+              "$ref": "#/$defs/TextQuote"
+            },
+            "side": {
+              "$ref": "#/$defs/DiffSide"
+            }
+          },
+          "required": [
+            "kind",
+            "side",
+            "quote"
+          ]
+        },
+        {
+          "description": "Rendered Markdown block/selection synced with raw `.md` lines via AST `data-source-line`.",
+          "type": "object",
+          "properties": {
+            "block_kind": {
+              "$ref": "#/$defs/MarkdownBlockKind"
+            },
+            "block_ordinal": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "heading_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "markdown_block"
+            },
+            "quote": {
+              "$ref": "#/$defs/TextQuote"
+            },
+            "source_lines": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineSpan"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "heading_path",
+            "block_kind",
+            "block_ordinal",
+            "quote"
+          ]
+        },
+        {
+          "description": "Single-page or multi-page selectable PDF text highlight.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pdf_text"
+            },
+            "outline_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "quote": {
+              "$ref": "#/$defs/TextQuote"
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PdfPageHighlight"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "segments",
+            "quote"
+          ]
+        },
+        {
+          "description": "Unified 2D pin or bounding box across PDF pages, raster images, SVGs, and image diffs.",
+          "type": "object",
+          "properties": {
+            "context_snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlobRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "diff_side": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DiffSide"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "geometry": {
+              "$ref": "#/$defs/Geometry2D"
+            },
+            "kind": {
+              "type": "string",
+              "const": "spatial_region"
+            },
+            "nearby_text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outline_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "page": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlobRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "viewport": {
+              "$ref": "#/$defs/ViewportInfo"
+            }
+          },
+          "required": [
+            "kind",
+            "geometry",
+            "viewport"
+          ]
+        }
+      ]
+    },
+    "ArtifactAnchor": {
+      "description": "Factored immutable artifact anchor stored in `.agent-feedback/threads/<uuid>.json`.",
+      "type": "object",
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/AnchorSelector"
+        },
+        "target": {
+          "$ref": "#/$defs/ArtifactTarget"
+        }
+      },
+      "required": [
+        "target",
+        "selector"
+      ]
+    },
+    "ArtifactTarget": {
+      "description": "What artifact is being reviewed (`DESIGN.md §3.3`).",
+      "oneOf": [
+        {
+          "description": "Any file inside the workspace (code, text, Markdown, compiled PDF, image, SVG).",
+          "type": "object",
+          "properties": {
+            "git_head_oid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "workspace_file"
+            },
+            "media_type": {
+              "$ref": "#/$defs/MediaType"
+            },
+            "path": {
+              "$ref": "#/$defs/SafeRelativePath"
+            },
+            "sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256Hex"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "media_type"
+          ]
+        },
+        {
+          "description": "A file entry inside a local Git diff (working tree, staged, or commit range).",
+          "type": "object",
+          "properties": {
+            "basis": {
+              "$ref": "#/$defs/DiffBasis"
+            },
+            "change_kind": {
+              "$ref": "#/$defs/DiffChangeKind"
+            },
+            "kind": {
+              "type": "string",
+              "const": "git_diff_entry"
+            },
+            "media_type": {
+              "$ref": "#/$defs/MediaType"
+            },
+            "new_blob_oid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "new_path": {
+              "$ref": "#/$defs/SafeRelativePath"
+            },
+            "new_sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256Hex"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "old_blob_oid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "old_path": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SafeRelativePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "new_path",
+            "change_kind",
+            "basis",
+            "media_type"
+          ]
+        },
+        {
+          "description": "Standalone reference PDF or image outside repository source control.",
+          "type": "object",
+          "properties": {
+            "display_name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "external_artifact"
+            },
+            "media_type": {
+              "$ref": "#/$defs/MediaType"
+            },
+            "original_path_hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sha256": {
+              "$ref": "#/$defs/Sha256Hex"
+            }
+          },
+          "required": [
+            "kind",
+            "display_name",
+            "media_type",
+            "sha256"
+          ]
+        }
+      ]
+    },
+    "Author": {
+      "description": "Thread/message actor (`Human` vs `Agent`).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "human"
+            },
+            "name": {
+              "type": "string"
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HumanRole"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      ]
+    },
+    "BlobRef": {
+      "description": "Reference to a content-addressed binary blob (e.g., `.agent-feedback/blobs/<sha256>.png`).",
+      "type": "object",
+      "properties": {
+        "byte_size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "sha256",
+        "media_type",
+        "width",
+        "height",
+        "byte_size"
+      ]
+    },
+    "DiffBasis": {
+      "description": "Comparison basis for a Git diff review target.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working_tree_vs_index"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "head_oid": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "working_tree_vs_head"
+            }
+          },
+          "required": [
+            "kind",
+            "head_oid"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "head_oid": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "staged_vs_head"
+            }
+          },
+          "required": [
+            "kind",
+            "head_oid"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "base_oid": {
+              "type": "string"
+            },
+            "base_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "head_oid": {
+              "type": "string"
+            },
+            "head_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "commit_range"
+            }
+          },
+          "required": [
+            "kind",
+            "base_oid",
+            "head_oid"
+          ]
+        }
+      ]
+    },
+    "DiffChangeKind": {
+      "description": "File change classification inside a Git diff entry.",
+      "type": "string",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed",
+        "copied"
+      ]
+    },
+    "DiffSide": {
+      "description": "Side of a Git diff addressed by a `DiffRange` or image-diff `SpatialRegion` selector.",
+      "type": "string",
+      "enum": [
+        "old",
+        "new",
+        "context",
+        "hunk"
+      ]
+    },
+    "FeedbackStatus": {
+      "description": "4-state verification lifecycle (`DESIGN.md §3.2, §3.4`).",
+      "type": "string",
+      "enum": [
+        "open",
+        "needs_clarification",
+        "addressed",
+        "resolved"
+      ]
+    },
+    "Geometry2D": {
+      "description": "2D pin or rectangular region in `[0.0, 1.0]` visual coordinates.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            },
+            "x": {
+              "type": "number",
+              "format": "double"
+            },
+            "y": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "rect"
+            },
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "x": {
+              "type": "number",
+              "format": "double"
+            },
+            "y": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y",
+            "w",
+            "h"
+          ]
+        }
+      ]
+    },
+    "HumanRole": {
+      "description": "Role of a human participant in a collaborative review.",
+      "type": "string",
+      "enum": [
+        "author",
+        "collaborator"
+      ]
+    },
+    "LineSpan": {
+      "description": "1-based inclusive line span with optional 0-based UTF-16 code-unit columns.",
+      "type": "object",
+      "properties": {
+        "end_col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start_col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start_line",
+        "end_line"
+      ]
+    },
+    "MarkdownBlockKind": {
+      "description": "Semantic block category for rendered Markdown AST anchoring.",
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "heading",
+        "list_item",
+        "code_block",
+        "blockquote",
+        "table",
+        "math_block",
+        "thematic_break",
+        "other"
+      ]
+    },
+    "MediaType": {
+      "description": "Artifact media classification used by viewers, resolvers, and anchor validation.",
+      "type": "string",
+      "enum": [
+        "text",
+        "markdown",
+        "pdf",
+        "raster_image",
+        "svg"
+      ]
+    },
+    "MessageId": {
+      "description": "Canonical identifier for a message inside a feedback thread (lowercase hyphenated UUID v4).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "MessageKind": {
+      "description": "Event kind carried inside a `ThreadMessage`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "comment"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clarification_requested"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "question"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "info": {
+              "$ref": "#/$defs/AddressedInfo"
+            },
+            "kind": {
+              "type": "string",
+              "const": "addressed"
+            }
+          },
+          "required": [
+            "kind",
+            "info"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "info": {
+              "$ref": "#/$defs/ResolvedInfo"
+            },
+            "kind": {
+              "type": "string",
+              "const": "resolved"
+            }
+          },
+          "required": [
+            "kind",
+            "info"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reopened"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "NormRect": {
+      "description": "Normalized rectangle in `[0.0, 1.0]` visual top-left coordinates.",
+      "type": "object",
+      "properties": {
+        "h": {
+          "type": "number",
+          "format": "double"
+        },
+        "w": {
+          "type": "number",
+          "format": "double"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    "PdfPageHighlight": {
+      "description": "Highlight rectangles on a single 1-based PDF page.",
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "rects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NormRect"
+          }
+        },
+        "viewport": {
+          "$ref": "#/$defs/ViewportInfo"
+        }
+      },
+      "required": [
+        "page",
+        "viewport",
+        "rects"
+      ]
+    },
+    "ResolutionDisposition": {
+      "description": "Disposition chosen when resolving a feedback thread.",
+      "type": "string",
+      "enum": [
+        "fixed",
+        "wont_fix",
+        "obsolete",
+        "duplicate"
+      ]
+    },
+    "ResolvedInfo": {
+      "description": "Metadata recorded when a human (or explicitly permitted agent) resolves a thread.",
+      "type": "object",
+      "properties": {
+        "disposition": {
+          "$ref": "#/$defs/ResolutionDisposition"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolved_by": {
+          "$ref": "#/$defs/Author"
+        }
+      },
+      "required": [
+        "disposition",
+        "resolved_by",
+        "resolved_at"
+      ]
+    },
+    "SafeRelativePath": {
+      "description": "Strictly validated lexical workspace-relative POSIX path (`/` separators, no traversal).\n\nFilesystem symlink canonicalization lives in Layer 2 (`feedback-app`); Layer 0 remains pure.",
+      "type": "string"
+    },
+    "Severity": {
+      "description": "Optional review severity tag.",
+      "type": "string",
+      "enum": [
+        "blocking",
+        "major",
+        "minor",
+        "nit",
+        "question"
+      ]
+    },
+    "Sha256Hex": {
+      "description": "Validated 64-character lowercase hexadecimal SHA-256 digest.",
+      "type": "string"
+    },
+    "SourceConfidence": {
+      "description": "Confidence tier of a source-tracing hint (`DESIGN.md §5`).",
+      "type": "string",
+      "enum": [
+        "deterministic",
+        "high",
+        "heuristic"
+      ]
+    },
+    "SourceHint": {
+      "description": "Inverse-search link from a rendered artifact (PDF/Markdown) back to source file lines.",
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/SourceConfidence"
+        },
+        "lines": {
+          "$ref": "#/$defs/LineSpan"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/SafeRelativePath"
+        },
+        "resolver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "lines",
+        "confidence",
+        "resolver"
+      ]
+    },
+    "TextQuote": {
+      "description": "Immutable text quote and surrounding context used for drift detection and re-anchoring.",
+      "type": "object",
+      "properties": {
+        "exact": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string",
+          "default": ""
+        },
+        "suffix": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "exact"
+      ]
+    },
+    "ThreadId": {
+      "description": "Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ThreadMessage": {
+      "description": "Immutable chronological entry in a feedback thread's message log.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/Author"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "kind": {
+          "$ref": "#/$defs/MessageKind"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "created_at",
+        "kind"
+      ]
+    },
+    "ViewportInfo": {
+      "description": "Rendered page/canvas viewport metadata (points for PDFs, pixels for raster/SVG images).",
+      "type": "object",
+      "properties": {
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "rotation_deg": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "view_box": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "width": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "rotation_deg"
+      ]
+    }
+  }
+}
