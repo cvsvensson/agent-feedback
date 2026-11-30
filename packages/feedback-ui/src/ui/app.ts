@@ -1,71 +1,55 @@
 import type {
+  ArtifactTarget,
   DraftAnchorInput,
   FeedbackTransport,
-  Severity,
   ThreadId,
   ViewerInstance,
   ViewerProps,
   ViewerRegistry,
 } from "@agent-feedback/protocol";
 import {
+  type DocumentServerInfo,
+  type DocumentViewerState,
+  DocumentViewerStore,
+  getTargetKey,
   getTargetPath,
-  type StatusFilter,
-  type StudioServerInfo,
-  type StudioState,
-  StudioStore,
-  type ThemePreference,
 } from "../core/store.js";
 import { createIcon } from "../icons.js";
+import type { VsCodeWebviewTransport } from "../transports/vscode-webview.js";
 import { createDefaultViewerRegistry } from "../viewers/registry.js";
 import type { ExtendedViewerCallbacks } from "../viewers/inline-widgets.js";
 import { clearChildren, el } from "./dom.js";
-import { driftLabel, driftSlug } from "./format.js";
-import { createInspectorView } from "./inspector.js";
-import { createSidebarView } from "./sidebar.js";
 
 export interface MountAppOptions {
   transport: FeedbackTransport;
   registry?: ViewerRegistry;
-  serverInfo?: StudioServerInfo;
+  serverInfo?: DocumentServerInfo;
+  initialTarget?: ArtifactTarget | string | null;
   initialTargetPath?: string | null;
   isDemo?: boolean;
   startupError?: string | null;
 }
 
-export interface MountedStudio {
-  store: StudioStore;
+export interface MountedDocumentViewer {
+  store: DocumentViewerStore;
   destroy(): void;
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!target || !(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-    return true;
-  }
-  return target.isContentEditable;
-}
-
-function applyThemeAttribute(theme: ThemePreference): void {
-  if (typeof document === "undefined") return;
-  if (theme === "system") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", theme);
-  }
 }
 
 export function mountApp(
   container: HTMLElement,
   options?: MountAppOptions
-): MountedStudio | void {
+): MountedDocumentViewer | void {
   if (!options?.transport) {
     container.appendChild(
       el(
         "div",
-        { className: "af-studio-shell" },
-        el("header", { className: "af-header" }, el("h1", {}, "AgentFeedback Studio")),
-        el("main", { className: "af-main" }, el("p", {}, "Waiting for transport..."))
+        { className: "af-doc-shell" },
+        el(
+          "div",
+          { className: "af-stage-empty" },
+          el("h2", {}, "AgentFeedback"),
+          el("p", {}, "Waiting for transport...")
+        )
       )
     );
     return;
@@ -73,7 +57,7 @@ export function mountApp(
 
   const transport = options.transport;
   const registry = options.registry ?? createDefaultViewerRegistry();
-  const store = new StudioStore(transport, {
+  const store = new DocumentViewerStore(transport, {
     workspaceName: options.serverInfo?.workspace_name,
   });
 
@@ -81,154 +65,142 @@ export function mountApp(
     store.setWsConnected(true);
   }
 
-  applyThemeAttribute(store.getSnapshot().theme);
-
-  const sidebar = createSidebarView(store);
-  const inspector = createInspectorView(store);
-
-  // Topbar elements
-  const workspaceBadge = el("span", { className: "af-workspace-name" }, "Workspace");
-  const liveBadge = el("span", { className: "af-live-pill" });
-  const breadcrumbEl = el("span", { className: "af-breadcrumb af-mono" });
-  const driftBadge = el("span", { className: "af-drift-pill hidden" });
-
-  const filterBar = el("div", {
-    className: "af-filter-tabs",
-    role: "tablist",
-    "aria-label": "Feedback status filters",
-  });
-
-  const bulkResolveBtn = el(
-    "button",
-    {
-      type: "button",
-      className: "af-btn af-btn-approve af-btn-sm af-bulk-resolve-btn",
-      onClick: () => {
-        void store.bulkResolveAddressed("fixed");
-      },
+  // Top-right minimal floating pill ONLY
+  const filePickerSelect = el("select", {
+    className: "af-pill-file-select af-mono hidden",
+    "aria-label": "Select workspace file",
+    onChange: (e: Event) => {
+      const val = (e.target as HTMLSelectElement).value;
+      if (!val) return;
+      if (val.startsWith("diff:")) {
+        const diffPath = val.slice("diff:".length);
+        const diffEntry = store
+          .getSnapshot()
+          .diffs.find((d) => d.new_path === diffPath);
+        if (diffEntry) {
+          void store.openDiffEntry(diffEntry);
+        }
+      } else {
+        void store.openPath(val);
+      }
     },
-    createIcon("checkDouble", 14),
-    "Resolve All Addressed"
-  ) as HTMLButtonElement;
+  }) as HTMLSelectElement;
 
-  let editingAuthor = false;
-  const authorHost = el("div", { className: "af-author-control" });
-  const themeBtn = el("button", {
+  const openCountBtn = el("button", {
     type: "button",
-    className: "af-btn af-btn-ghost af-btn-sm af-theme-btn",
-    title: "Switch color theme (System / Dark / Light)",
+    className: "af-pill-open-btn",
+    title: "Jump to next open comment",
     onClick: () => {
-      const next = store.cycleTheme();
-      applyThemeAttribute(next);
+      void store.cycleOpenThread();
     },
   }) as HTMLButtonElement;
 
-  const topbar = el(
-    "header",
-    { className: "af-topbar" },
-    el(
-      "div",
-      { className: "af-topbar-left" },
-      el(
-        "div",
-        { className: "af-brand" },
-        createIcon("messageSquare", 16, "af-brand-icon"),
-        workspaceBadge,
-        liveBadge
-      ),
-      el("span", { className: "af-topbar-sep" }, "/"),
-      breadcrumbEl,
-      driftBadge
-    ),
-    el("div", { className: "af-topbar-center" }, filterBar, bulkResolveBtn),
-    el(
-      "div",
-      { className: "af-topbar-right" },
-      el(
-        "span",
-        {
-          className: "af-shortcut-hint",
-          title: "j/k: navigate threads, a: approve addressed, r: reply",
-        },
-        el("kbd", {}, "j/k"),
-        " nav · ",
-        el("kbd", {}, "a"),
-        " approve · ",
-        el("kbd", {}, "r"),
-        " reply"
-      ),
-      authorHost,
-      themeBtn
-    )
+  const resolvedCheckbox = el("input", {
+    type: "checkbox",
+    className: "af-pill-checkbox",
+    onChange: (e: Event) => {
+      store.setShowResolved((e.target as HTMLInputElement).checked);
+    },
+  }) as HTMLInputElement;
+
+  const resolvedTextEl = el("span", { className: "af-pill-resolved-text" });
+  const resolvedLabel = el(
+    "label",
+    { className: "af-pill-resolved-toggle" },
+    resolvedCheckbox,
+    resolvedTextEl
   );
 
-  const errorBanner = el("div", { className: "af-error-banner hidden", role: "alert" });
+  const floatingPill = el(
+    "div",
+    {
+      className: "af-floating-pill",
+      role: "region",
+      "aria-label": "Document feedback controls",
+    },
+    filePickerSelect,
+    openCountBtn,
+    resolvedLabel
+  );
+
+  const errorBanner = el("div", {
+    className: "af-error-banner hidden",
+    role: "alert",
+  });
   const viewerStage = el("div", { className: "af-viewer-stage" });
-
-  const centerPane = el(
-    "main",
-    { className: "af-stage" },
-    errorBanner,
-    viewerStage
-  );
 
   const shell = el(
     "div",
-    { className: "af-studio-shell" },
-    topbar,
-    el("div", { className: "af-workspace" }, sidebar.element, centerPane, inspector.element)
+    { className: "af-doc-shell" },
+    errorBanner,
+    floatingPill,
+    viewerStage
   );
 
   clearChildren(container);
   container.appendChild(shell);
 
-  // Polymorphic viewer mount state
   let mountedInstance: ViewerInstance | null = null;
   let mountedDescriptorId: string | null = null;
   let viewerMountSeq = 0;
 
   const viewerCallbacks: ExtendedViewerCallbacks = {
     onSelectThread(threadId: ThreadId | null) {
-      void store.selectThread(threadId, { openFile: false, scroll: false });
+      void store.selectThread(threadId, { scroll: false });
     },
     onStartDraftAnchor(draft) {
       store.setDraftAnchor(draft);
     },
+    onCancelDraft() {
+      store.setDraftAnchor(null);
+    },
+    async onSubmitDraft(draft, body) {
+      await store.createThread(draft, body);
+    },
     async onReplyThread(threadId, body) {
       await store.replyThread(threadId, body);
     },
-    async onResolveThread(threadId) {
-      const detail = store.getSnapshot().detailsById.get(threadId);
-      if (detail?.item.status === "addressed") {
-        await store.approveAndAdvance(threadId);
+    async onResolveThread(threadId, reply) {
+      await store.resolveThread(threadId, reply);
+    },
+    async onReopenThread(threadId, reply) {
+      await store.reopenThread(threadId, reply);
+    },
+    async onDeleteThread(threadId) {
+      await store.deleteThread(threadId);
+    },
+    onNavigateSourceHint(hint) {
+      if (
+        transport.kind === "vscode" &&
+        "openSourceHint" in transport &&
+        typeof (transport as VsCodeWebviewTransport).openSourceHint === "function"
+      ) {
+        (transport as VsCodeWebviewTransport).openSourceHint(hint);
       } else {
-        await store.resolveThread(threadId, "fixed");
+        void store.openPath(hint.path, { line: hint.lines.start_line });
       }
-    },
-    async onReopenThread(threadId, reason) {
-      await store.reopenThread(threadId, reason);
-    },
-    async onSubmitDraft(draft, body, severity) {
-      await store.createThread(draft, body, severity);
     },
     onOpenFilePath(filePath) {
       void store.openPath(filePath);
     },
-    onNavigateSourceHint(hint) {
-      void store.openPath(hint.path, { line: hint.lines.start_line });
-    },
     resolveBlobUrl(sha256) {
       return transport.blobUrl(sha256);
     },
+    readBlobBytes: transport.readBlobBytes
+      ? (sha256) => transport.readBlobBytes!(sha256)
+      : undefined,
+    readArtifactBytes: transport.readArtifactBytes
+      ? (target) => transport.readArtifactBytes!(target)
+      : undefined,
   };
 
-  function buildViewerProps(state: StudioState): ViewerProps | null {
-    if (!state.selectedTarget || !state.activeContent) return null;
-    const path = getTargetPath(state.selectedTarget);
+  function buildViewerProps(state: DocumentViewerState): ViewerProps | null {
+    if (!state.target || !state.content) return null;
+    const path = getTargetPath(state.target);
     return {
-      target: state.selectedTarget,
-      content: state.activeContent,
-      threads: store.getActiveTargetThreads(),
+      target: state.target,
+      content: state.content,
+      threads: store.getVisibleTargetThreads(),
       selectedThreadId: state.selectedThreadId,
       readonly: state.capabilities.isReadOnly,
       viewMode: store.getViewerMode(path),
@@ -236,8 +208,8 @@ export function mountApp(
     };
   }
 
-  async function syncViewerStage(state: StudioState): Promise<void> {
-    if (!state.selectedTarget) {
+  async function syncViewerStage(state: DocumentViewerState): Promise<void> {
+    if (!state.target) {
       if (mountedInstance) {
         mountedInstance.destroy();
         mountedInstance = null;
@@ -248,31 +220,31 @@ export function mountApp(
         el(
           "div",
           { className: "af-stage-empty" },
-          createIcon("fileCode", 28, "af-stage-empty-icon"),
-          el("h2", {}, "Select a file or thread to begin reviewing"),
+          createIcon("messageSquare", 26),
+          el("h2", {}, "No document open"),
           el(
             "p",
             {},
             state.files.length > 0
-              ? "Choose any file from the left tree or press j to step through feedback threads."
-              : "No workspace files were found in this directory."
+              ? "Pick a file from the top-right selector to inspect and comment."
+              : "No reviewable files found in this workspace."
           )
         )
       );
       return;
     }
 
-    if (!state.activeContent) {
+    if (!state.content) {
       if (!mountedInstance) {
         clearChildren(viewerStage);
         viewerStage.appendChild(
-          el("div", { className: "af-stage-loading" }, "Loading artifact...")
+          el("div", { className: "af-stage-loading" }, "Loading document...")
         );
       }
       return;
     }
 
-    const descriptor = registry.resolve(state.selectedTarget);
+    const descriptor = registry.resolve(state.target);
     if (!descriptor) {
       if (mountedInstance) {
         mountedInstance.destroy();
@@ -285,11 +257,11 @@ export function mountApp(
           "div",
           { className: "af-stage-empty" },
           createIcon("alertCircle", 26),
-          el("h2", {}, "No viewer registered for this artifact"),
+          el("h2", {}, "Unsupported artifact"),
           el(
             "p",
             { className: "af-mono" },
-            `media_type=${state.selectedTarget.media_type} · kind=${state.selectedTarget.kind}`
+            `media_type=${state.target.media_type} · kind=${state.target.kind}`
           )
         )
       );
@@ -321,163 +293,65 @@ export function mountApp(
     mountedInstance = factory.mount(viewerStage, latestProps);
   }
 
-  function renderAuthorControl(state: StudioState): void {
-    clearChildren(authorHost);
-    if (editingAuthor) {
-      const input = el("input", {
-        type: "text",
-        className: "af-input af-author-input",
-        value: state.currentAuthor.name,
-        "aria-label": "Reviewer name",
-        onKeyDown: (e: KeyboardEvent) => {
-          if (e.key === "Enter") {
-            editingAuthor = false;
-            store.setAuthorName((e.target as HTMLInputElement).value);
-          } else if (e.key === "Escape") {
-            editingAuthor = false;
-            renderAuthorControl(store.getSnapshot());
-          }
-        },
-        onBlur: (e: FocusEvent) => {
-          editingAuthor = false;
-          store.setAuthorName((e.target as HTMLInputElement).value);
-        },
-      }) as HTMLInputElement;
-      input.value = state.currentAuthor.name;
-      authorHost.appendChild(input);
-      queueMicrotask(() => {
-        input.focus();
-        input.select();
-      });
-    } else {
-      authorHost.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-ghost af-btn-sm af-author-btn",
-            title: "Click to change your reviewer name",
-            onClick: () => {
-              editingAuthor = true;
-              renderAuthorControl(store.getSnapshot());
+  function renderFloatingPill(state: DocumentViewerState): void {
+    const showFilePicker =
+      transport.kind !== "vscode" &&
+      !state.hasExplicitInitialTarget &&
+      (state.files.length > 0 || state.diffs.length > 0);
+
+    if (showFilePicker) {
+      filePickerSelect.classList.remove("hidden");
+      clearChildren(filePickerSelect);
+      const activeKey =
+        state.target?.kind === "git_diff_entry"
+          ? `diff:${state.target.new_path}`
+          : getTargetPath(state.target) ?? "";
+
+      for (const file of state.files) {
+        const badge = file.open_count > 0 ? ` (${file.open_count})` : "";
+        filePickerSelect.appendChild(
+          el(
+            "option",
+            {
+              value: file.path,
+              selected: activeKey === file.path,
             },
-          },
-          createIcon("user", 13),
-          el("span", {}, state.currentAuthor.name)
-        )
-      );
+            `${file.path}${badge}`
+          )
+        );
+      }
+      if (state.diffs.length > 0) {
+        const group = el("optgroup", { label: "Git Diffs" });
+        for (const diff of state.diffs) {
+          const val = `diff:${diff.new_path}`;
+          group.appendChild(
+            el(
+              "option",
+              {
+                value: val,
+                selected: activeKey === val,
+              },
+              `${diff.new_path} (+${diff.additions}/-${diff.deletions})`
+            )
+          );
+        }
+        filePickerSelect.appendChild(group);
+      }
+      filePickerSelect.value = activeKey;
+    } else {
+      filePickerSelect.classList.add("hidden");
     }
+
+    const counts = store.getDocumentCounts();
+    openCountBtn.textContent = `${counts.open} open`;
+    openCountBtn.disabled = counts.open === 0;
+    openCountBtn.classList.toggle("is-nonzero", counts.open > 0);
+
+    resolvedCheckbox.checked = state.showResolved;
+    resolvedTextEl.textContent = `Show resolved (${counts.resolved})`;
   }
 
-  function renderTopbar(state: StudioState): void {
-    workspaceBadge.textContent = state.workspaceName;
-
-    clearChildren(liveBadge);
-    if (options?.isDemo) {
-      liveBadge.className = "af-live-pill af-live-demo";
-      liveBadge.appendChild(el("span", { className: "af-live-dot" }));
-      liveBadge.appendChild(document.createTextNode("Demo"));
-    } else if (state.wsConnected) {
-      liveBadge.className = "af-live-pill af-live-on";
-      liveBadge.appendChild(el("span", { className: "af-live-dot" }));
-      liveBadge.appendChild(document.createTextNode("Live"));
-    } else {
-      liveBadge.className = "af-live-pill af-live-off";
-      liveBadge.appendChild(el("span", { className: "af-live-dot" }));
-      liveBadge.appendChild(document.createTextNode("Syncing"));
-    }
-
-    const activePath = getTargetPath(state.selectedTarget);
-    breadcrumbEl.textContent = activePath ?? "No file open";
-
-    const selectedDetail = store.getSelectedThreadDetail();
-    const activeDrift =
-      selectedDetail &&
-      getTargetPath(selectedDetail.item.anchor.target) === activePath
-        ? selectedDetail.resolution?.status
-        : null;
-    if (activeDrift) {
-      driftBadge.textContent = driftLabel(activeDrift) ?? "";
-      driftBadge.className = `af-drift-pill af-drift-${driftSlug(activeDrift)}`;
-    } else {
-      driftBadge.className = "af-drift-pill hidden";
-      driftBadge.textContent = "";
-    }
-
-    const tabs: Array<{
-      id: StatusFilter;
-      label: string;
-      count: number;
-      highlight?: boolean;
-    }> = [
-      { id: "all", label: "All", count: state.counts.total },
-      { id: "open", label: "Open", count: state.counts.open },
-      {
-        id: "needs_clarification",
-        label: "Needs Clarification",
-        count: state.counts.needs_clarification,
-      },
-      {
-        id: "addressed",
-        label: "Addressed",
-        count: state.counts.addressed,
-        highlight: state.counts.addressed > 0,
-      },
-      { id: "resolved", label: "Resolved", count: state.counts.resolved },
-    ];
-
-    clearChildren(filterBar);
-    for (const tab of tabs) {
-      const active = state.statusFilter === tab.id;
-      filterBar.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            role: "tab",
-            "aria-selected": active ? "true" : "false",
-            className: `af-filter-tab ${active ? "is-active" : ""} ${tab.highlight ? "is-callout" : ""}`,
-            onClick: () => {
-              void store.setStatusFilter(tab.id);
-            },
-          },
-          el("span", {}, tab.label),
-          el("span", { className: "af-tab-count" }, tab.count)
-        )
-      );
-    }
-
-    bulkResolveBtn.disabled =
-      state.counts.addressed === 0 || state.capabilities.isReadOnly;
-    bulkResolveBtn.textContent =
-      state.counts.addressed > 0
-        ? `Resolve All Addressed (${state.counts.addressed})`
-        : "Resolve All Addressed";
-
-    if (!editingAuthor) {
-      renderAuthorControl(state);
-    }
-
-    clearChildren(themeBtn);
-    const themeIcon =
-      state.theme === "dark"
-        ? "moon"
-        : state.theme === "light"
-          ? "sun"
-          : "monitor";
-    themeBtn.appendChild(createIcon(themeIcon, 14));
-    themeBtn.appendChild(
-      document.createTextNode(
-        state.theme === "system"
-          ? "Auto"
-          : state.theme === "dark"
-            ? "Dark"
-            : "Light"
-      )
-    );
-  }
-
-  function renderErrorBanner(state: StudioState): void {
+  function renderErrorBanner(state: DocumentViewerState): void {
     const errText = options?.startupError ?? state.error;
     clearChildren(errorBanner);
     if (!errText) {
@@ -485,7 +359,7 @@ export function mountApp(
       return;
     }
     errorBanner.classList.remove("hidden");
-    errorBanner.appendChild(createIcon("alertCircle", 15));
+    errorBanner.appendChild(createIcon("alertCircle", 14));
     errorBanner.appendChild(el("span", { className: "af-error-text" }, errText));
     errorBanner.appendChild(
       el(
@@ -500,24 +374,21 @@ export function mountApp(
     );
   }
 
-  function renderAll(state: StudioState): void {
-    applyThemeAttribute(state.theme);
-    renderTopbar(state);
+  let lastTargetKey: string | null = null;
+  function renderAll(state: DocumentViewerState): void {
+    renderFloatingPill(state);
     renderErrorBanner(state);
-    sidebar.update(state);
-    inspector.update(state);
+    lastTargetKey = getTargetKey(state.target);
     void syncViewerStage(state);
   }
 
   const unsubscribeState = store.subscribe((state) => {
+    void lastTargetKey;
     renderAll(state);
   });
 
   const unsubscribeEffects = store.subscribeEffects((effect) => {
-    if (effect.kind === "focus_reply") {
-      inspector.focusReply();
-    } else if (effect.kind === "scroll_to_thread" && effect.threadId) {
-      // Allow viewer mount/update to complete before scrolling
+    if (effect.kind === "scroll_to_thread" && effect.threadId) {
       queueMicrotask(() => {
         mountedInstance?.scrollToThread?.(effect.threadId!);
       });
@@ -528,25 +399,15 @@ export function mountApp(
     }
   });
 
-  // Bubbled custom events from polymorphic viewers
+  // Fallback custom-event bridges for standalone mounted viewers
   const onSubmitDraft = (e: Event) => {
-    const ce = e as CustomEvent<{
-      draft: DraftAnchorInput;
-      body: string;
-      severity: Severity | null;
-    }>;
+    const ce = e as CustomEvent<{ draft: DraftAnchorInput; body: string }>;
     if (ce.detail) {
-      void store.createThread(ce.detail.draft, ce.detail.body, ce.detail.severity);
+      void store.createThread(ce.detail.draft, ce.detail.body);
     }
   };
   const onCancelDraft = () => {
     store.setDraftAnchor(null);
-  };
-  const onOpenFile = (e: Event) => {
-    const ce = e as CustomEvent<{ path: string }>;
-    if (ce.detail?.path) {
-      void store.openPath(ce.detail.path);
-    }
   };
   const onViewModeChange = (e: Event) => {
     const ce = e as CustomEvent<{ path: string; mode: string }>;
@@ -557,26 +418,17 @@ export function mountApp(
 
   viewerStage.addEventListener("af-submit-draft", onSubmitDraft);
   viewerStage.addEventListener("af-cancel-draft", onCancelDraft);
-  viewerStage.addEventListener("af-open-file", onOpenFile);
   viewerStage.addEventListener("af-view-mode-change", onViewModeChange);
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
-    const result = store.handleKeyShortcut(
-      e.key,
-      {
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        shiftKey: e.shiftKey,
-      },
-      isEditableElement(e.target)
-    );
-    if (result.handled) {
-      e.preventDefault();
-      if (result.action === "close_draft") {
+    if (e.key === "Escape") {
+      if (store.getSnapshot().draftAnchor) {
+        store.setDraftAnchor(null);
         viewerStage
           .querySelector(".af-viewer-shell")
           ?.dispatchEvent(new CustomEvent("af-clear-inline-draft"));
+      } else if (store.getSnapshot().selectedThreadId) {
+        void store.selectThread(null);
       }
     }
   };
@@ -584,11 +436,24 @@ export function mountApp(
     window.addEventListener("keydown", onWindowKeyDown);
   }
 
-  // Initial render + boot
+  let unsubVsCodeSelect: (() => void) | null = null;
+  if (
+    transport.kind === "vscode" &&
+    "onSelectThreadRequest" in transport &&
+    typeof (transport as VsCodeWebviewTransport).onSelectThreadRequest ===
+      "function"
+  ) {
+    unsubVsCodeSelect = (
+      transport as VsCodeWebviewTransport
+    ).onSelectThreadRequest((threadId) => {
+      void store.selectThread(threadId, { scroll: true });
+    });
+  }
+
   renderAll(store.getSnapshot());
   void store.boot({
-    initialTargetPath: options?.initialTargetPath,
-    serverInfo: options?.serverInfo,
+    initialTarget: options.initialTarget ?? options.initialTargetPath,
+    serverInfo: options.serverInfo,
   });
 
   return {
@@ -596,12 +461,12 @@ export function mountApp(
     destroy(): void {
       unsubscribeState();
       unsubscribeEffects();
+      unsubVsCodeSelect?.();
       if (typeof window !== "undefined") {
         window.removeEventListener("keydown", onWindowKeyDown);
       }
       viewerStage.removeEventListener("af-submit-draft", onSubmitDraft);
       viewerStage.removeEventListener("af-cancel-draft", onCancelDraft);
-      viewerStage.removeEventListener("af-open-file", onOpenFile);
       viewerStage.removeEventListener("af-view-mode-change", onViewModeChange);
       if (mountedInstance) {
         mountedInstance.destroy();

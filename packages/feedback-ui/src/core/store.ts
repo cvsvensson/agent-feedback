@@ -1,17 +1,13 @@
 import type {
   ArtifactContent,
   ArtifactTarget,
-  Author,
-  BulkResolveResponse,
+  AuthorKind,
   CreateFeedbackRequest,
   FeedbackDetail,
-  FeedbackStatus,
-  FeedbackSummary,
+  GitDiffFileSummary,
   HostEvent,
   MediaType,
-  ResolutionDisposition,
   SafeRelativePath,
-  Severity,
   StatusCounts,
   ThreadId,
   WorkspaceFileEntry,
@@ -23,10 +19,6 @@ import type {
   Unsubscribe,
 } from "@agent-feedback/protocol";
 import { TransportError } from "@agent-feedback/protocol";
-
-export type ThemePreference = "system" | "dark" | "light";
-export type StatusFilter = "all" | FeedbackStatus;
-export type SidebarTab = "files" | "threads";
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
@@ -47,7 +39,7 @@ export function createSafeStorageAdapter(): StorageAdapter {
           if (val !== null) return val;
         }
       } catch {
-        // Safari `file://` or restricted sandboxes throw SecurityError.
+        // Restricted sandbox / CSP frames may throw SecurityError.
       }
       return memory.get(key) ?? null;
     },
@@ -68,71 +60,37 @@ export function createSafeStorageAdapter(): StorageAdapter {
   };
 }
 
-export interface StudioServerInfo {
+export interface DocumentServerInfo {
+  workspace_root?: string;
   workspace_name?: string;
-  initial_target?: string | null;
+  initial_target?: string | ArtifactTarget | null;
   capabilities?: TransportCapabilities;
 }
 
-export interface KeyModifiers {
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-  altKey?: boolean;
-  shiftKey?: boolean;
-}
-
-export interface KeyShortcutResult {
-  handled: boolean;
-  action?:
-    | "close_draft"
-    | "next_thread"
-    | "prev_thread"
-    | "approve_and_advance"
-    | "focus_reply";
-  threadId?: ThreadId;
-  promise?: Promise<void>;
-}
-
-export interface StudioUiEffect {
-  kind: "scroll_to_thread" | "scroll_to_line" | "focus_reply";
+export interface DocumentUiEffect {
+  kind: "scroll_to_thread" | "scroll_to_line";
   threadId?: ThreadId;
   line?: number;
 }
 
-export interface StudioState {
+export interface DocumentViewerState {
   workspaceName: string;
   files: WorkspaceFileEntry[];
-  selectedTarget: ArtifactTarget | null;
-  activeContent: ArtifactContent | null;
-  summaries: FeedbackSummary[];
-  detailsById: Map<ThreadId, FeedbackDetail>;
-  counts: StatusCounts;
-  statusFilter: StatusFilter;
-  sidebarTab: SidebarTab;
-  fileSearch: string;
+  diffs: GitDiffFileSummary[];
+  target: ArtifactTarget | null;
+  content: ArtifactContent | null;
+  threadsById: Map<ThreadId, FeedbackDetail>;
+  showResolved: boolean;
   selectedThreadId: ThreadId | null;
   draftAnchor: DraftAnchorInput | null;
   draftBody: string;
-  draftSeverity: Severity | null;
   viewerModeByPath: Record<string, string>;
-  currentAuthor: Author;
-  theme: ThemePreference;
+  hasExplicitInitialTarget: boolean;
   capabilities: TransportCapabilities;
   loading: boolean;
   wsConnected: boolean;
   error: string | null;
 }
-
-const AUTHOR_STORAGE_KEY = "agent-feedback.authorName";
-const THEME_STORAGE_KEY = "agent-feedback.theme";
-
-const EMPTY_COUNTS: StatusCounts = {
-  open: 0,
-  needs_clarification: 0,
-  addressed: 0,
-  resolved: 0,
-  total: 0,
-};
 
 export function inferMediaTypeFromPath(filePath: string): MediaType {
   const lower = filePath.toLowerCase();
@@ -155,7 +113,8 @@ export function inferMediaTypeFromPath(filePath: string): MediaType {
     lower.endsWith(".jpg") ||
     lower.endsWith(".jpeg") ||
     lower.endsWith(".gif") ||
-    lower.endsWith(".webp")
+    lower.endsWith(".webp") ||
+    lower.endsWith(".bmp")
   ) {
     return "raster_image";
   }
@@ -168,13 +127,15 @@ export function getTargetKey(target: ArtifactTarget | null): string | null {
     case "workspace_file":
       return `file:${target.path}`;
     case "git_diff_entry":
-      return `diff:${target.new_path}`;
+      return `diff:${target.basis.kind}:${target.new_path}`;
     case "external_artifact":
       return `ext:${target.sha256}`;
   }
 }
 
-export function getTargetPath(target: ArtifactTarget | null): SafeRelativePath | null {
+export function getTargetPath(
+  target: ArtifactTarget | null
+): SafeRelativePath | null {
   if (!target) return null;
   switch (target.kind) {
     case "workspace_file":
@@ -204,82 +165,97 @@ export function targetMatchesAnyPath(
   }
 }
 
-export function summaryMatchesTarget(
-  summary: FeedbackSummary,
-  target: ArtifactTarget | null
+export function targetMatchesDetail(
+  activeTarget: ArtifactTarget | null,
+  detail: FeedbackDetail
 ): boolean {
-  if (!target) return false;
-  switch (target.kind) {
-    case "workspace_file":
-      return summary.target_path === target.path;
-    case "git_diff_entry":
-      return (
-        summary.target_path === target.new_path ||
-        summary.target_path === target.old_path
-      );
-    case "external_artifact":
-      return summary.target_summary.includes(target.display_name);
+  if (!activeTarget) return false;
+  const threadTarget = detail.item.anchor.target;
+
+  if (activeTarget.kind === "workspace_file") {
+    return (
+      threadTarget.kind === "workspace_file" &&
+      threadTarget.path === activeTarget.path
+    );
   }
+
+  if (activeTarget.kind === "git_diff_entry") {
+    if (threadTarget.kind !== "git_diff_entry") return false;
+    const samePath =
+      threadTarget.new_path === activeTarget.new_path ||
+      (threadTarget.old_path !== undefined &&
+        threadTarget.old_path !== null &&
+        threadTarget.old_path === activeTarget.new_path);
+    return samePath && threadTarget.basis.kind === activeTarget.basis.kind;
+  }
+
+  return (
+    threadTarget.kind === "external_artifact" &&
+    threadTarget.sha256 === activeTarget.sha256
+  );
 }
 
-export class StudioStore {
+function parseInitialTargetInput(
+  raw: string | ArtifactTarget | null | undefined,
+  files: readonly WorkspaceFileEntry[]
+): ArtifactTarget | null {
+  if (!raw) return null;
+  if (typeof raw !== "string") {
+    return raw;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as ArtifactTarget;
+      if (parsed && typeof parsed === "object" && "kind" in parsed) {
+        return parsed;
+      }
+    } catch {
+      // Treat as workspace path below.
+    }
+  }
+  const known = files.find((f) => f.path === trimmed);
+  return {
+    kind: "workspace_file",
+    path: trimmed,
+    media_type: known?.media_type ?? inferMediaTypeFromPath(trimmed),
+  };
+}
+
+export class DocumentViewerStore {
   private readonly transport: FeedbackTransport;
-  private readonly storage: StorageAdapter;
-  private readonly listeners = new Set<(state: StudioState) => void>();
-  private readonly effectListeners = new Set<(effect: StudioUiEffect) => void>();
+  private readonly listeners = new Set<(state: DocumentViewerState) => void>();
+  private readonly effectListeners = new Set<
+    (effect: DocumentUiEffect) => void
+  >();
   private unsubscribeHost: Unsubscribe | null = null;
   private refreshSeq = 0;
   private openSeq = 0;
   private disposed = false;
-  private state: StudioState;
+  private state: DocumentViewerState;
 
   constructor(
     transport: FeedbackTransport,
     options?: {
-      storage?: StorageAdapter;
       workspaceName?: string;
-      initialAuthorName?: string;
-      initialTheme?: ThemePreference;
+      showResolved?: boolean;
     }
   ) {
     this.transport = transport;
-    this.storage = options?.storage ?? createSafeStorageAdapter();
-
-    const storedAuthor = this.storage.getItem(AUTHOR_STORAGE_KEY);
-    const authorName =
-      options?.initialAuthorName?.trim() ||
-      storedAuthor?.trim() ||
-      "Reviewer";
-
-    const storedTheme = this.storage.getItem(THEME_STORAGE_KEY);
-    const theme: ThemePreference =
-      options?.initialTheme ??
-      (storedTheme === "dark" || storedTheme === "light" || storedTheme === "system"
-        ? storedTheme
-        : "system");
-
     this.state = {
       workspaceName: options?.workspaceName ?? "Workspace",
       files: [],
-      selectedTarget: null,
-      activeContent: null,
-      summaries: [],
-      detailsById: new Map(),
-      counts: { ...EMPTY_COUNTS },
-      statusFilter: "all",
-      sidebarTab: "files",
-      fileSearch: "",
+      diffs: [],
+      target: null,
+      content: null,
+      threadsById: new Map(),
+      showResolved: options?.showResolved ?? false,
       selectedThreadId: null,
       draftAnchor: null,
       draftBody: "",
-      draftSeverity: null,
       viewerModeByPath: {},
-      currentAuthor: {
-        kind: "human",
-        name: authorName,
-        role: "author",
-      },
-      theme,
+      hasExplicitInitialTarget: transport.kind === "vscode",
       capabilities: { ...transport.capabilities },
       loading: false,
       wsConnected: false,
@@ -287,31 +263,31 @@ export class StudioStore {
     };
   }
 
-  getSnapshot(): StudioState {
+  getSnapshot(): DocumentViewerState {
     return this.state;
   }
 
-  subscribe(listener: (state: StudioState) => void): Unsubscribe {
+  subscribe(listener: (state: DocumentViewerState) => void): Unsubscribe {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
   }
 
-  subscribeEffects(listener: (effect: StudioUiEffect) => void): Unsubscribe {
+  subscribeEffects(listener: (effect: DocumentUiEffect) => void): Unsubscribe {
     this.effectListeners.add(listener);
     return () => {
       this.effectListeners.delete(listener);
     };
   }
 
-  private emitEffect(effect: StudioUiEffect): void {
+  private emitEffect(effect: DocumentUiEffect): void {
     for (const listener of this.effectListeners) {
       listener(effect);
     }
   }
 
-  private setState(patch: Partial<StudioState>): void {
+  private setState(patch: Partial<DocumentViewerState>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) {
       listener(this.state);
@@ -340,37 +316,25 @@ export class StudioStore {
     this.setState({ error: message, loading: false });
   }
 
-  setAuthorName(name: string): void {
-    const trimmed = name.trim() || "Reviewer";
-    this.storage.setItem(AUTHOR_STORAGE_KEY, trimmed);
+  setShowResolved(show: boolean): void {
+    if (this.state.showResolved === show) return;
+    let nextSelected = this.state.selectedThreadId;
+    if (!show && nextSelected) {
+      const selected = this.state.threadsById.get(nextSelected);
+      if (selected && selected.item.status === "resolved") {
+        nextSelected = null;
+      }
+    }
     this.setState({
-      currentAuthor: {
-        ...this.state.currentAuthor,
-        kind: "human",
-        name: trimmed,
-      },
+      showResolved: show,
+      selectedThreadId: nextSelected,
     });
   }
 
-  setTheme(theme: ThemePreference): void {
-    this.storage.setItem(THEME_STORAGE_KEY, theme);
-    this.setState({ theme });
-  }
-
-  cycleTheme(): ThemePreference {
-    const order: ThemePreference[] = ["system", "dark", "light"];
-    const next =
-      order[(order.indexOf(this.state.theme) + 1) % order.length] ?? "system";
-    this.setTheme(next);
+  toggleShowResolved(): boolean {
+    const next = !this.state.showResolved;
+    this.setShowResolved(next);
     return next;
-  }
-
-  setSidebarTab(tab: SidebarTab): void {
-    this.setState({ sidebarTab: tab });
-  }
-
-  setFileSearch(search: string): void {
-    this.setState({ fileSearch: search });
   }
 
   setViewerMode(path: string, mode: string): void {
@@ -398,7 +362,7 @@ export class StudioStore {
     this.setState({
       draftAnchor: draft,
       draftBody: sameAnchor ? this.state.draftBody : "",
-      draftSeverity: sameAnchor ? this.state.draftSeverity : null,
+      selectedThreadId: draft ? null : this.state.selectedThreadId,
     });
   }
 
@@ -406,72 +370,49 @@ export class StudioStore {
     this.setState({ draftBody: body });
   }
 
-  setDraftSeverity(severity: Severity | null): void {
-    this.setState({ draftSeverity: severity });
-  }
-
-  getFilteredFiles(): WorkspaceFileEntry[] {
-    const q = this.state.fileSearch.trim().toLowerCase();
-    if (!q) return this.state.files;
-    return this.state.files.filter((f) => f.path.toLowerCase().includes(q));
-  }
-
-  getFilteredSummaries(): FeedbackSummary[] {
-    const q = this.state.fileSearch.trim().toLowerCase();
-    if (!q) return this.state.summaries;
-    return this.state.summaries.filter(
-      (s) =>
-        s.short_id.toLowerCase().includes(q) ||
-        s.target_summary.toLowerCase().includes(q) ||
-        (s.quote_excerpt?.toLowerCase().includes(q) ?? false) ||
-        (s.severity?.toLowerCase().includes(q) ?? false)
-    );
-  }
-
-  /**
-   * Returns hydrated `FeedbackDetail` records belonging to the currently open artifact.
-   * Respects `statusFilter` while always keeping `selectedThreadId` visible if it targets this file.
-   */
-  getActiveTargetThreads(): FeedbackDetail[] {
-    const target = this.state.selectedTarget;
-    if (!target) return [];
-    const targetKey = getTargetKey(target);
+  getAllTargetThreads(): FeedbackDetail[] {
+    const active = this.state.target;
+    if (!active) return [];
     const matches: FeedbackDetail[] = [];
-
-    for (const detail of this.state.detailsById.values()) {
-      if (getTargetKey(detail.item.anchor.target) !== targetKey) {
-        // Fallback match by workspace file path in case sha256/git_head_oid differs on target metadata.
-        const detailPath = getTargetPath(detail.item.anchor.target);
-        const activePath = getTargetPath(target);
-        if (!detailPath || !activePath || detailPath !== activePath) {
-          continue;
-        }
+    for (const detail of this.state.threadsById.values()) {
+      if (targetMatchesDetail(active, detail)) {
+        matches.push(detail);
       }
-      if (detail.item.deleted_at) continue;
-      if (
-        this.state.statusFilter !== "all" &&
-        detail.item.status !== this.state.statusFilter &&
-        detail.item.id !== this.state.selectedThreadId
-      ) {
-        continue;
-      }
-      matches.push(detail);
     }
-
-    matches.sort((a, b) =>
-      a.item.created_at.localeCompare(b.item.created_at)
-    );
+    matches.sort((a, b) => {
+      const timeCmp = a.item.created_at.localeCompare(b.item.created_at);
+      return timeCmp !== 0 ? timeCmp : a.item.id.localeCompare(b.item.id);
+    });
     return matches;
+  }
+
+  getVisibleTargetThreads(): FeedbackDetail[] {
+    const all = this.getAllTargetThreads();
+    if (this.state.showResolved) {
+      return all;
+    }
+    return all.filter((d) => d.item.status === "open");
+  }
+
+  getDocumentCounts(): StatusCounts {
+    const all = this.getAllTargetThreads();
+    let open = 0;
+    let resolved = 0;
+    for (const d of all) {
+      if (d.item.status === "open") open += 1;
+      else resolved += 1;
+    }
+    return { open, resolved, total: all.length };
   }
 
   getSelectedThreadDetail(): FeedbackDetail | null {
     if (!this.state.selectedThreadId) return null;
-    return this.state.detailsById.get(this.state.selectedThreadId) ?? null;
+    return this.state.threadsById.get(this.state.selectedThreadId) ?? null;
   }
 
   async boot(options?: {
-    initialTargetPath?: string | null;
-    serverInfo?: StudioServerInfo;
+    initialTarget?: ArtifactTarget | string | null;
+    serverInfo?: DocumentServerInfo;
   }): Promise<void> {
     if (this.unsubscribeHost) {
       this.unsubscribeHost();
@@ -489,21 +430,36 @@ export class StudioStore {
       });
     }
 
-    this.setState({ loading: true, error: null });
+    const rawInitial =
+      options?.initialTarget ?? options?.serverInfo?.initial_target ?? null;
+    const hasExplicitInitial =
+      this.transport.kind === "vscode" || Boolean(rawInitial);
+    this.setState({
+      hasExplicitInitialTarget: hasExplicitInitial,
+      loading: true,
+      error: null,
+    });
+
     try {
-      await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
+      // Only fetch file/diff catalog in standalone mode without an explicit target,
+      // or when non-vscode needs file type lookup.
+      if (!hasExplicitInitial) {
+        await this.refreshWorkspaceCatalog();
+      }
 
-      const preferredPath =
-        options?.initialTargetPath ?? options?.serverInfo?.initial_target ?? null;
-
-      if (preferredPath) {
-        await this.openPath(preferredPath);
-      } else if (!this.state.selectedTarget && this.state.files.length > 0) {
+      const resolvedTarget = parseInitialTargetInput(
+        rawInitial,
+        this.state.files
+      );
+      if (resolvedTarget) {
+        await this.selectTarget(resolvedTarget);
+      } else if (this.state.files.length > 0) {
         const firstActive =
-          this.state.files.find(
-            (f) => f.open_count > 0 || f.addressed_count > 0
-          ) ?? this.state.files[0]!;
+          this.state.files.find((f) => f.open_count > 0) ??
+          this.state.files[0]!;
         await this.openEntry(firstActive);
+      } else if (this.state.diffs.length > 0) {
+        await this.openDiffEntry(this.state.diffs[0]!);
       }
       this.setState({ loading: false });
     } catch (err) {
@@ -521,98 +477,93 @@ export class StudioStore {
     this.effectListeners.clear();
   }
 
-  async refreshFiles(): Promise<void> {
-    const files = await this.transport.listWorkspaceFiles();
-    this.setState({ files });
+  async refreshWorkspaceCatalog(): Promise<void> {
+    const [files, diffs] = await Promise.all([
+      this.transport.listWorkspaceFiles().catch(() => [] as WorkspaceFileEntry[]),
+      this.state.capabilities.supportsGitDiff
+        ? this.transport.listGitDiffs().catch(() => [] as GitDiffFileSummary[])
+        : Promise.resolve([] as GitDiffFileSummary[]),
+    ]);
+    if (!this.disposed) {
+      this.setState({ files, diffs });
+    }
   }
 
-  async refreshFeedbackList(): Promise<void> {
+  async refreshTargetThreads(): Promise<void> {
+    const target = this.state.target;
+    if (!target) return;
     const seq = ++this.refreshSeq;
-    const status =
-      this.state.statusFilter === "all"
-        ? undefined
-        : [this.state.statusFilter];
+
+    const path = getTargetPath(target);
     const response = await this.transport.listFeedback({
-      status,
+      path: path ?? undefined,
       limit: 500,
     });
-    if (seq !== this.refreshSeq || this.disposed) {
-      return;
+    if (seq !== this.refreshSeq || this.disposed) return;
+
+    const idsToLoad = new Set<ThreadId>();
+    for (const summary of response.items) {
+      if (!path) {
+        // External artifact fallback
+        if (
+          target.kind === "external_artifact" &&
+          summary.target_summary.includes(target.display_name)
+        ) {
+          idsToLoad.add(summary.id);
+        }
+      } else {
+        idsToLoad.add(summary.id);
+      }
     }
 
-    // Prune deleted threads from details cache if they vanished from unfiltered results
-    const nextDetails = new Map(this.state.detailsById);
-    if (this.state.statusFilter === "all") {
-      const liveIds = new Set(response.items.map((i) => i.id));
-      for (const id of nextDetails.keys()) {
-        if (!liveIds.has(id)) {
-          nextDetails.delete(id);
+    const nextMap = new Map<ThreadId, FeedbackDetail>();
+    if (idsToLoad.size > 0) {
+      const fetched = await Promise.all(
+        [...idsToLoad].map(async (id) => {
+          try {
+            return await this.transport.getFeedback(id);
+          } catch {
+            return null;
+          }
+        })
+      );
+      for (const detail of fetched) {
+        if (detail && targetMatchesDetail(target, detail)) {
+          nextMap.set(detail.item.id, detail);
         }
       }
+    }
+
+    if (seq !== this.refreshSeq || this.disposed) return;
+
+    let selectedId = this.state.selectedThreadId;
+    if (selectedId && !nextMap.has(selectedId)) {
+      selectedId = null;
     }
 
     this.setState({
-      summaries: response.items,
-      counts: response.counts,
-      detailsById: nextDetails,
+      threadsById: nextMap,
+      selectedThreadId: selectedId,
     });
-
-    await this.hydrateActiveTargetDetails();
-  }
-
-  private async hydrateActiveTargetDetails(): Promise<void> {
-    const target = this.state.selectedTarget;
-    if (!target) return;
-
-    const matchingSummaries = this.state.summaries.filter((s) =>
-      summaryMatchesTarget(s, target)
-    );
-    const idsToLoad = new Set<ThreadId>(matchingSummaries.map((s) => s.id));
-    if (this.state.selectedThreadId) {
-      idsToLoad.add(this.state.selectedThreadId);
-    }
-
-    if (idsToLoad.size === 0) return;
-
-    const nextDetails = new Map(this.state.detailsById);
-    const fetched = await Promise.all(
-      [...idsToLoad].map(async (id) => {
-        try {
-          return await this.transport.getFeedback(id);
-        } catch {
-          nextDetails.delete(id);
-          return null;
-        }
-      })
-    );
-
-    for (const detail of fetched) {
-      if (detail) {
-        nextDetails.set(detail.item.id, detail);
-      }
-    }
-    if (!this.disposed) {
-      this.setState({ detailsById: nextDetails });
-    }
-  }
-
-  async setStatusFilter(filter: StatusFilter): Promise<void> {
-    if (this.state.statusFilter === filter) return;
-    this.setState({ statusFilter: filter, error: null });
-    try {
-      await this.refreshFeedbackList();
-    } catch (err) {
-      this.captureError(err);
-    }
   }
 
   async openEntry(entry: WorkspaceFileEntry): Promise<void> {
-    const target: ArtifactTarget = {
+    await this.selectTarget({
       kind: "workspace_file",
       path: entry.path,
       media_type: entry.media_type,
-    };
-    await this.selectTarget(target);
+    });
+  }
+
+  async openDiffEntry(entry: GitDiffFileSummary): Promise<void> {
+    await this.selectTarget({
+      kind: "git_diff_entry",
+      new_path: entry.new_path,
+      old_path: entry.old_path ?? null,
+      change_kind: entry.change_kind,
+      basis: entry.basis,
+      media_type: entry.media_type,
+    });
   }
 
   async openPath(
@@ -621,12 +572,11 @@ export class StudioStore {
   ): Promise<void> {
     const known = this.state.files.find((f) => f.path === path);
     const mediaType = known?.media_type ?? inferMediaTypeFromPath(path);
-    const target: ArtifactTarget = {
+    await this.selectTarget({
       kind: "workspace_file",
       path,
       media_type: mediaType,
-    };
-    await this.selectTarget(target);
+    });
     if (options?.line !== undefined) {
       this.emitEffect({ kind: "scroll_to_line", line: options.line });
     }
@@ -634,25 +584,23 @@ export class StudioStore {
 
   async selectTarget(target: ArtifactTarget): Promise<void> {
     const seq = ++this.openSeq;
-    const prevKey = getTargetKey(this.state.selectedTarget);
+    const prevKey = getTargetKey(this.state.target);
     const nextKey = getTargetKey(target);
-    const isSame = prevKey === nextKey && this.state.activeContent !== null;
+    const isSame = prevKey === nextKey && this.state.content !== null;
 
     this.setState({
-      selectedTarget: target,
+      target,
       loading: !isSame,
       error: null,
-      // Clear draft only when navigating to a different file
+      selectedThreadId: isSame ? this.state.selectedThreadId : null,
       draftAnchor: isSame ? this.state.draftAnchor : null,
       draftBody: isSame ? this.state.draftBody : "",
-      draftSeverity: isSame ? this.state.draftSeverity : null,
     });
 
     try {
       const content = await this.transport.readArtifact(target);
       if (seq !== this.openSeq || this.disposed) return;
 
-      // Enrich target with current sha256 if workspace_file
       const enrichedTarget: ArtifactTarget =
         target.kind === "workspace_file" && content.kind === "text"
           ? {
@@ -660,14 +608,19 @@ export class StudioStore {
               sha256: content.sha256,
               git_head_oid: content.git_head_oid ?? target.git_head_oid,
             }
-          : target;
+          : target.kind === "workspace_file" && content.kind === "binary"
+            ? {
+                ...target,
+                sha256: content.sha256,
+              }
+            : target;
 
       this.setState({
-        selectedTarget: enrichedTarget,
-        activeContent: content,
+        target: enrichedTarget,
+        content,
         loading: false,
       });
-      await this.hydrateActiveTargetDetails();
+      await this.refreshTargetThreads();
     } catch (err) {
       if (seq === this.openSeq) {
         this.captureError(err);
@@ -677,34 +630,34 @@ export class StudioStore {
 
   async selectThread(
     threadId: ThreadId | null,
-    options?: { openFile?: boolean; scroll?: boolean }
+    options?: { scroll?: boolean }
   ): Promise<FeedbackDetail | null> {
     if (!threadId) {
       this.setState({ selectedThreadId: null });
       return null;
     }
 
-    this.setState({ selectedThreadId: threadId, error: null });
+    this.setState({
+      selectedThreadId: threadId,
+      draftAnchor: null,
+      draftBody: "",
+      error: null,
+    });
+
     try {
       const detail = await this.transport.getFeedback(threadId);
-      const nextDetails = new Map(this.state.detailsById);
-      nextDetails.set(detail.item.id, detail);
-      this.setState({ detailsById: nextDetails });
+      if (this.disposed) return null;
 
-      const openFile = options?.openFile ?? true;
-      const anchorTarget = detail.item.anchor.target;
-      const targetPath = getTargetPath(anchorTarget);
-      const currentPath = getTargetPath(this.state.selectedTarget);
+      const nextMap = new Map(this.state.threadsById);
+      nextMap.set(detail.item.id, detail);
 
-      if (
-        openFile &&
-        ((targetPath && targetPath !== currentPath) ||
-          (!targetPath &&
-            getTargetKey(anchorTarget) !==
-              getTargetKey(this.state.selectedTarget)))
-      ) {
-        await this.selectTarget(anchorTarget);
-      }
+      const showResolved =
+        detail.item.status === "resolved" ? true : this.state.showResolved;
+
+      this.setState({
+        threadsById: nextMap,
+        showResolved,
+      });
 
       if (options?.scroll ?? true) {
         this.emitEffect({ kind: "scroll_to_thread", threadId: detail.item.id });
@@ -716,10 +669,22 @@ export class StudioStore {
     }
   }
 
+  async cycleOpenThread(): Promise<FeedbackDetail | null> {
+    const openThreads = this.getAllTargetThreads().filter(
+      (d) => d.item.status === "open"
+    );
+    if (openThreads.length === 0) return null;
+
+    const curIdx = this.state.selectedThreadId
+      ? openThreads.findIndex((d) => d.item.id === this.state.selectedThreadId)
+      : -1;
+    const next = openThreads[(curIdx + 1) % openThreads.length]!;
+    return this.selectThread(next.item.id, { scroll: true });
+  }
+
   async createThread(
     draft: DraftAnchorInput,
-    body: string,
-    severity?: Severity | null
+    body: string
   ): Promise<FeedbackDetail | null> {
     const trimmed = body.trim();
     if (!trimmed) {
@@ -729,34 +694,60 @@ export class StudioStore {
 
     this.setState({ error: null });
     try {
+      const selector = structuredClone(draft.selector);
+
+      if (selector.kind === "spatial_region") {
+        if (draft.snapshotBytes && draft.snapshotBytes.byteLength > 0) {
+          selector.snapshot = await this.transport.uploadBlob(
+            draft.snapshotBytes,
+            draft.snapshotMeta
+              ? {
+                  width: draft.snapshotMeta.width,
+                  height: draft.snapshotMeta.height,
+                  mediaType: "image/png",
+                }
+              : undefined
+          );
+        }
+        if (
+          draft.contextSnapshotBytes &&
+          draft.contextSnapshotBytes.byteLength > 0
+        ) {
+          selector.context_snapshot = await this.transport.uploadBlob(
+            draft.contextSnapshotBytes,
+            draft.contextSnapshotMeta
+              ? {
+                  width: draft.contextSnapshotMeta.width,
+                  height: draft.contextSnapshotMeta.height,
+                  mediaType: "image/png",
+                }
+              : undefined
+          );
+        }
+      }
+
       const request: CreateFeedbackRequest = {
         anchor: {
           target: draft.target,
-          selector: draft.selector,
+          selector,
         },
         body: trimmed,
-        author: this.state.currentAuthor,
-        severity: severity ?? null,
+        author: "user",
         source_hints: draft.sourceHints,
       };
       const detail = await this.transport.createFeedback(request);
-      const nextDetails = new Map(this.state.detailsById);
-      nextDetails.set(detail.item.id, detail);
 
-      const shouldBroadenFilter =
-        this.state.statusFilter !== "all" &&
-        this.state.statusFilter !== detail.item.status;
+      const nextMap = new Map(this.state.threadsById);
+      nextMap.set(detail.item.id, detail);
 
       this.setState({
-        detailsById: nextDetails,
+        threadsById: nextMap,
         selectedThreadId: detail.item.id,
         draftAnchor: null,
         draftBody: "",
-        draftSeverity: null,
-        statusFilter: shouldBroadenFilter ? "all" : this.state.statusFilter,
       });
 
-      await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
+      await this.refreshTargetThreads();
       this.emitEffect({ kind: "scroll_to_thread", threadId: detail.item.id });
       return detail;
     } catch (err) {
@@ -767,7 +758,8 @@ export class StudioStore {
 
   async replyThread(
     threadId: ThreadId,
-    body: string
+    body: string,
+    author: AuthorKind = "user"
   ): Promise<FeedbackDetail | null> {
     const trimmed = body.trim();
     if (!trimmed) {
@@ -779,8 +771,7 @@ export class StudioStore {
       const existing = await this.ensureDetail(threadId);
       const updated = await this.transport.replyFeedback(threadId, {
         body: trimmed,
-        author: this.state.currentAuthor,
-        needs_clarification: false,
+        author,
         expected_etag: existing?.etag ?? null,
       });
       await this.commitThreadUpdate(updated);
@@ -793,19 +784,21 @@ export class StudioStore {
 
   async resolveThread(
     threadId: ThreadId,
-    disposition: ResolutionDisposition = "fixed",
-    note?: string | null
+    reply?: string | null,
+    author: AuthorKind = "user"
   ): Promise<FeedbackDetail | null> {
     this.setState({ error: null });
     try {
       const existing = await this.ensureDetail(threadId);
       const updated = await this.transport.resolveFeedback(threadId, {
-        disposition,
-        author: this.state.currentAuthor,
-        note: note?.trim() ? note.trim() : null,
+        reply: reply?.trim() ? reply.trim() : null,
+        author,
         expected_etag: existing?.etag ?? null,
       });
       await this.commitThreadUpdate(updated);
+      if (!this.state.showResolved && this.state.selectedThreadId === threadId) {
+        this.setState({ selectedThreadId: null });
+      }
       return updated;
     } catch (err) {
       await this.handleMutationError(threadId, err);
@@ -815,14 +808,15 @@ export class StudioStore {
 
   async reopenThread(
     threadId: ThreadId,
-    reason?: string | null
+    reply?: string | null,
+    author: AuthorKind = "user"
   ): Promise<FeedbackDetail | null> {
     this.setState({ error: null });
     try {
       const existing = await this.ensureDetail(threadId);
       const updated = await this.transport.reopenFeedback(threadId, {
-        author: this.state.currentAuthor,
-        reason: reason?.trim() ? reason.trim() : null,
+        reply: reply?.trim() ? reply.trim() : null,
+        author,
         expected_etag: existing?.etag ?? null,
       });
       await this.commitThreadUpdate(updated);
@@ -840,16 +834,16 @@ export class StudioStore {
       await this.transport.deleteFeedback(threadId, {
         expected_etag: existing?.etag ?? null,
       });
-      const nextDetails = new Map(this.state.detailsById);
-      nextDetails.delete(threadId);
+      const nextMap = new Map(this.state.threadsById);
+      nextMap.delete(threadId);
       this.setState({
-        detailsById: nextDetails,
+        threadsById: nextMap,
         selectedThreadId:
           this.state.selectedThreadId === threadId
             ? null
             : this.state.selectedThreadId,
       });
-      await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
+      await this.refreshTargetThreads();
       return true;
     } catch (err) {
       await this.handleMutationError(threadId, err);
@@ -857,157 +851,14 @@ export class StudioStore {
     }
   }
 
-  async bulkResolveAddressed(
-    disposition: ResolutionDisposition = "fixed"
-  ): Promise<BulkResolveResponse | null> {
-    this.setState({ error: null });
-    try {
-      const res = await this.transport.bulkResolveFeedback({
-        author: this.state.currentAuthor,
-        status: "addressed",
-        disposition,
-      });
-      await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
-      return res;
-    } catch (err) {
-      this.captureError(err);
-      return null;
-    }
-  }
-
-  /**
-   * Resolves an `addressed` thread with `disposition: "fixed"` and automatically advances
-   * selection to the next `addressed` thread in the current list (`DESIGN.md §6.3`).
-   */
-  async approveAndAdvance(threadId: ThreadId): Promise<void> {
-    const list = this.getFilteredSummaries();
-    const currentIdx = list.findIndex((s) => s.id === threadId);
-
-    // Find next addressed thread after currentIdx (wrapping around), excluding `threadId`.
-    let nextAddressedId: ThreadId | null = null;
-    if (list.length > 0) {
-      const start = currentIdx >= 0 ? currentIdx + 1 : 0;
-      for (let offset = 0; offset < list.length; offset++) {
-        const candidate = list[(start + offset) % list.length]!;
-        if (candidate.id !== threadId && candidate.status === "addressed") {
-          nextAddressedId = candidate.id;
-          break;
-        }
-      }
-    }
-
-    const updated = await this.resolveThread(threadId, "fixed");
-    if (!updated) return;
-
-    if (nextAddressedId) {
-      await this.selectThread(nextAddressedId, { openFile: true, scroll: true });
-    } else if (this.state.statusFilter === "addressed") {
-      // No addressed threads remain in filtered view; keep UI clean.
-      this.setState({ selectedThreadId: null });
-    }
-  }
-
-  async navigateThread(delta: 1 | -1): Promise<ThreadId | null> {
-    const list = this.getFilteredSummaries();
-    if (list.length === 0) return null;
-
-    const currentIdx = this.state.selectedThreadId
-      ? list.findIndex((s) => s.id === this.state.selectedThreadId)
-      : -1;
-
-    let nextIdx: number;
-    if (currentIdx < 0) {
-      nextIdx = delta > 0 ? 0 : list.length - 1;
-    } else {
-      nextIdx = Math.max(0, Math.min(list.length - 1, currentIdx + delta));
-    }
-
-    const nextSummary = list[nextIdx]!;
-    await this.selectThread(nextSummary.id, { openFile: true, scroll: true });
-    return nextSummary.id;
-  }
-
-  /**
-   * Pure PR verification keyboard controller (`j`/`k`/`a`/`r`/`Escape`).
-   * Ignores shortcuts when focus is inside an editable element (except `Escape` to close draft).
-   */
-  handleKeyShortcut(
-    key: string,
-    modifiers: KeyModifiers = {},
-    isEditableTarget = false
-  ): KeyShortcutResult {
-    if (key === "Escape") {
-      if (this.state.draftAnchor !== null) {
-        this.setDraftAnchor(null);
-        return { handled: true, action: "close_draft" };
-      }
-      return { handled: false };
-    }
-
-    if (
-      isEditableTarget ||
-      modifiers.ctrlKey ||
-      modifiers.metaKey ||
-      modifiers.altKey
-    ) {
-      return { handled: false };
-    }
-
-    if (key === "j") {
-      const promise = this.navigateThread(1).then(() => undefined);
-      return { handled: true, action: "next_thread", promise };
-    }
-
-    if (key === "k") {
-      const promise = this.navigateThread(-1).then(() => undefined);
-      return { handled: true, action: "prev_thread", promise };
-    }
-
-    if (key === "a") {
-      if (!this.state.selectedThreadId || this.state.capabilities.isReadOnly) {
-        return { handled: false };
-      }
-      const status = this.getThreadStatus(this.state.selectedThreadId);
-      if (status === "addressed") {
-        const threadId = this.state.selectedThreadId;
-        const promise = this.approveAndAdvance(threadId);
-        return {
-          handled: true,
-          action: "approve_and_advance",
-          threadId,
-          promise,
-        };
-      }
-      return { handled: false };
-    }
-
-    if (key === "r") {
-      if (!this.state.selectedThreadId) {
-        return { handled: false };
-      }
-      const threadId = this.state.selectedThreadId;
-      this.emitEffect({ kind: "focus_reply", threadId });
-      return { handled: true, action: "focus_reply", threadId };
-    }
-
-    return { handled: false };
-  }
-
-  private getThreadStatus(id: ThreadId): FeedbackStatus | null {
-    const detail = this.state.detailsById.get(id);
-    if (detail) return detail.item.status;
-    const summary = this.state.summaries.find((s) => s.id === id);
-    return summary?.status ?? null;
-  }
-
   private async ensureDetail(threadId: ThreadId): Promise<FeedbackDetail | null> {
-    const cached = this.state.detailsById.get(threadId);
+    const cached = this.state.threadsById.get(threadId);
     if (cached) return cached;
     try {
       const fetched = await this.transport.getFeedback(threadId);
-      const nextDetails = new Map(this.state.detailsById);
-      nextDetails.set(fetched.item.id, fetched);
-      this.setState({ detailsById: nextDetails });
+      const nextMap = new Map(this.state.threadsById);
+      nextMap.set(fetched.item.id, fetched);
+      this.setState({ threadsById: nextMap });
       return fetched;
     } catch {
       return null;
@@ -1015,10 +866,10 @@ export class StudioStore {
   }
 
   private async commitThreadUpdate(detail: FeedbackDetail): Promise<void> {
-    const nextDetails = new Map(this.state.detailsById);
-    nextDetails.set(detail.item.id, detail);
-    this.setState({ detailsById: nextDetails });
-    await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
+    const nextMap = new Map(this.state.threadsById);
+    nextMap.set(detail.item.id, detail);
+    this.setState({ threadsById: nextMap });
+    await this.refreshTargetThreads();
   }
 
   private async handleMutationError(
@@ -1028,39 +879,47 @@ export class StudioStore {
     if (err instanceof TransportError && err.code === "etag_conflict") {
       try {
         const latest = await this.transport.getFeedback(threadId);
-        const nextDetails = new Map(this.state.detailsById);
-        nextDetails.set(latest.item.id, latest);
-        this.setState({ detailsById: nextDetails });
+        const nextMap = new Map(this.state.threadsById);
+        nextMap.set(latest.item.id, latest);
+        this.setState({ threadsById: nextMap });
       } catch {
-        // Ignore refresh error if thread disappeared
+        // Ignore if thread was deleted concurrently.
       }
     }
     this.captureError(err);
   }
 
-  /**
-   * Handles live `HostEvent`s without disturbing scroll position or in-progress draft text.
-   */
   async handleHostEvent(event: HostEvent): Promise<void> {
     if (this.disposed) return;
 
     try {
       switch (event.event) {
         case "store.updated": {
-          await Promise.all([this.refreshFiles(), this.refreshFeedbackList()]);
           if (event.thread_id) {
-            const cached = this.state.detailsById.get(event.thread_id);
-            if (!event.etag || !cached || cached.etag !== event.etag) {
+            const cached = this.state.threadsById.get(event.thread_id);
+            if (event.action === "deleted") {
+              const nextMap = new Map(this.state.threadsById);
+              nextMap.delete(event.thread_id);
+              this.setState({
+                threadsById: nextMap,
+                selectedThreadId:
+                  this.state.selectedThreadId === event.thread_id
+                    ? null
+                    : this.state.selectedThreadId,
+              });
+            } else if (!event.etag || !cached || cached.etag !== event.etag) {
               try {
                 const detail = await this.transport.getFeedback(event.thread_id);
-                const nextDetails = new Map(this.state.detailsById);
-                nextDetails.set(detail.item.id, detail);
-                this.setState({ detailsById: nextDetails });
+                if (targetMatchesDetail(this.state.target, detail)) {
+                  const nextMap = new Map(this.state.threadsById);
+                  nextMap.set(detail.item.id, detail);
+                  this.setState({ threadsById: nextMap });
+                }
               } catch {
-                const nextDetails = new Map(this.state.detailsById);
-                nextDetails.delete(event.thread_id);
+                const nextMap = new Map(this.state.threadsById);
+                nextMap.delete(event.thread_id);
                 this.setState({
-                  detailsById: nextDetails,
+                  threadsById: nextMap,
                   selectedThreadId:
                     this.state.selectedThreadId === event.thread_id
                       ? null
@@ -1069,39 +928,42 @@ export class StudioStore {
               }
             }
           }
+          await this.refreshTargetThreads();
+          if (!this.state.hasExplicitInitialTarget) {
+            await this.refreshWorkspaceCatalog();
+          }
           break;
         }
 
         case "artifact.changed": {
-          await this.refreshFiles();
-          if (targetMatchesAnyPath(this.state.selectedTarget, event.paths)) {
-            const target = this.state.selectedTarget!;
+          if (!this.state.hasExplicitInitialTarget) {
+            await this.refreshWorkspaceCatalog();
+          }
+          if (targetMatchesAnyPath(this.state.target, event.paths)) {
+            const target = this.state.target!;
             const content = await this.transport.readArtifact(target);
             const enrichedTarget: ArtifactTarget =
-              target.kind === "workspace_file" && content.kind === "text"
-                ? {
-                    ...target,
-                    sha256: content.sha256,
-                    git_head_oid: content.git_head_oid ?? target.git_head_oid,
-                  }
+              target.kind === "workspace_file" &&
+              (content.kind === "text" || content.kind === "binary")
+                ? { ...target, sha256: content.sha256 }
                 : target;
             this.setState({
-              selectedTarget: enrichedTarget,
-              activeContent: content,
+              target: enrichedTarget,
+              content,
             });
-            await this.refreshFeedbackList();
+            await this.refreshTargetThreads();
           }
           break;
         }
 
         case "git.changed": {
-          await this.refreshFiles();
-          if (this.state.selectedTarget?.kind === "git_diff_entry") {
-            const content = await this.transport.readArtifact(
-              this.state.selectedTarget
-            );
-            this.setState({ activeContent: content });
-            await this.refreshFeedbackList();
+          if (!this.state.hasExplicitInitialTarget) {
+            await this.refreshWorkspaceCatalog();
+          }
+          if (this.state.target?.kind === "git_diff_entry") {
+            const content = await this.transport.readArtifact(this.state.target);
+            this.setState({ content });
+            await this.refreshTargetThreads();
           }
           break;
         }

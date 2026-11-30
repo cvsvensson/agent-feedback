@@ -2,12 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import type { FeedbackDetail } from "@agent-feedback/protocol";
+import type { FeedbackDetail, SourceHint } from "@agent-feedback/protocol";
 import { extractTextQuote } from "../core/selection.js";
 import { codeViewerFactory } from "./code/index.js";
+import { diffViewerFactory } from "./diff/index.js";
+import { imageViewerFactory } from "./image/index.js";
 import { markdownViewerFactory } from "./markdown/index.js";
+import { pdfViewerFactory } from "./pdf/index.js";
 
-/** Minimal in-memory DOM implementation for testing viewer mounting in `node:test` with zero external deps. */
+/** Minimal in-memory DOM implementation for testing viewer mounting in `node:test`. */
 class MiniNode {
   childNodes: MiniNode[] = [];
   parentNode: MiniNode | null = null;
@@ -57,6 +60,14 @@ class MiniNode {
   set textContent(v: string) {
     this.childNodes = v ? [new MiniText(v)] : [];
   }
+  contains(node: MiniNode | null): boolean {
+    let cur: MiniNode | null = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
 }
 
 class MiniText extends MiniNode {
@@ -77,13 +88,30 @@ class MiniElement extends MiniNode {
   tagName: string;
   attributes = new Map<string, string>();
   dataset: Record<string, string> = {};
-  style: Record<string, string> = {};
+  style: Record<string, unknown> & { setProperty?: (k: string, v: string) => void } = {
+    setProperty(k: string, v: string) {
+      this[k] = v;
+    },
+  };
   listeners = new Map<string, Set<(ev: unknown) => void>>();
   scrollTop = 0;
   scrollLeft = 0;
+  clientWidth = 800;
+  clientHeight = 600;
+  offsetWidth = 300;
+  offsetHeight = 160;
+  offsetLeft = 0;
+  offsetTop = 0;
+  width = 0;
+  height = 0;
+  naturalWidth = 360;
+  naturalHeight = 200;
+  complete = true;
   value = "";
   disabled = false;
   checked = false;
+  src = "";
+  onload: (() => void) | null = null;
 
   constructor(tag: string) {
     super(1);
@@ -138,6 +166,19 @@ class MiniElement extends MiniNode {
       if (camel in this.dataset) return this.dataset[camel]!;
     }
     return this.attributes.get(k) ?? null;
+  }
+  getBoundingClientRect() {
+    return {
+      left: 0,
+      top: 0,
+      right: this.clientWidth,
+      bottom: this.clientHeight,
+      width: this.clientWidth,
+      height: this.clientHeight,
+    };
+  }
+  getContext(): null {
+    return null;
   }
   addEventListener(type: string, fn: (ev: unknown) => void): void {
     let set = this.listeners.get(type);
@@ -198,24 +239,66 @@ class MiniElement extends MiniNode {
 }
 
 function matchesSelector(el: MiniElement, selector: string): boolean {
-  if (selector.startsWith(".")) {
-    return el.classList.contains(selector.slice(1));
+  for (const part of selector.split(",").map((s) => s.trim())) {
+    if (part.startsWith(".")) {
+      if (el.classList.contains(part.slice(1))) return true;
+    } else {
+      const attrMatch = /^([a-z]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i.exec(part);
+      if (attrMatch) {
+        const tagOk =
+          !attrMatch[1] || el.tagName.toLowerCase() === attrMatch[1].toLowerCase();
+        const val = el.getAttribute(attrMatch[2]!);
+        if (tagOk && (attrMatch[3] === undefined ? val !== null : val === attrMatch[3])) {
+          return true;
+        }
+      } else if (el.tagName.toLowerCase() === part.toLowerCase()) {
+        return true;
+      }
+    }
   }
-  const attrMatch = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(selector);
-  if (attrMatch) {
-    const val = el.getAttribute(attrMatch[1]!);
-    if (attrMatch[2] === undefined) return val !== null;
-    return val === attrMatch[2];
-  }
-  return el.tagName.toLowerCase() === selector.toLowerCase();
+  return false;
 }
 
-function installMiniDom(): () => void {
+function installMiniDom(): { restore: () => void; body: MiniElement } {
   const g = globalThis as Record<string, unknown>;
   const prevDoc = g["document"];
   const prevCustomEvent = g["CustomEvent"];
   const prevHtmlEl = g["HTMLElement"];
+  const prevWindow = g["window"];
+  const prevDomMatrix = g["DOMMatrix"];
 
+  class MiniDOMMatrix {
+    a = 1;
+    b = 0;
+    c = 0;
+    d = 1;
+    e = 0;
+    f = 0;
+    constructor(init?: number[]) {
+      if (Array.isArray(init) && init.length === 6) {
+        [this.a, this.b, this.c, this.d, this.e, this.f] = init as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
+      }
+    }
+    multiply() {
+      return new MiniDOMMatrix();
+    }
+    scale() {
+      return new MiniDOMMatrix();
+    }
+    translate() {
+      return new MiniDOMMatrix();
+    }
+  }
+
+  const body = new MiniElement("body");
+  g["DOMMatrix"] = MiniDOMMatrix;
   g["HTMLElement"] = MiniElement;
   g["CustomEvent"] = class {
     type: string;
@@ -227,23 +310,39 @@ function installMiniDom(): () => void {
       this.bubbles = Boolean(init?.bubbles);
     }
   };
+  g["window"] = {
+    devicePixelRatio: 1,
+    innerWidth: 1280,
+    innerHeight: 800,
+    location: { protocol: "http:" },
+    getSelection: () => null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
   g["document"] = {
+    body,
     activeElement: null,
     createElement: (tag: string) => new MiniElement(tag),
     createElementNS: (_ns: string, tag: string) => new MiniElement(tag),
     createTextNode: (t: string) => new MiniText(t),
     createDocumentFragment: () => new MiniNode(11),
+    querySelector: (s: string) => body.querySelector(s),
   };
 
-  return () => {
-    g["document"] = prevDoc;
-    g["CustomEvent"] = prevCustomEvent;
-    g["HTMLElement"] = prevHtmlEl;
+  return {
+    body,
+    restore: () => {
+      g["document"] = prevDoc;
+      g["CustomEvent"] = prevCustomEvent;
+      g["HTMLElement"] = prevHtmlEl;
+      g["window"] = prevWindow;
+      g["DOMMatrix"] = prevDomMatrix;
+    },
   };
 }
 
-test("CodeViewer mounts sample.rs, preserves scroll on update, and opens inline draft on line + click", () => {
-  const restore = installMiniDom();
+test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on gutter + or right-click Add Comment", () => {
+  const { body, restore } = installMiniDom();
   try {
     const sampleRs = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.rs"),
@@ -277,22 +376,36 @@ test("CodeViewer mounts sample.rs, preserves scroll on update, and opens inline 
     });
 
     const miniContainer = container as unknown as MiniElement;
-    const rows = miniContainer.querySelectorAll(".af-code-row");
-    assert.equal(rows.length, 52);
+    assert.equal(miniContainer.querySelectorAll(".af-code-row").length, 52);
 
     const scrollHost = miniContainer.querySelector(".af-code-scroll")!;
     scrollHost.scrollTop = 240;
 
-    // Click `+` on line 16 -> opens inline draft composer & emits DraftAnchorInput
+    // Click `+` on line 16 -> opens clean composer with ZERO severity/tag/author dropdowns
     const line16Row = miniContainer.querySelector('[data-line="16"]')!;
     const plusBtn = line16Row.querySelector(".af-gutter-plus")!;
     for (const fn of plusBtn.listeners.get("click") ?? []) {
       fn({ shiftKey: false, stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 1);
-    assert.ok(miniContainer.querySelector(".af-inline-composer"));
+    const composer = miniContainer.querySelector(".af-inline-composer")!;
+    assert.ok(composer);
+    assert.equal(composer.querySelectorAll("select").length, 0);
 
-    // Update props (simulating store.updated) -> scrollTop is preserved
+    // Right-click on line 20 opens context menu with "Add Comment"
+    const line20Row = miniContainer.querySelector('[data-line="20"]')!;
+    for (const fn of line20Row.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 50, clientY: 60, preventDefault: () => {} });
+    }
+    const menuItem = body.querySelector(".af-context-menu-item");
+    assert.ok(menuItem);
+    assert.equal(menuItem.textContent, "Add Comment");
+    for (const fn of menuItem.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(drafts.length, 2);
+
+    // Update preserves scroll
     instance.update({
       target,
       content: {
@@ -318,8 +431,8 @@ test("CodeViewer mounts sample.rs, preserves scroll on update, and opens inline 
   }
 });
 
-test("MarkdownViewer renders data-source-line attributes, prevents XSS, and toggles to Raw Source", () => {
-  const restore = installMiniDom();
+test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & markdown_block, and toggles Raw", () => {
+  const { restore } = installMiniDom();
   try {
     const sampleMd = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.md"),
@@ -334,14 +447,12 @@ test("MarkdownViewer renders data-source-line attributes, prevents XSS, and togg
       media_type: "markdown" as const,
     };
 
-    const thread: FeedbackDetail = {
+    const mdThread: FeedbackDetail = {
       etag: "b".repeat(64),
       item: {
         schema_version: 1,
         id: "11111111-4000-8000-8000-000000000001",
-        status: "addressed",
-        severity: "minor",
-        tags: [],
+        status: "open",
         anchor: {
           target,
           selector: {
@@ -354,25 +465,56 @@ test("MarkdownViewer renders data-source-line attributes, prevents XSS, and togg
           },
         },
         source_hints: [],
-        created_by: { kind: "human", name: "Reviewer" },
         created_at: "2026-11-30T08:00:00.000Z",
         updated_at: "2026-11-30T08:01:00.000Z",
-        addressed: {
-          summary: "Table aligned.",
-          files_touched: ["fixtures/artifacts/sample.md"],
-          addressed_by: { kind: "agent", name: "Codex" },
-          addressed_at: "2026-11-30T08:01:00.000Z",
-        },
-        messages: [
+        comments: [
           {
             id: "22222222-4000-8000-8000-000000000001",
-            author: { kind: "human", name: "Reviewer" },
+            author: "user",
             created_at: "2026-11-30T08:00:00.000Z",
-            kind: { kind: "comment", body: "Check table alignment." },
+            body: "Check table alignment.",
+          },
+          {
+            id: "22222222-4000-8000-8000-000000000002",
+            author: "agent",
+            created_at: "2026-11-30T08:01:00.000Z",
+            body: "Aligned columns.",
           },
         ],
       },
     };
+
+    // Raw text_range thread (e.g. added via VS Code CommentController on raw .md) on line 7
+    const rawTextThread: FeedbackDetail = {
+      etag: "c".repeat(64),
+      item: {
+        schema_version: 1,
+        id: "11111111-4000-8000-8000-000000000002",
+        status: "resolved",
+        anchor: {
+          target,
+          selector: {
+            kind: "text_range",
+            lines: { start_line: 7, end_line: 7 },
+            quote: extractTextQuote(sampleMd, { start_line: 7, end_line: 7 }),
+          },
+        },
+        source_hints: [],
+        created_at: "2026-11-30T08:00:00.000Z",
+        updated_at: "2026-11-30T08:02:00.000Z",
+        comments: [
+          {
+            id: "22222222-4000-8000-8000-000000000003",
+            author: "user",
+            created_at: "2026-11-30T08:00:00.000Z",
+            body: "Added in raw editor",
+          },
+        ],
+      },
+    };
+
+    const resolvedIds: string[] = [];
+    const deletedIds: string[] = [];
 
     const instance = markdownViewerFactory.mount(container, {
       target,
@@ -384,32 +526,57 @@ test("MarkdownViewer renders data-source-line attributes, prevents XSS, and togg
         size_bytes: maliciousMd.length,
         content: maliciousMd,
       },
-      threads: [thread],
-      selectedThreadId: thread.item.id,
+      threads: [mdThread, rawTextThread],
+      selectedThreadId: mdThread.item.id,
       callbacks: {
         onSelectThread: () => {},
         onStartDraftAnchor: () => {},
+        onReplyThread: async () => {},
+        onResolveThread: async (id) => {
+          resolvedIds.push(id);
+        },
+        onReopenThread: async () => {},
+        onDeleteThread: async (id) => {
+          deletedIds.push(id);
+        },
         resolveBlobUrl: (s) => `/api/blobs/${s}`,
       },
     });
 
     const miniContainer = container as unknown as MiniElement;
-    // Block 4 (table) carries data-source-line="9" & data-source-end-line="13" and mounts inline thread card
     const tableBlock = miniContainer.querySelector('[data-block-ordinal="4"]')!;
     assert.ok(tableBlock);
     assert.equal(tableBlock.getAttribute("data-source-line"), "9");
     assert.equal(tableBlock.getAttribute("data-source-end-line"), "13");
     assert.ok(tableBlock.querySelector(".af-inline-thread-card"));
-    assert.ok(tableBlock.querySelector(".af-addressed-box"));
+    assert.ok(tableBlock.textContent.includes("You"));
+    assert.ok(tableBlock.textContent.includes("Agent"));
+    assert.ok(tableBlock.textContent.includes("Resolve"));
 
-    // No <script> element created and no javascript: href in DOM
+    const resolveBtn = tableBlock
+      .querySelectorAll("button")
+      .find((b) => b.textContent.includes("Resolve"))!;
+    for (const fn of resolveBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    const delBtn = tableBlock.querySelector(".af-delete-icon-btn")!;
+    for (const fn of delBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    assert.deepEqual(resolvedIds, [mdThread.item.id]);
+    assert.deepEqual(deletedIds, [mdThread.item.id]);
+
+    // Raw text_range on line 7 ALSO synced onto block 3!
+    const paraBlock = miniContainer.querySelector('[data-block-ordinal="3"]')!;
+    assert.ok(paraBlock.querySelector(".af-inline-thread-card"));
+
     assert.equal(miniContainer.querySelectorAll("script").length, 0);
     for (const a of miniContainer.querySelectorAll("a")) {
       const href = a.getAttribute("href") ?? "";
       assert.equal(href.startsWith("javascript:"), false);
     }
 
-    // Switch to Raw Source mode via update(viewMode: "raw") -> mounts CodeViewer rows!
+    // Switch to Raw mode
     instance.update({
       target,
       content: {
@@ -420,8 +587,8 @@ test("MarkdownViewer renders data-source-line attributes, prevents XSS, and togg
         size_bytes: maliciousMd.length,
         content: maliciousMd,
       },
-      threads: [thread],
-      selectedThreadId: thread.item.id,
+      threads: [mdThread, rawTextThread],
+      selectedThreadId: mdThread.item.id,
       viewMode: "raw",
       callbacks: {
         onSelectThread: () => {},
@@ -430,6 +597,264 @@ test("MarkdownViewer renders data-source-line attributes, prevents XSS, and togg
       },
     });
     assert.ok(miniContainer.querySelectorAll(".af-code-row").length > 30);
+    instance.destroy();
+  } finally {
+    restore();
+  }
+});
+
+test("DiffViewer renders unified & split diff hunks and emits valid DiffRange drafts", () => {
+  const { restore } = installMiniDom();
+  try {
+    const container = new MiniElement("div") as unknown as HTMLElement;
+    const drafts: Array<{ selector: Record<string, unknown> }> = [];
+    const target = {
+      kind: "git_diff_entry" as const,
+      new_path: "src/lib.rs",
+      old_path: null,
+      change_kind: "modified" as const,
+      basis: { kind: "working_tree_vs_index" as const },
+      media_type: "text" as const,
+    };
+
+    const instance = diffViewerFactory.mount(container, {
+      target,
+      content: {
+        kind: "diff",
+        new_path: "src/lib.rs",
+        change_kind: "modified",
+        basis: { kind: "working_tree_vs_index" },
+        media_type: "text",
+        is_binary: false,
+        hunks: [
+          {
+            header: "@@ -10,3 +10,3 @@ fn clamp()",
+            old_start: 10,
+            old_count: 3,
+            new_start: 10,
+            new_count: 3,
+            lines: [
+              { kind: "context", old_line: 10, new_line: 10, content: "let x = 1;" },
+              { kind: "deleted", old_line: 11, new_line: null, content: "let y = old();" },
+              { kind: "added", old_line: null, new_line: 11, content: "let y = new();" },
+            ],
+          },
+        ],
+      },
+      threads: [],
+      selectedThreadId: null,
+      callbacks: {
+        onSelectThread: () => {},
+        onStartDraftAnchor: (d) =>
+          drafts.push(d as unknown as { selector: Record<string, unknown> }),
+        resolveBlobUrl: (s) => `/api/blobs/${s}`,
+      },
+    });
+
+    const miniContainer = container as unknown as MiniElement;
+    const rows = miniContainer.querySelectorAll(".af-diff-row");
+    assert.equal(rows.length, 3);
+
+    // Click + on added row (index 2) -> creates DiffRange { side: "new", new_lines: {11..11} }
+    const addedRow = rows[2]!;
+    const plusBtn = addedRow.querySelector(".af-gutter-plus")!;
+    for (const fn of plusBtn.listeners.get("click") ?? []) {
+      fn({ shiftKey: false, stopPropagation: () => {} });
+    }
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]!.selector.kind, "diff_range");
+    assert.equal(drafts[0]!.selector.side, "new");
+    assert.deepEqual(drafts[0]!.selector.new_lines, { start_line: 11, end_line: 11 });
+
+    // Switch to Split view
+    const splitBtn = miniContainer
+      .querySelectorAll(".af-seg-btn")
+      .find((b) => b.textContent === "Split")!;
+    for (const fn of splitBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    assert.equal(miniContainer.querySelectorAll(".af-diff-split-row").length, 2);
+
+    instance.destroy();
+  } finally {
+    restore();
+  }
+});
+
+test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-click pin & source hint chips", async () => {
+  const { restore } = installMiniDom();
+  try {
+    const container = new MiniElement("div") as unknown as HTMLElement;
+    const drafts: unknown[] = [];
+    const navigatedHints: SourceHint[] = [];
+    const svgBytes = fs.readFileSync(
+      path.resolve("../../fixtures/artifacts/sample.svg")
+    );
+
+    const target = {
+      kind: "workspace_file" as const,
+      path: "fixtures/artifacts/sample.svg",
+      media_type: "svg" as const,
+    };
+
+    const hint: SourceHint = {
+      path: "diagram.d2",
+      lines: { start_line: 8, end_line: 8 },
+      confidence: "high",
+      resolver: "heuristic",
+    };
+
+    const thread: FeedbackDetail = {
+      etag: "e".repeat(64),
+      item: {
+        schema_version: 1,
+        id: "33333333-4000-8000-8000-000000000001",
+        status: "open",
+        anchor: {
+          target,
+          selector: {
+            kind: "spatial_region",
+            geometry: { kind: "point", x: 0.4, y: 0.5 },
+            viewport: { width: 360, height: 200, rotation_deg: 0 },
+          },
+        },
+        source_hints: [hint],
+        created_at: "2026-11-30T08:00:00Z",
+        updated_at: "2026-11-30T08:00:00Z",
+        comments: [
+          {
+            id: "44444444-4000-8000-8000-000000000001",
+            author: "user",
+            body: "Align arrow",
+            created_at: "2026-11-30T08:00:00Z",
+          },
+        ],
+      },
+    };
+
+    const instance = imageViewerFactory.mount(container, {
+      target,
+      content: {
+        kind: "binary",
+        target,
+        media_type: "svg",
+        sha256: "f".repeat(64),
+        size_bytes: svgBytes.byteLength,
+        mime_type: "image/svg+xml",
+        raw_url: "/api/raw?path=fixtures/artifacts/sample.svg",
+      },
+      threads: [thread],
+      selectedThreadId: thread.item.id,
+      callbacks: {
+        onSelectThread: () => {},
+        onStartDraftAnchor: (d) => drafts.push(d),
+        onNavigateSourceHint: (h) => navigatedHints.push(h),
+        resolveBlobUrl: (s) => `/api/blobs/${s}`,
+        readArtifactBytes: async () => ({
+          bytes: svgBytes,
+          mimeType: "image/svg+xml",
+        }),
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    const miniContainer = container as unknown as MiniElement;
+
+    // SVG is rendered strictly inside <img>, never raw SVG DOM injection
+    assert.ok(miniContainer.querySelector(".af-image-el"));
+    assert.equal(miniContainer.querySelectorAll("script").length, 0);
+
+    // Popover shows clickable source_hint chip -> triggers onNavigateSourceHint
+    const hintChip = miniContainer.querySelector(".af-source-hint-chip")!;
+    assert.ok(hintChip);
+    assert.ok(hintChip.textContent.includes("diagram.d2:8"));
+    for (const fn of hintChip.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(navigatedHints.length, 1);
+    assert.equal(navigatedHints[0]!.path, "diagram.d2");
+
+    // Right-click on stage creates SpatialRegion point draft
+    const stage = miniContainer.querySelector(".af-image-stage")!;
+    for (const fn of stage.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 200,
+        clientY: 100,
+        target: miniContainer.querySelector(".af-image-el"),
+        preventDefault: () => {},
+      });
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(drafts.length, 1);
+
+    instance.destroy();
+  } finally {
+    restore();
+  }
+});
+
+test("PdfViewer mounts sample.pdf cleanly using pdfjs-dist worker fallback in Node and supports right-click pin", async () => {
+  const { restore } = installMiniDom();
+  try {
+    const pdfBytes = fs.readFileSync(
+      path.resolve("../../fixtures/artifacts/sample.pdf")
+    );
+    const container = new MiniElement("div") as unknown as HTMLElement;
+    const drafts: Array<{ selector: Record<string, unknown> }> = [];
+    const target = {
+      kind: "workspace_file" as const,
+      path: "fixtures/artifacts/sample.pdf",
+      media_type: "pdf" as const,
+    };
+
+    const instance = pdfViewerFactory.mount(container, {
+      target,
+      content: {
+        kind: "binary",
+        target,
+        media_type: "pdf",
+        sha256: "d".repeat(64),
+        size_bytes: pdfBytes.byteLength,
+        mime_type: "application/pdf",
+        raw_url: "/api/raw?path=fixtures/artifacts/sample.pdf",
+      },
+      threads: [],
+      selectedThreadId: null,
+      callbacks: {
+        onSelectThread: () => {},
+        onStartDraftAnchor: (d) =>
+          drafts.push(d as unknown as { selector: Record<string, unknown> }),
+        resolveBlobUrl: (s) => `/api/blobs/${s}`,
+        readArtifactBytes: async () => ({
+          bytes: new Uint8Array(pdfBytes),
+          mimeType: "application/pdf",
+        }),
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 150));
+    const miniContainer = container as unknown as MiniElement;
+    const pages = miniContainer.querySelectorAll(".af-pdf-page");
+    assert.ok(pages.length >= 1);
+
+    // Right-click pin on page 1 emits SpatialRegion point draft
+    const page1 = pages[0]!;
+    for (const fn of page1.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 160,
+        clientY: 120,
+        target: page1,
+        preventDefault: () => {},
+      });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]!.selector.kind, "spatial_region");
+    assert.equal(drafts[0]!.selector.page, 1);
+    assert.deepEqual(
+      (drafts[0]!.selector.geometry as { kind: string }).kind,
+      "point"
+    );
 
     instance.destroy();
   } finally {

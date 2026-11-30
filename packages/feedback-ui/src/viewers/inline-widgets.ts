@@ -2,7 +2,7 @@ import type {
   AnchorSelector,
   FeedbackDetail,
   FeedbackStatus,
-  Severity,
+  Sha256Hex,
   ThreadId,
 } from "@agent-feedback/protocol";
 import type { DraftAnchorInput, ViewerCallbacks } from "@agent-feedback/protocol";
@@ -11,90 +11,52 @@ import { el } from "../ui/dom.js";
 import {
   driftLabel,
   driftSlug,
-  renderAddressedBox,
-  renderAuthorBadge,
-  renderMessageEntry,
-  renderSeverityBadge,
+  renderCommentEntry,
+  renderSourceHintChip,
   renderStatusPill,
 } from "../ui/format.js";
 
 export interface ExtendedViewerCallbacks extends ViewerCallbacks {
-  onSubmitDraft?(
-    draft: DraftAnchorInput,
-    body: string,
-    severity: Severity | null
-  ): Promise<void>;
+  onSubmitDraft?(draft: DraftAnchorInput, body: string): Promise<void>;
+  onCancelDraft?(): void;
   onOpenFilePath?(path: string): void;
 }
-
-const STATUS_WEIGHT: Record<FeedbackStatus, number> = {
-  open: 4,
-  needs_clarification: 3,
-  addressed: 2,
-  resolved: 1,
-};
 
 export function highestPriorityStatus(
   threads: readonly FeedbackDetail[]
 ): FeedbackStatus | null {
-  let best: FeedbackStatus | null = null;
-  let bestWeight = -1;
-  for (const t of threads) {
-    const w = STATUS_WEIGHT[t.item.status];
-    if (w > bestWeight) {
-      bestWeight = w;
-      best = t.item.status;
-    }
-  }
-  return best;
+  if (threads.length === 0) return null;
+  return threads.some((t) => t.item.status === "open") ? "open" : "resolved";
 }
 
 export function getEffectiveSelector(detail: FeedbackDetail): AnchorSelector {
   return detail.resolution?.resolved_selector ?? detail.item.anchor.selector;
 }
 
-export interface InlineComposerOptions {
-  anchorLabel: string;
+export interface CommentComposerOptions {
+  anchorLabel?: string;
   draft: DraftAnchorInput;
   initialBody?: string;
-  initialSeverity?: Severity | null;
   onBodyChange?: (body: string) => void;
-  onSeverityChange?: (severity: Severity | null) => void;
   onCancel: () => void;
   callbacks: ViewerCallbacks;
+  floating?: boolean;
+  autoFocus?: boolean;
 }
 
 /**
- * Shared inline draft comment composer card rendered below selected code lines or Markdown blocks.
+ * Effortless minimal comment composer: single clean `<textarea>` + `Add Comment` & `Cancel`.
+ * Zero severity dropdowns, zero tag inputs, zero author pickers.
  */
-export function renderInlineComposer(
-  opts: InlineComposerOptions
+export function renderCommentComposer(
+  opts: CommentComposerOptions
 ): HTMLElement {
   let body = opts.initialBody ?? "";
-  let severity: Severity | null = opts.initialSeverity ?? null;
   let submitting = false;
 
-  const severitySelect = el(
-    "select",
-    {
-      className: "af-select af-select-sm",
-      "aria-label": "Comment severity",
-      onChange: (e: Event) => {
-        const val = (e.target as HTMLSelectElement).value;
-        severity = val ? (val as Severity) : null;
-        opts.onSeverityChange?.(severity);
-      },
-    },
-    el("option", { value: "" }, "Severity: Default"),
-    el("option", { value: "blocking" }, "Blocking"),
-    el("option", { value: "major" }, "Major"),
-    el("option", { value: "minor" }, "Minor"),
-    el("option", { value: "nit" }, "Nit"),
-    el("option", { value: "question" }, "Question")
-  ) as HTMLSelectElement;
-  severitySelect.value = severity ?? "";
-
   const cancelDraft = () => {
+    const ext = opts.callbacks as ExtendedViewerCallbacks;
+    ext.onCancelDraft?.();
     card.dispatchEvent(new CustomEvent("af-cancel-draft", { bubbles: true }));
     opts.onCancel();
   };
@@ -102,7 +64,7 @@ export function renderInlineComposer(
   const textarea = el("textarea", {
     className: "af-textarea af-inline-textarea",
     rows: "3",
-    placeholder: "Leave review feedback (Cmd/Ctrl+Enter to submit)...",
+    placeholder: "Add comment... (Ctrl+Enter to save)",
     value: body,
     onInput: (e: Event) => {
       body = (e.target as HTMLTextAreaElement).value;
@@ -133,39 +95,43 @@ export function renderInlineComposer(
     "Add Comment"
   ) as HTMLButtonElement;
 
+  const cancelBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "af-btn af-btn-ghost af-btn-sm",
+      onClick: () => cancelDraft(),
+    },
+    "Cancel"
+  );
+
   const card = el(
     "div",
-    { className: "af-inline-composer" },
-    el(
-      "div",
-      { className: "af-inline-composer-header" },
-      el(
-        "span",
-        { className: "af-inline-anchor-badge af-mono" },
-        createIcon("messageSquare", 13),
-        opts.anchorLabel
-      ),
-      severitySelect
-    ),
+    {
+      className: opts.floating
+        ? "af-inline-composer af-popover-card"
+        : "af-inline-composer",
+      onMouseDown: (e: Event) => e.stopPropagation(),
+      onClick: (e: Event) => e.stopPropagation(),
+    },
+    opts.anchorLabel
+      ? el(
+          "div",
+          { className: "af-inline-composer-header" },
+          el(
+            "span",
+            { className: "af-inline-anchor-badge af-mono" },
+            createIcon("messageSquare", 12),
+            opts.anchorLabel
+          )
+        )
+      : null,
     textarea,
     el(
       "div",
       { className: "af-inline-composer-actions" },
-      el("span", { className: "af-shortcut-micro" }, "Cmd/Ctrl+Enter submit · Esc cancel"),
-      el(
-        "div",
-        { className: "af-btn-row" },
-        el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-ghost af-btn-sm",
-            onClick: () => cancelDraft(),
-          },
-          "Cancel"
-        ),
-        submitBtn
-      )
+      el("span", { className: "af-shortcut-micro" }, "Esc cancels"),
+      el("div", { className: "af-btn-row" }, cancelBtn, submitBtn)
     )
   );
 
@@ -176,11 +142,11 @@ export function renderInlineComposer(
     const ext = opts.callbacks as ExtendedViewerCallbacks;
     try {
       if (ext.onSubmitDraft) {
-        await ext.onSubmitDraft(opts.draft, body, severity);
+        await ext.onSubmitDraft(opts.draft, body);
       } else {
         card.dispatchEvent(
           new CustomEvent("af-submit-draft", {
-            detail: { draft: opts.draft, body, severity },
+            detail: { draft: opts.draft, body },
             bubbles: true,
           })
         );
@@ -191,78 +157,151 @@ export function renderInlineComposer(
     }
   }
 
+  if (opts.autoFocus !== false && typeof queueMicrotask === "function") {
+    queueMicrotask(() => {
+      if (typeof textarea.focus === "function") {
+        textarea.focus();
+      }
+    });
+  }
+
   return card;
 }
 
-export interface InlineThreadCardOptions {
+/** Backwards-friendly export alias for line/block viewers. */
+export const renderInlineComposer = renderCommentComposer;
+
+function renderBlobThumbnail(
+  sha256: Sha256Hex,
+  callbacks: ViewerCallbacks
+): HTMLElement {
+  const wrap = el("div", { className: "af-popover-snapshot-wrap" });
+  const img = el("img", {
+    className: "af-popover-snapshot",
+    alt: "Anchored crop preview",
+    draggable: false,
+  }) as HTMLImageElement;
+
+  const directUrl = callbacks.resolveBlobUrl(sha256);
+  if (
+    callbacks.readBlobBytes &&
+    (!directUrl || directUrl.startsWith("af-blob://"))
+  ) {
+    void callbacks
+      .readBlobBytes(sha256)
+      .then((bytes) => {
+        if (typeof URL !== "undefined" && typeof Blob !== "undefined") {
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const url = URL.createObjectURL(new Blob([copy], { type: "image/png" }));
+          img.src = url;
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+          };
+        }
+      })
+      .catch(() => {
+        wrap.classList.add("hidden");
+      });
+  } else if (directUrl) {
+    img.src = directUrl;
+  }
+
+  wrap.appendChild(img);
+  return wrap;
+}
+
+export interface ThreadCardOptions {
   detail: FeedbackDetail;
-  anchorLabel: string;
+  anchorLabel?: string;
   expanded: boolean;
   selected: boolean;
   readonly?: boolean;
+  floating?: boolean;
   initialReplyText?: string;
   onReplyTextChange?: (text: string) => void;
-  onToggleExpand: (threadId: ThreadId) => void;
+  onToggleExpand?: (threadId: ThreadId) => void;
+  onClosePopover?: () => void;
   callbacks: ViewerCallbacks;
 }
 
 /**
- * Shared expandable inline thread card rendered below anchored code lines or Markdown blocks.
+ * Compact, chrome-free thread card (rendered inline in Code/Diff/Markdown or as a floating popover in PDF/Image).
  */
-export function renderInlineThreadCard(
-  opts: InlineThreadCardOptions
-): HTMLElement {
+export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
   const { detail, expanded, selected, callbacks } = opts;
   const { item } = detail;
-  const ext = callbacks as ExtendedViewerCallbacks;
 
   const drift = detail.resolution?.status;
   const driftText =
     drift && drift.kind !== "exact" ? driftLabel(drift) : null;
-
-  const firstMsg = item.messages[0];
-  const firstPreview = firstMsg
-    ? firstMsg.kind.kind === "comment"
-      ? firstMsg.kind.body
-      : firstMsg.kind.kind === "clarification_requested"
-        ? firstMsg.kind.question
-        : ""
-    : "";
+  const firstPreview = item.comments[0]?.body ?? "";
+  const sourceHints = item.source_hints ?? [];
+  const snapSha =
+    item.anchor.selector.kind === "spatial_region"
+      ? item.anchor.selector.snapshot?.sha256 ?? null
+      : null;
 
   const header = el(
     "div",
     {
       className: "af-inline-thread-header",
-      onClick: () => {
-        callbacks.onSelectThread(item.id);
-        opts.onToggleExpand(item.id);
+      onClick: (e: Event) => {
+        e.stopPropagation();
+        if (opts.onToggleExpand) {
+          callbacks.onSelectThread(item.id);
+          opts.onToggleExpand(item.id);
+        } else {
+          callbacks.onSelectThread(item.id);
+        }
       },
     },
     el(
       "div",
       { className: "af-inline-thread-meta" },
-      el(
-        "span",
-        { className: "af-chevron-toggle" },
-        createIcon(expanded ? "chevronDown" : "chevronRight", 14)
-      ),
+      opts.onToggleExpand
+        ? el(
+            "span",
+            { className: "af-chevron-toggle" },
+            createIcon(expanded ? "chevronDown" : "chevronRight", 13)
+          )
+        : null,
       renderStatusPill(item.status),
-      renderSeverityBadge(item.severity),
-      el("span", { className: "af-short-id af-mono" }, `#${item.id.slice(0, 8)}`),
-      el("span", { className: "af-inline-anchor-tag af-mono" }, opts.anchorLabel),
+      opts.anchorLabel
+        ? el("span", { className: "af-inline-anchor-tag af-mono" }, opts.anchorLabel)
+        : null,
       driftText
         ? el(
             "span",
             { className: `af-drift-pill af-drift-${driftSlug(drift)}` },
             driftText
           )
-        : null,
-      renderAuthorBadge(item.created_by)
+        : null
     ),
     el(
-      "span",
-      { className: "af-msg-count-pill" },
-      `${item.messages.length} msg${item.messages.length === 1 ? "" : "s"}`
+      "div",
+      { className: "af-inline-thread-header-right" },
+      el(
+        "span",
+        { className: "af-msg-count-pill" },
+        `${item.comments.length}`
+      ),
+      opts.onClosePopover
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-ghost af-btn-xs",
+              title: "Close popover",
+              "aria-label": "Close popover",
+              onClick: (e: Event) => {
+                e.stopPropagation();
+                opts.onClosePopover?.();
+              },
+            },
+            createIcon("x", 13)
+          )
+        : null
     )
   );
 
@@ -272,9 +311,10 @@ export function renderInlineThreadCard(
       "div",
       {
         className: "af-inline-thread-collapsed",
-        onClick: () => {
+        onClick: (e: Event) => {
+          e.stopPropagation();
           callbacks.onSelectThread(item.id);
-          opts.onToggleExpand(item.id);
+          opts.onToggleExpand?.(item.id);
         },
       },
       el("span", { className: "af-inline-preview-text" }, firstPreview)
@@ -287,11 +327,9 @@ export function renderInlineThreadCard(
       className: "af-textarea af-inline-reply-input",
       rows: "2",
       placeholder:
-        item.status === "needs_clarification"
-          ? "Answer clarification (reopens thread to Open)..."
-          : item.status === "addressed" || item.status === "resolved"
-            ? "Reply to reopen and request follow-up..."
-            : "Write a reply (Cmd/Ctrl+Enter)...",
+        item.status === "resolved"
+          ? "Reply to reopen thread... (Ctrl+Enter)"
+          : "Reply... (Ctrl+Enter)",
       value: replyText,
       onInput: (e: Event) => {
         replyText = (e.target as HTMLTextAreaElement).value;
@@ -301,6 +339,10 @@ export function renderInlineThreadCard(
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
           void doReply();
+        } else if (e.key === "Escape" && opts.onClosePopover) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onClosePopover();
         }
       },
     }) as HTMLTextAreaElement;
@@ -325,38 +367,40 @@ export function renderInlineThreadCard(
           "button",
           {
             type: "button",
-            className: "af-btn af-btn-secondary af-btn-sm",
+            className: "af-btn af-btn-secondary af-btn-xs",
             onClick: () => {
               void doReply();
             },
           },
-          item.status === "needs_clarification" ? "Reply & Reopen" : "Reply"
+          "Reply"
         )
       );
     }
-    if (
-      !opts.readonly &&
-      item.status !== "resolved" &&
-      callbacks.onResolveThread
-    ) {
+
+    if (!opts.readonly && item.status === "open" && callbacks.onResolveThread) {
       actionButtons.push(
         el(
           "button",
           {
             type: "button",
-            className: "af-btn af-btn-approve af-btn-sm",
+            className: "af-btn af-btn-resolve af-btn-xs",
             onClick: () => {
-              void callbacks.onResolveThread!(item.id);
+              const note = replyText.trim() || undefined;
+              if (note) {
+                replyText = "";
+                opts.onReplyTextChange?.("");
+              }
+              void callbacks.onResolveThread!(item.id, note);
             },
           },
-          createIcon("check", 13),
-          item.status === "addressed" ? "Approve & Resolve" : "Resolve"
+          "\u2713 Resolve"
         )
       );
     }
+
     if (
       !opts.readonly &&
-      (item.status === "addressed" || item.status === "resolved") &&
+      item.status === "resolved" &&
       callbacks.onReopenThread
     ) {
       actionButtons.push(
@@ -364,13 +408,35 @@ export function renderInlineThreadCard(
           "button",
           {
             type: "button",
-            className: "af-btn af-btn-ghost af-btn-sm",
+            className: "af-btn af-btn-secondary af-btn-xs",
             onClick: () => {
-              void callbacks.onReopenThread!(item.id);
+              const note = replyText.trim() || undefined;
+              if (note) {
+                replyText = "";
+                opts.onReplyTextChange?.("");
+              }
+              void callbacks.onReopenThread!(item.id, note);
             },
           },
-          createIcon("rotateCcw", 13),
-          "Reopen"
+          "\u21BA Reopen"
+        )
+      );
+    }
+
+    if (!opts.readonly && callbacks.onDeleteThread) {
+      actionButtons.push(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "af-btn af-btn-ghost-danger af-btn-xs af-delete-icon-btn",
+            title: "Delete comment",
+            "aria-label": "Delete comment",
+            onClick: () => {
+              void callbacks.onDeleteThread!(item.id);
+            },
+          },
+          createIcon("trash", 13)
         )
       );
     }
@@ -378,31 +444,27 @@ export function renderInlineThreadCard(
     bodyEl = el(
       "div",
       { className: "af-inline-thread-body" },
-      item.addressed
-        ? renderAddressedBox(item.addressed, (filePath) => {
-            if (ext.onOpenFilePath) {
-              ext.onOpenFilePath(filePath);
-            } else {
-              header.dispatchEvent(
-                new CustomEvent("af-open-file", {
-                  detail: { path: filePath },
-                  bubbles: true,
-                })
-              );
-            }
-          })
+      sourceHints.length > 0
+        ? el(
+            "div",
+            { className: "af-source-hints-row" },
+            ...sourceHints.map((hint) =>
+              renderSourceHintChip(hint, callbacks.onNavigateSourceHint)
+            )
+          )
         : null,
+      snapSha && opts.floating ? renderBlobThumbnail(snapSha, callbacks) : null,
       el(
         "div",
         { className: "af-msg-list" },
-        ...item.messages.map((m) => renderMessageEntry(m))
+        ...item.comments.map((m) => renderCommentEntry(m))
       ),
       !opts.readonly
         ? el(
             "div",
             { className: "af-inline-reply-box" },
             replyInput,
-            el("div", { className: "af-btn-row" }, ...actionButtons)
+            el("div", { className: "af-btn-row af-thread-action-row" }, ...actionButtons)
           )
         : null
     );
@@ -411,10 +473,22 @@ export function renderInlineThreadCard(
   return el(
     "div",
     {
-      className: `af-inline-thread-card af-inline-card-${item.status} ${selected ? "af-inline-card-selected" : ""}`,
+      className: [
+        "af-inline-thread-card",
+        `af-inline-card-${item.status}`,
+        selected ? "af-inline-card-selected" : "",
+        opts.floating ? "af-popover-card" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
       dataset: { threadId: item.id },
+      onMouseDown: (e: Event) => e.stopPropagation(),
+      onClick: (e: Event) => e.stopPropagation(),
     },
     header,
     bodyEl
   );
 }
+
+/** Backwards-friendly export alias for line/block viewers. */
+export const renderInlineThreadCard = renderThreadCard;

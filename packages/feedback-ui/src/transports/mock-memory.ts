@@ -1,16 +1,12 @@
 import type {
-  AddressFeedbackRequest,
   AnchorResolution,
   ArtifactContent,
   ArtifactTarget,
-  Author,
-  BulkResolveRequest,
-  BulkResolveResponse,
+  BlobRef,
   CreateFeedbackRequest,
   DeleteFeedbackRequest,
   FeedbackDetail,
   FeedbackItem,
-  FeedbackStatus,
   FeedbackSummary,
   GitDiffFileSummary,
   HostEvent,
@@ -24,10 +20,10 @@ import type {
   Sha256Hex,
   StatusCounts,
   ThreadId,
-  ThreadMessage,
   WorkspaceFileEntry,
 } from "@agent-feedback/protocol";
 import type {
+  ArtifactBytes,
   FeedbackTransport,
   ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
@@ -35,18 +31,20 @@ import type {
   RefreshFeedbackInput,
   TransportCapabilities,
   Unsubscribe,
+  UploadBlobMeta,
 } from "@agent-feedback/protocol";
 import { TransportError } from "@agent-feedback/protocol";
 import {
   extractSelectorLineSpan,
   extractTextQuote,
 } from "../core/selection.js";
-import { inferMediaTypeFromPath } from "../core/store.js";
-import type { ServerInfoResponse } from "./http-ws.js";
+import {
+  type DocumentServerInfo,
+  inferMediaTypeFromPath,
+} from "../core/store.js";
 
 /** Compact pure-TS SHA-256 returning 64 lowercase hex characters (browser + Node safe). */
-export function sha256Hex(input: string): Sha256Hex {
-  const bytes = new TextEncoder().encode(input);
+export function sha256BytesHex(bytes: Uint8Array): Sha256Hex {
   const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
     0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -121,6 +119,10 @@ export function sha256Hex(input: string): Sha256Hex {
     .join("");
 }
 
+export function sha256Hex(input: string): Sha256Hex {
+  return sha256BytesHex(new TextEncoder().encode(input));
+}
+
 function makeUuid(seq: number): string {
   const hex = seq.toString(16).padStart(12, "0");
   const head = ((0x10000000 + seq * 0x10001) >>> 0)
@@ -129,25 +131,86 @@ function makeUuid(seq: number): string {
   return `${head}-4000-8000-${hex.slice(0, 4)}${hex.slice(4, 12)}`;
 }
 
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function parsePngDimensions(bytes: Uint8Array): { width: number; height: number } {
+  if (bytes.length < 24) {
+    throw new TransportError(
+      "validation_error",
+      "PNG blob is truncated (< 24 bytes)",
+      { status: 400 }
+    );
+  }
+  for (let i = 0; i < PNG_SIG.length; i++) {
+    if (bytes[i] !== PNG_SIG[i]) {
+      throw new TransportError(
+        "validation_error",
+        "Blob payload must be a valid PNG image",
+        { status: 400 }
+      );
+    }
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  if (width < 1 || height < 1 || width > 2048 || height > 2048) {
+    throw new TransportError(
+      "validation_error",
+      `PNG dimensions (${width}x${height}) must be within 1..=2048 px`,
+      { status: 400 }
+    );
+  }
+  return { width, height };
+}
+
+function defaultMimeForMedia(mediaType: MediaType): string {
+  switch (mediaType) {
+    case "pdf":
+      return "application/pdf";
+    case "svg":
+      return "image/svg+xml";
+    case "raster_image":
+      return "image/png";
+    case "markdown":
+      return "text/markdown; charset=utf-8";
+    default:
+      return "text/plain; charset=utf-8";
+  }
+}
+
 export interface MockFileSeed {
   path: SafeRelativePath;
-  content: string;
+  content: string | Uint8Array;
   mediaType?: MediaType;
+  mimeType?: string;
+}
+
+export interface MockDiffSeed {
+  summary: GitDiffFileSummary;
+  content: Extract<ArtifactContent, { kind: "diff" }>;
 }
 
 export interface MockMemoryTransportOptions {
   workspaceName?: string;
   initialTarget?: string | null;
   files?: MockFileSeed[];
-  allowAgentResolve?: boolean;
+  diffs?: MockDiffSeed[];
+}
+
+interface StoredMockFile {
+  path: string;
+  mediaType: MediaType;
+  mimeType: string;
+  textContent: string | null;
+  bytes: Uint8Array;
+  sha256: Sha256Hex;
 }
 
 export class MockMemoryTransport implements FeedbackTransport {
   readonly kind = "mock" as const;
   readonly capabilities: TransportCapabilities = {
-    supportsGitDiff: false,
+    supportsGitDiff: true,
     supportsBlobUpload: true,
-    supportsOfflinePatchExport: false,
     supportsResolve: true,
     supportsRefresh: true,
     isReadOnly: false,
@@ -155,10 +218,11 @@ export class MockMemoryTransport implements FeedbackTransport {
 
   private readonly workspaceName: string;
   private readonly initialTarget: string | null;
-  private readonly allowAgentResolve: boolean;
-  private readonly files = new Map<
-    string,
-    { path: string; mediaType: MediaType; content: string; sha256: Sha256Hex }
+  private readonly files = new Map<string, StoredMockFile>();
+  private readonly diffs = new Map<string, MockDiffSeed>();
+  private readonly blobs = new Map<
+    Sha256Hex,
+    { bytes: Uint8Array; ref: BlobRef }
   >();
   private readonly items = new Map<ThreadId, FeedbackItem>();
   private readonly listeners = new Set<(event: HostEvent) => void>();
@@ -168,19 +232,23 @@ export class MockMemoryTransport implements FeedbackTransport {
   constructor(options: MockMemoryTransportOptions = {}) {
     this.workspaceName = options.workspaceName ?? "AgentFeedback Demo";
     this.initialTarget = options.initialTarget ?? null;
-    this.allowAgentResolve = options.allowAgentResolve ?? false;
 
     for (const file of options.files ?? []) {
       this.setFileContent(
         file.path,
         file.content,
         file.mediaType ?? inferMediaTypeFromPath(file.path),
-        false
+        false,
+        file.mimeType
       );
+    }
+
+    for (const diff of options.diffs ?? []) {
+      this.setDiffFixture(diff.summary, diff.content, false);
     }
   }
 
-  fetchServerInfo(): Promise<ServerInfoResponse> {
+  fetchServerInfo(): Promise<DocumentServerInfo> {
     return Promise.resolve({
       workspace_name: this.workspaceName,
       initial_target: this.initialTarget,
@@ -190,18 +258,47 @@ export class MockMemoryTransport implements FeedbackTransport {
 
   setFileContent(
     path: string,
-    content: string,
+    content: string | Uint8Array,
     mediaType = inferMediaTypeFromPath(path),
-    emit = true
+    emit = true,
+    mimeType?: string
   ): void {
+    const encoder = new TextEncoder();
+    const bytes =
+      typeof content === "string"
+        ? encoder.encode(content)
+        : new Uint8Array(content);
+    const textContent =
+      typeof content === "string"
+        ? content
+        : mediaType === "text" || mediaType === "markdown" || mediaType === "svg"
+          ? new TextDecoder().decode(bytes)
+          : null;
+
     this.files.set(path, {
       path,
       mediaType,
-      content,
-      sha256: sha256Hex(content),
+      mimeType: mimeType ?? defaultMimeForMedia(mediaType),
+      textContent,
+      bytes,
+      sha256: sha256BytesHex(bytes),
     });
     if (emit) {
       this.emitEvent({ event: "artifact.changed", paths: [path] });
+    }
+  }
+
+  setDiffFixture(
+    summary: GitDiffFileSummary,
+    content: Extract<ArtifactContent, { kind: "diff" }>,
+    emit = true
+  ): void {
+    this.diffs.set(`${summary.basis.kind}:${summary.new_path}`, {
+      summary: structuredClone(summary),
+      content: structuredClone(content),
+    });
+    if (emit) {
+      this.emitEvent({ event: "git.changed", head_oid: null });
     }
   }
 
@@ -241,8 +338,8 @@ export class MockMemoryTransport implements FeedbackTransport {
       return { status: { kind: "exact" }, confidence: "deterministic" };
     }
     if (
-      selector.kind === "text_range" ||
-      selector.kind === "markdown_block"
+      (selector.kind === "text_range" || selector.kind === "markdown_block") &&
+      file.textContent !== null
     ) {
       const span =
         selector.kind === "text_range"
@@ -252,16 +349,19 @@ export class MockMemoryTransport implements FeedbackTransport {
         return { status: { kind: "exact" }, confidence: "high" };
       }
       try {
-        const currentQuote = extractTextQuote(file.content, span, 0);
+        const currentQuote = extractTextQuote(file.textContent, span, 0);
         if (currentQuote.exact === selector.quote.exact) {
           return { status: { kind: "exact" }, confidence: "deterministic" };
         }
       } catch {
         // Fall through to quote search
       }
-      if (selector.quote.exact && file.content.includes(selector.quote.exact)) {
-        const idx = file.content.indexOf(selector.quote.exact);
-        const startLine = file.content.slice(0, idx).split("\n").length;
+      if (
+        selector.quote.exact &&
+        file.textContent.includes(selector.quote.exact)
+      ) {
+        const idx = file.textContent.indexOf(selector.quote.exact);
+        const startLine = file.textContent.slice(0, idx).split("\n").length;
         const lineCount = selector.quote.exact.split("\n").length;
         const shiftedSpan = {
           start_line: startLine,
@@ -321,24 +421,32 @@ export class MockMemoryTransport implements FeedbackTransport {
       quoteExcerpt = q.length > 200 ? `${q.slice(0, 197)}...` : q;
     }
 
+    const snap =
+      item.anchor.selector.kind === "spatial_region"
+        ? item.anchor.selector.snapshot
+        : null;
     const resolution = this.resolveAnchor(item);
+    const firstComment = item.comments[0]?.body ?? "";
+    const lastComment =
+      item.comments.length > 1
+        ? item.comments[item.comments.length - 1]?.body ?? null
+        : null;
 
     return {
       id: item.id,
       short_id: item.id.slice(0, 8),
       etag: this.computeEtag(item),
       status: item.status,
-      severity: item.severity ?? null,
-      tags: item.tags ?? [],
       selector_kind: item.anchor.selector.kind,
       target_summary: targetSummary,
       target_path: targetPath,
       best_source_hint: item.source_hints?.[0] ?? null,
       quote_excerpt: quoteExcerpt,
-      has_snapshot: false,
-      snapshot_rel_path: null,
-      message_count: item.messages.length,
-      created_by: structuredClone(item.created_by),
+      has_snapshot: Boolean(snap),
+      snapshot_rel_path: snap ? `.agent-feedback/blobs/${snap.sha256}.png` : null,
+      first_comment: firstComment,
+      last_comment: lastComment,
+      comment_count: item.comments.length,
       created_at: item.created_at,
       updated_at: item.updated_at,
       drift_status: resolution.status,
@@ -348,7 +456,7 @@ export class MockMemoryTransport implements FeedbackTransport {
   private findItemOrThrow(idOrPrefix: string): FeedbackItem {
     const trimmed = idOrPrefix.trim();
     const direct = this.items.get(trimmed);
-    if (direct && !direct.deleted_at) {
+    if (direct) {
       return direct;
     }
 
@@ -363,7 +471,6 @@ export class MockMemoryTransport implements FeedbackTransport {
 
     const matches: FeedbackItem[] = [];
     for (const item of this.items.values()) {
-      if (item.deleted_at) continue;
       if (item.id.replace(/-/g, "").toLowerCase().startsWith(normalized)) {
         matches.push(item);
       }
@@ -399,7 +506,7 @@ export class MockMemoryTransport implements FeedbackTransport {
   async listWorkspaceFiles(
     query?: ListWorkspaceFilesQuery
   ): Promise<WorkspaceFileEntry[]> {
-    const activeItems = [...this.items.values()].filter((i) => !i.deleted_at);
+    const activeItems = [...this.items.values()];
     const entries: WorkspaceFileEntry[] = [];
 
     for (const file of this.files.values()) {
@@ -413,9 +520,9 @@ export class MockMemoryTransport implements FeedbackTransport {
       entries.push({
         path: file.path,
         media_type: file.mediaType,
-        size_bytes: new TextEncoder().encode(file.content).length,
+        size_bytes: file.bytes.byteLength,
         open_count: forFile.filter((i) => i.status === "open").length,
-        addressed_count: forFile.filter((i) => i.status === "addressed").length,
+        resolved_count: forFile.filter((i) => i.status === "resolved").length,
         total_count: forFile.length,
       });
     }
@@ -425,19 +532,37 @@ export class MockMemoryTransport implements FeedbackTransport {
   }
 
   async listGitDiffs(
-    _query?: ListGitDiffsQuery
+    query?: ListGitDiffsQuery
   ): Promise<GitDiffFileSummary[]> {
-    return [];
+    const out: GitDiffFileSummary[] = [];
+    for (const entry of this.diffs.values()) {
+      if (query?.basis && entry.summary.basis.kind !== query.basis.kind) {
+        continue;
+      }
+      out.push(structuredClone(entry.summary));
+    }
+    return out;
   }
 
   async readArtifact(
     target: ArtifactTarget,
     _options?: ReadArtifactOptions
   ): Promise<ArtifactContent> {
+    if (target.kind === "git_diff_entry") {
+      const hit = this.diffs.get(`${target.basis.kind}:${target.new_path}`);
+      if (!hit) {
+        throw new TransportError(
+          "not_found",
+          `Diff '${target.new_path}' not found`,
+          { status: 404 }
+        );
+      }
+      return structuredClone(hit.content);
+    }
     if (target.kind !== "workspace_file") {
       throw new TransportError(
         "unsupported",
-        `MockMemoryTransport only stores workspace_file targets`,
+        "MockMemoryTransport only reads workspace_file or seeded git_diff_entry targets",
         { status: 400 }
       );
     }
@@ -447,14 +572,52 @@ export class MockMemoryTransport implements FeedbackTransport {
         status: 404,
       });
     }
+    if (file.mediaType === "text" || file.mediaType === "markdown") {
+      return {
+        kind: "text",
+        path: file.path,
+        media_type: file.mediaType,
+        sha256: file.sha256,
+        size_bytes: file.bytes.byteLength,
+        content: file.textContent ?? "",
+        git_head_oid: null,
+      };
+    }
     return {
-      kind: "text",
-      path: file.path,
+      kind: "binary",
+      target: {
+        kind: "workspace_file",
+        path: file.path,
+        media_type: file.mediaType,
+        sha256: file.sha256,
+      },
       media_type: file.mediaType,
       sha256: file.sha256,
-      size_bytes: new TextEncoder().encode(file.content).length,
-      content: file.content,
-      git_head_oid: null,
+      size_bytes: file.bytes.byteLength,
+      mime_type: file.mimeType,
+      raw_url: `/api/raw?path=${encodeURIComponent(file.path)}`,
+    };
+  }
+
+  async readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes> {
+    const path =
+      target.kind === "workspace_file"
+        ? target.path
+        : target.kind === "git_diff_entry"
+          ? target.new_path
+          : null;
+    if (!path) {
+      throw new TransportError("unsupported", "External artifact has no path");
+    }
+    const file = this.files.get(path);
+    if (!file) {
+      throw new TransportError("not_found", `File '${path}' not found`, {
+        status: 404,
+      });
+    }
+    return {
+      bytes: new Uint8Array(file.bytes),
+      mimeType: file.mimeType,
     };
   }
 
@@ -462,57 +625,76 @@ export class MockMemoryTransport implements FeedbackTransport {
     return `/api/blobs/${sha256}`;
   }
 
+  async uploadBlob(
+    pngBytes: Uint8Array,
+    _meta?: UploadBlobMeta
+  ): Promise<BlobRef> {
+    const { width, height } = parsePngDimensions(pngBytes);
+    const sha256 = sha256BytesHex(pngBytes);
+    const copy = new Uint8Array(pngBytes);
+    const ref: BlobRef = {
+      sha256,
+      media_type: "image/png",
+      width,
+      height,
+      byte_size: copy.byteLength,
+    };
+    this.blobs.set(sha256, { bytes: copy, ref });
+    return structuredClone(ref);
+  }
+
+  async readBlobBytes(sha256: Sha256Hex): Promise<Uint8Array> {
+    const hit = this.blobs.get(sha256);
+    if (!hit) {
+      throw new TransportError("not_found", `Blob '${sha256}' not found`, {
+        status: 404,
+      });
+    }
+    return new Uint8Array(hit.bytes);
+  }
+
   async listFeedback(
     query?: ListFeedbackQuery
   ): Promise<ListFeedbackResponse> {
-    const liveItems = [...this.items.values()].filter((i) => !i.deleted_at);
+    const allItems = [...this.items.values()];
+
+    let pathScoped = allItems;
+    if (query?.path) {
+      const targetPathFilter = query.path;
+      pathScoped = allItems.filter((i) => {
+        const t = i.anchor.target;
+        const matchTarget =
+          (t.kind === "workspace_file" && t.path === targetPathFilter) ||
+          (t.kind === "git_diff_entry" &&
+            (t.new_path === targetPathFilter ||
+              t.old_path === targetPathFilter));
+        const matchHint = i.source_hints?.some(
+          (h) => h.path === targetPathFilter
+        );
+        return matchTarget || Boolean(matchHint);
+      });
+    }
 
     const counts: StatusCounts = {
-      open: liveItems.filter((i) => i.status === "open").length,
-      needs_clarification: liveItems.filter(
-        (i) => i.status === "needs_clarification"
-      ).length,
-      addressed: liveItems.filter((i) => i.status === "addressed").length,
-      resolved: liveItems.filter((i) => i.status === "resolved").length,
-      total: liveItems.length,
+      open: pathScoped.filter((i) => i.status === "open").length,
+      resolved: pathScoped.filter((i) => i.status === "resolved").length,
+      total: pathScoped.length,
     };
 
-    let filtered = liveItems;
+    let filtered = pathScoped;
     if (query?.status && query.status.length > 0) {
       const set = new Set(query.status);
       filtered = filtered.filter((i) => set.has(i.status));
     }
-    if (query?.path) {
-      filtered = filtered.filter((i) => {
-        const t = i.anchor.target;
-        const matchTarget =
-          (t.kind === "workspace_file" && t.path === query.path) ||
-          (t.kind === "git_diff_entry" && t.new_path === query.path);
-        const matchHint = i.source_hints?.some((h) => h.path === query.path);
-        return matchTarget || Boolean(matchHint);
-      });
-    }
     if (query?.kind) {
       filtered = filtered.filter((i) => i.anchor.selector.kind === query.kind);
-    }
-    if (query?.severity) {
-      filtered = filtered.filter((i) => i.severity === query.severity);
-    }
-    if (query?.tag) {
-      filtered = filtered.filter((i) => i.tags?.includes(query.tag!));
     }
     if (query?.search) {
       const q = query.search.toLowerCase();
       filtered = filtered.filter(
         (i) =>
           i.id.toLowerCase().includes(q) ||
-          i.messages.some(
-            (m) =>
-              (m.kind.kind === "comment" &&
-                m.kind.body.toLowerCase().includes(q)) ||
-              (m.kind.kind === "clarification_requested" &&
-                m.kind.question.toLowerCase().includes(q))
-          )
+          i.comments.some((m) => m.body.toLowerCase().includes(q))
       );
     }
 
@@ -543,34 +725,6 @@ export class MockMemoryTransport implements FeedbackTransport {
         { status: 400 }
       );
     }
-    if (!input.author.name.trim()) {
-      throw new TransportError(
-        "validation_error",
-        "Author name must not be empty",
-        { status: 400 }
-      );
-    }
-
-    let status: FeedbackStatus;
-    if (input.author.kind === "human") {
-      if (input.initial_status && input.initial_status !== "open") {
-        throw new TransportError(
-          "invalid_state_transition",
-          "Human threads must start in open",
-          { status: 409 }
-        );
-      }
-      status = "open";
-    } else {
-      status = input.initial_status ?? "needs_clarification";
-      if (status !== "needs_clarification" && status !== "open") {
-        throw new TransportError(
-          "invalid_state_transition",
-          "Agent threads must start in needs_clarification or open",
-          { status: 409 }
-        );
-      }
-    }
 
     const now = this.nextIsoTimestamp();
     const id = makeUuid(this.idSeq++);
@@ -579,23 +733,19 @@ export class MockMemoryTransport implements FeedbackTransport {
     const item: FeedbackItem = {
       schema_version: 1,
       id,
-      status,
-      severity: input.severity ?? null,
-      tags: input.tags ? [...input.tags] : [],
+      status: "open",
       anchor: structuredClone(input.anchor),
-      source_hints: input.source_hints ? structuredClone(input.source_hints) : [],
-      created_by: structuredClone(input.author),
+      source_hints: input.source_hints
+        ? structuredClone(input.source_hints)
+        : [],
       created_at: now,
       updated_at: now,
-      addressed: null,
-      resolved: null,
-      deleted_at: null,
-      messages: [
+      comments: [
         {
           id: msgId,
-          author: structuredClone(input.author),
+          author: input.author,
+          body: input.body,
           created_at: now,
-          kind: { kind: "comment", body: input.body },
         },
       ],
     };
@@ -606,7 +756,7 @@ export class MockMemoryTransport implements FeedbackTransport {
       event: "store.updated",
       thread_id: id,
       etag: detail.etag,
-      action: "create",
+      action: "created",
     });
     return detail;
   }
@@ -619,253 +769,92 @@ export class MockMemoryTransport implements FeedbackTransport {
     this.assertEtag(item, input.expected_etag);
 
     if (!input.body.trim()) {
-      throw new TransportError("validation_error", "Reply body must not be empty", {
-        status: 400,
-      });
-    }
-    if (item.status === "resolved" && input.author.kind === "agent") {
-      throw new TransportError(
-        "invalid_state_transition",
-        "Agents cannot mutate resolved threads",
-        { status: 409 }
-      );
-    }
-
-    const now = this.nextIsoTimestamp();
-    const msgId = makeUuid(this.idSeq++);
-    let message: ThreadMessage;
-
-    if (input.needs_clarification) {
-      if (input.author.kind !== "agent") {
-        throw new TransportError(
-          "invalid_state_transition",
-          "Only agents can request clarification",
-          { status: 409 }
-        );
-      }
-      item.status = "needs_clarification";
-      item.addressed = null;
-      item.resolved = null;
-      message = {
-        id: msgId,
-        author: structuredClone(input.author),
-        created_at: now,
-        kind: { kind: "clarification_requested", question: input.body },
-      };
-    } else {
-      if (input.author.kind === "human") {
-        if (
-          item.status === "needs_clarification" ||
-          item.status === "addressed" ||
-          item.status === "resolved"
-        ) {
-          item.status = "open";
-          item.addressed = null;
-          item.resolved = null;
-        }
-      }
-      message = {
-        id: msgId,
-        author: structuredClone(input.author),
-        created_at: now,
-        kind: { kind: "comment", body: input.body },
-      };
-    }
-
-    item.messages.push(message);
-    item.updated_at = now;
-
-    const detail = this.toDetail(item);
-    this.emitEvent({
-      event: "store.updated",
-      thread_id: id,
-      etag: detail.etag,
-      action: input.needs_clarification ? "request_clarification" : "reply",
-    });
-    return detail;
-  }
-
-  async addressFeedback(
-    id: ThreadId,
-    input: AddressFeedbackRequest
-  ): Promise<FeedbackDetail> {
-    const item = this.findItemOrThrow(id);
-    this.assertEtag(item, input.expected_etag);
-
-    if (item.status === "resolved") {
-      throw new TransportError(
-        "invalid_state_transition",
-        "Resolved thread must be reopened before addressing",
-        { status: 409 }
-      );
-    }
-    if (!input.summary.trim()) {
       throw new TransportError(
         "validation_error",
-        "Addressed summary must not be empty",
+        "Reply body must not be empty",
         { status: 400 }
       );
     }
 
     const now = this.nextIsoTimestamp();
-    const info = {
-      summary: input.summary,
-      commit_oid: input.commit_oid ?? null,
-      artifact_sha256: input.artifact_sha256 ?? null,
-      files_touched: input.files_touched ? [...input.files_touched] : [],
-      addressed_by: structuredClone(input.author),
-      addressed_at: now,
-    };
-
-    item.status = "addressed";
-    item.addressed = info;
-    item.resolved = null;
-    item.updated_at = now;
-    item.messages.push({
+    item.comments.push({
       id: makeUuid(this.idSeq++),
-      author: structuredClone(input.author),
+      author: input.author,
+      body: input.body,
       created_at: now,
-      kind: { kind: "addressed", info: structuredClone(info) },
     });
+    // Replying as `user` on a resolved thread automatically reopens it!
+    if (item.status === "resolved" && input.author === "user") {
+      item.status = "open";
+    }
+    item.updated_at = now;
 
     const detail = this.toDetail(item);
     this.emitEvent({
       event: "store.updated",
       thread_id: id,
       etag: detail.etag,
-      action: "address",
+      action: "replied",
     });
     return detail;
   }
 
   async resolveFeedback(
     id: ThreadId,
-    input: ResolveFeedbackRequest
+    input?: ResolveFeedbackRequest
   ): Promise<FeedbackDetail> {
     const item = this.findItemOrThrow(id);
-    this.assertEtag(item, input.expected_etag);
-
-    if (input.author.kind === "agent" && !this.allowAgentResolve) {
-      throw new TransportError(
-        "unauthorized_actor",
-        "Agents cannot resolve feedback unless allow_agent_resolve is enabled",
-        { status: 403 }
-      );
-    }
-    if (item.status === "resolved") {
-      throw new TransportError(
-        "invalid_state_transition",
-        "Thread is already resolved",
-        { status: 409 }
-      );
-    }
+    this.assertEtag(item, input?.expected_etag);
 
     const now = this.nextIsoTimestamp();
-    const info = {
-      disposition: input.disposition,
-      note: input.note ?? null,
-      resolved_by: structuredClone(input.author),
-      resolved_at: now,
-    };
-
+    const reply = input?.reply?.trim();
+    if (reply) {
+      item.comments.push({
+        id: makeUuid(this.idSeq++),
+        author: input?.author ?? "user",
+        body: reply,
+        created_at: now,
+      });
+    }
     item.status = "resolved";
-    item.addressed = null;
-    item.resolved = info;
     item.updated_at = now;
-    item.messages.push({
-      id: makeUuid(this.idSeq++),
-      author: structuredClone(input.author),
-      created_at: now,
-      kind: { kind: "resolved", info: structuredClone(info) },
-    });
 
     const detail = this.toDetail(item);
     this.emitEvent({
       event: "store.updated",
       thread_id: id,
       etag: detail.etag,
-      action: "resolve",
+      action: "resolved",
     });
     return detail;
   }
 
-  async bulkResolveFeedback(
-    input: BulkResolveRequest
-  ): Promise<BulkResolveResponse> {
-    if (input.author.kind === "agent" && !this.allowAgentResolve) {
-      throw new TransportError(
-        "unauthorized_actor",
-        "Agents cannot resolve feedback",
-        { status: 403 }
-      );
-    }
-    const targetStatus = input.status ?? "addressed";
-    const disposition = input.disposition ?? "fixed";
-    const targetIds = input.thread_ids ? new Set(input.thread_ids) : null;
-
-    const matching = [...this.items.values()].filter(
-      (i) =>
-        !i.deleted_at &&
-        i.status === targetStatus &&
-        (!targetIds || targetIds.has(i.id))
-    );
-
-    const resolvedIds: ThreadId[] = [];
-    for (const item of matching) {
-      await this.resolveFeedback(item.id, {
-        author: input.author,
-        disposition,
-        note: input.note ?? null,
-      });
-      resolvedIds.push(item.id);
-    }
-
-    return {
-      resolved_ids: resolvedIds,
-      resolved_count: resolvedIds.length,
-    };
-  }
-
   async reopenFeedback(
     id: ThreadId,
-    input: ReopenFeedbackRequest
+    input?: ReopenFeedbackRequest
   ): Promise<FeedbackDetail> {
     const item = this.findItemOrThrow(id);
-    this.assertEtag(item, input.expected_etag);
-
-    if (item.status === "open") {
-      throw new TransportError(
-        "invalid_state_transition",
-        "Thread is already open",
-        { status: 409 }
-      );
-    }
-    if (item.status === "resolved" && input.author.kind === "agent") {
-      throw new TransportError(
-        "invalid_state_transition",
-        "Agents cannot reopen resolved threads",
-        { status: 409 }
-      );
-    }
+    this.assertEtag(item, input?.expected_etag);
 
     const now = this.nextIsoTimestamp();
+    const reply = input?.reply?.trim();
+    if (reply) {
+      item.comments.push({
+        id: makeUuid(this.idSeq++),
+        author: input?.author ?? "user",
+        body: reply,
+        created_at: now,
+      });
+    }
     item.status = "open";
-    item.addressed = null;
-    item.resolved = null;
     item.updated_at = now;
-    item.messages.push({
-      id: makeUuid(this.idSeq++),
-      author: structuredClone(input.author),
-      created_at: now,
-      kind: { kind: "reopened", reason: input.reason ?? null },
-    });
 
     const detail = this.toDetail(item);
     this.emitEvent({
       event: "store.updated",
       thread_id: id,
       etag: detail.etag,
-      action: "reopen",
+      action: "reopened",
     });
     return detail;
   }
@@ -877,19 +866,17 @@ export class MockMemoryTransport implements FeedbackTransport {
     const item = this.findItemOrThrow(id);
     this.assertEtag(item, input?.expected_etag);
 
-    item.deleted_at = this.nextIsoTimestamp();
-    item.updated_at = item.deleted_at;
-
+    this.items.delete(item.id);
     this.emitEvent({
       event: "store.updated",
       thread_id: id,
       etag: null,
-      action: "delete",
+      action: "deleted",
     });
   }
 
   async refreshFeedback(_input?: RefreshFeedbackInput): Promise<void> {
-    this.emitEvent({ event: "store.updated", action: "refresh" });
+    this.emitEvent({ event: "store.updated", action: "refreshed" });
   }
 
   subscribe(listener: (event: HostEvent) => void): Unsubscribe {
@@ -940,17 +927,6 @@ pub fn summarize_statuses(items: &[(&str, usize)]) -> BTreeMap<String, usize> {
     let label = "Status 🚀 summary";
     debug_assert!(label.encode_utf16().count() > 10);
     counts
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clamped_area_stays_within_unit_square() {
-        let rect = ViewportRect::clamped(0.1, 0.2, 1.5, 0.5);
-        assert!((rect.area() - 0.5).abs() < f64::EPSILON);
-    }
 }`;
 
 const SAMPLE_MD = `# Architecture
@@ -975,69 +951,48 @@ $$
 \\text{score} = 0.45 \\cdot \\text{prefix} + 0.45 \\cdot \\text{suffix} + 0.10 \\cdot \\text{proximity}
 $$
 
-For attention mechanisms and multi-document retrieval context, see [@vaswani2017].
-
-\`\`\`rust
-pub struct ArtifactAnchor {
-    pub target: ArtifactTarget,
-    pub selector: AnchorSelector,
-}
-\`\`\`
-
 #### Checklist
 
 - Verify \`etag\` optimistic concurrency before mutating a thread.
 - Keep \`list_feedback\` free of base64 image payloads.
 - Re-anchor shifted text spans dynamically without rewriting thread history.`;
 
-const SAMPLE_PY = `"""Sample Python data processing and throughput summary script."""
+const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" width="360" height="200">
+  <rect width="360" height="200" rx="12" fill="#f6f8fa" stroke="#d0d7de" />
+  <rect x="30" y="50" width="110" height="80" rx="8" fill="#0969da" opacity="0.16" stroke="#0969da" />
+  <text x="85" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#1f2328">Viewer</text>
+  <rect x="220" y="50" width="110" height="80" rx="8" fill="#1a7f37" opacity="0.16" stroke="#1a7f37" />
+  <text x="275" y="95" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#1f2328">Rust Core</text>
+  <line x1="140" y1="90" x2="220" y2="90" stroke="#636c76" stroke-width="2" />
+</svg>`;
 
-from dataclasses import dataclass
-from typing import Iterable, List, Tuple
-
-
-@dataclass(frozen=True)
-class BenchmarkPoint:
-    """Single throughput observation for a given batch size."""
-
-    batch_size: int
-    items_per_second: float
-    p95_latency_ms: float
-
-
-def normalize_throughput(points: Iterable[BenchmarkPoint]) -> List[Tuple[int, float]]:
-    """Normalize throughput scores relative to the peak batch observation."""
-    collected = list(points)
-    if not collected:
-        return []
-    peak = max(point.items_per_second for point in collected)
-    if peak <= 0.0:
-        return [(point.batch_size, 0.0) for point in collected]
-    return [
-        (point.batch_size, round(point.items_per_second / peak, 4))
-        for point in collected
-    ]`;
-
-/** Creates a demo `MockMemoryTransport` seeded with sample Rust, Markdown, and Python artifacts and threads. */
+/** Creates a demo `MockMemoryTransport` seeded with v3 2-state sample files & threads. */
 export async function createDemoTransport(): Promise<MockMemoryTransport> {
   const transport = new MockMemoryTransport({
     workspaceName: "AgentFeedback Demo (?demo=1)",
-    initialTarget: "fixtures/artifacts/sample.md",
+    initialTarget: null,
     files: [
-      { path: "fixtures/artifacts/sample.md", content: SAMPLE_MD, mediaType: "markdown" },
-      { path: "fixtures/artifacts/sample.rs", content: SAMPLE_RS, mediaType: "text" },
-      { path: "fixtures/artifacts/sample.py", content: SAMPLE_PY, mediaType: "text" },
+      {
+        path: "fixtures/artifacts/sample.md",
+        content: SAMPLE_MD,
+        mediaType: "markdown",
+      },
+      {
+        path: "fixtures/artifacts/sample.rs",
+        content: SAMPLE_RS,
+        mediaType: "text",
+      },
+      {
+        path: "fixtures/artifacts/sample.svg",
+        content: SAMPLE_SVG,
+        mediaType: "svg",
+      },
     ],
   });
 
-  const reviewer: Author = { kind: "human", name: "Alex", role: "author" };
-  const agent: Author = { kind: "agent", name: "Codex", model: "gpt-5" };
-
-  // 1. Addressed thread on sample.rs
   const t1 = await transport.createFeedback({
-    author: reviewer,
-    severity: "major",
-    body: "Guard negative width/height or document why clamping to 0.0 handles negative coordinates.",
+    author: "user",
+    body: "Clarify that negative widths clamp to 0.0 instead of returning an error.",
     anchor: {
       target: {
         kind: "workspace_file",
@@ -1051,21 +1006,15 @@ export async function createDemoTransport(): Promise<MockMemoryTransport> {
       },
     },
   });
-  await transport.addressFeedback(t1.item.id, {
-    author: agent,
-    summary:
-      "Verified `f64::clamp(0.0, 1.0)` clamps negative inputs safely to 0.0 and added doc comment clarification.",
-    commit_oid: "9f3c21a7e",
-    artifact_sha256: sha256Hex(SAMPLE_RS),
-    files_touched: ["fixtures/artifacts/sample.rs"],
+  await transport.resolveFeedback(t1.item.id, {
+    author: "agent",
+    reply: "Added explicit doc comment explaining `[0.0, 1.0]` clamping.",
     expected_etag: t1.etag,
   });
 
-  // 2. Needs clarification thread on sample.md table
-  const t2 = await transport.createFeedback({
-    author: reviewer,
-    severity: "question",
-    body: "Should the resolver storage column specify `.agent-feedback/.cache/reanchor.json` explicitly?",
+  await transport.createFeedback({
+    author: "user",
+    body: "Should the resolver storage column specify `.agent-feedback/.cache/`?",
     anchor: {
       target: {
         kind: "workspace_file",
@@ -1082,59 +1031,22 @@ export async function createDemoTransport(): Promise<MockMemoryTransport> {
       },
     },
   });
-  await transport.replyFeedback(t2.item.id, {
-    author: agent,
-    needs_clarification: true,
-    body: "Do you also want `index.json` mentioned in the same cell, or only `reanchor.json`?",
-    expected_etag: t2.etag,
-  });
 
-  // 3. Open thread on sample.md checklist
   await transport.createFeedback({
-    author: reviewer,
-    severity: "minor",
-    body: "Add a checklist bullet covering UTF-16 column validation for emoji ranges.",
+    author: "user",
+    body: "Increase contrast on the arrow between Viewer and Rust Core.",
     anchor: {
       target: {
         kind: "workspace_file",
-        path: "fixtures/artifacts/sample.md",
-        media_type: "markdown",
+        path: "fixtures/artifacts/sample.svg",
+        media_type: "svg",
       },
       selector: {
-        kind: "markdown_block",
-        heading_path: ["Architecture", "Overview", "Details", "Checklist"],
-        block_kind: "list_item",
-        block_ordinal: 13,
-        source_lines: { start_line: 36, end_line: 36 },
-        quote: extractTextQuote(SAMPLE_MD, { start_line: 36, end_line: 36 }),
+        kind: "spatial_region",
+        geometry: { kind: "rect", x: 0.38, y: 0.35, w: 0.24, h: 0.22 },
+        viewport: { width: 360, height: 200, rotation_deg: 0 },
       },
     },
-  });
-
-  // 4. Addressed thread on sample.py
-  const t4 = await transport.createFeedback({
-    author: reviewer,
-    severity: "nit",
-    body: "Ensure empty iterables return `[]` before calling `max(...)`.",
-    anchor: {
-      target: {
-        kind: "workspace_file",
-        path: "fixtures/artifacts/sample.py",
-        media_type: "text",
-      },
-      selector: {
-        kind: "text_range",
-        lines: { start_line: 18, end_line: 21 },
-        quote: extractTextQuote(SAMPLE_PY, { start_line: 18, end_line: 21 }),
-      },
-    },
-  });
-  await transport.addressFeedback(t4.item.id, {
-    author: agent,
-    summary: "Confirmed early `if not collected: return []` guard precedes `max(...)`.",
-    commit_oid: "a4b810d",
-    files_touched: ["fixtures/artifacts/sample.py"],
-    expected_etag: t4.etag,
   });
 
   return transport;

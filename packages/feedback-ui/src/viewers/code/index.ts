@@ -1,7 +1,5 @@
 import type {
-  FeedbackDetail,
   LineSpan,
-  Severity,
   ThreadId,
 } from "@agent-feedback/protocol";
 import type {
@@ -23,10 +21,11 @@ import { inferCodeLang, tokenizeCodeLines } from "../../core/tokenizer.js";
 import { createIcon } from "../../icons.js";
 import { clearChildren, el } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
+import { openContextMenu } from "../../ui/popover.js";
 import {
   getEffectiveSelector,
   highestPriorityStatus,
-  renderInlineComposer,
+  renderCommentComposer,
   renderInlineThreadCard,
 } from "../inline-widgets.js";
 
@@ -58,6 +57,96 @@ function splitLinesPreservingCount(source: string): string[] {
     : normalized.split("\n");
 }
 
+function getUtf16OffsetWithinCell(
+  cell: HTMLElement,
+  targetNode: Node,
+  targetOffset: number
+): number | null {
+  if (!cell.contains(targetNode)) return null;
+  let offset = 0;
+  const walk = (node: Node): boolean => {
+    if (node === targetNode) {
+      if (node.nodeType === 3) {
+        offset += Math.min(targetOffset, (node.textContent ?? "").length);
+      } else {
+        for (let i = 0; i < Math.min(targetOffset, node.childNodes.length); i++) {
+          offset += (node.childNodes[i]?.textContent ?? "").length;
+        }
+      }
+      return true;
+    }
+    if (node.nodeType === 3) {
+      offset += (node.textContent ?? "").length;
+      return false;
+    }
+    for (let i = 0; i < node.childNodes.length; i++) {
+      if (walk(node.childNodes[i]!)) return true;
+    }
+    return false;
+  };
+  return walk(cell) ? offset : null;
+}
+
+function extractSelectionLineSpanFromTable(
+  tbody: HTMLElement,
+  lines: readonly string[]
+): LineSpan | null {
+  if (typeof window === "undefined") return null;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!tbody.contains(range.startContainer) || !tbody.contains(range.endContainer)) {
+    return null;
+  }
+
+  const startEl =
+    range.startContainer instanceof HTMLElement
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const endEl =
+    range.endContainer instanceof HTMLElement
+      ? range.endContainer
+      : range.endContainer.parentElement;
+
+  const startRow = startEl?.closest("tr[data-line]") as HTMLElement | null;
+  const endRow = endEl?.closest("tr[data-line]") as HTMLElement | null;
+  if (!startRow || !endRow) return null;
+
+  const startLine = Number.parseInt(startRow.dataset.line ?? "", 10);
+  const endLine = Number.parseInt(endRow.dataset.line ?? "", 10);
+  if (Number.isNaN(startLine) || Number.isNaN(endLine)) return null;
+
+  const startCell = startRow.querySelector(".af-code-cell") as HTMLElement | null;
+  const endCell = endRow.querySelector(".af-code-cell") as HTMLElement | null;
+
+  const rawStartCol = startCell
+    ? getUtf16OffsetWithinCell(startCell, range.startContainer, range.startOffset)
+    : null;
+  const rawEndCol = endCell
+    ? getUtf16OffsetWithinCell(endCell, range.endContainer, range.endOffset)
+    : null;
+
+  const sLineLen = lines[startLine - 1]?.length ?? 0;
+  const eLineLen = lines[endLine - 1]?.length ?? 0;
+  const start_col =
+    rawStartCol !== null ? Math.max(0, Math.min(sLineLen, rawStartCol)) : undefined;
+  const end_col =
+    rawEndCol !== null ? Math.max(0, Math.min(eLineLen, rawEndCol)) : undefined;
+
+  if (startLine <= endLine) {
+    return {
+      start_line: startLine,
+      end_line: endLine,
+      start_col,
+      end_col,
+    };
+  }
+  return {
+    start_line: endLine,
+    end_line: startLine,
+  };
+}
+
 export const codeViewerFactory: ViewerFactory = {
   mount(container: HTMLElement, initialProps: ViewerProps): ViewerInstance {
     let props = initialProps;
@@ -73,14 +162,13 @@ export const codeViewerFactory: ViewerFactory = {
     let activeDraft: DraftAnchorInput | null = null;
     let activeDraftEndLine: number | "whole" | null = null;
     let draftBody = "";
-    let draftSeverity: Severity | null = null;
 
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
     let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
 
     const root = el("div", { className: "af-viewer-shell af-code-viewer" });
-    const toolbar = el("div", { className: "af-viewer-toolbar" });
+    const subBar = el("div", { className: "af-viewer-subbar" });
     const scrollHost = el("div", { className: "af-code-scroll" });
     const wholeSlot = el("div", { className: "af-whole-slot" });
     const table = el("table", { className: "af-code-table" });
@@ -88,7 +176,7 @@ export const codeViewerFactory: ViewerFactory = {
     table.appendChild(tbody);
     scrollHost.appendChild(wholeSlot);
     scrollHost.appendChild(table);
-    root.appendChild(toolbar);
+    root.appendChild(subBar);
     root.appendChild(scrollHost);
 
     clearChildren(container);
@@ -97,45 +185,31 @@ export const codeViewerFactory: ViewerFactory = {
     const lineRows = new Map<number, HTMLTableRowElement>();
     const inlineRows: HTMLTableRowElement[] = [];
 
-    function renderToolbar(): void {
+    function renderSubBar(): void {
       const info = getTextContentValue(props);
       const lang = inferCodeLang(info.path);
-      clearChildren(toolbar);
-      toolbar.appendChild(
+      clearChildren(subBar);
+      subBar.appendChild(
         el(
           "div",
-          { className: "af-viewer-toolbar-left" },
+          { className: "af-viewer-subbar-left" },
           el("span", { className: "af-viewer-path af-mono" }, info.path),
           el("span", { className: "af-lang-badge" }, lang.toUpperCase()),
-          el(
-            "span",
-            { className: "af-line-count-pill" },
-            `${lines.length} lines`
-          ),
-          props.threads.length > 0
+          el("span", { className: "af-line-count-pill" }, `${lines.length} lines`),
+          !props.readonly
             ? el(
-                "span",
-                { className: "af-thread-count-pill" },
-                `${props.threads.length} thread${props.threads.length === 1 ? "" : "s"}`
+                "button",
+                {
+                  type: "button",
+                  className: "af-btn af-btn-ghost af-btn-xs",
+                  onClick: () => startWholeFileDraft(),
+                },
+                createIcon("messageSquare", 12),
+                "File comment"
               )
             : null
         )
       );
-
-      if (!props.readonly) {
-        toolbar.appendChild(
-          el(
-            "button",
-            {
-              type: "button",
-              className: "af-btn af-btn-secondary af-btn-sm",
-              onClick: () => startWholeFileDraft(),
-            },
-            createIcon("messageSquare", 13),
-            "Comment on Whole File"
-          )
-        );
-      }
     }
 
     function buildDraftForSpan(span: LineSpan): DraftAnchorInput {
@@ -178,7 +252,6 @@ export const codeViewerFactory: ViewerFactory = {
       activeDraft = null;
       activeDraftEndLine = null;
       draftBody = "";
-      draftSeverity = null;
       syncDecorationsAndInlineRows();
     }
 
@@ -201,7 +274,7 @@ export const codeViewerFactory: ViewerFactory = {
           {
             type: "button",
             className: "af-gutter-plus",
-            title: `Comment on line ${lineNum} (Shift+click for range)`,
+            title: `Add comment on line ${lineNum} (Shift+click for range)`,
             "aria-label": `Add comment on line ${lineNum}`,
             onClick: (e: MouseEvent) => {
               e.stopPropagation();
@@ -267,6 +340,25 @@ export const codeViewerFactory: ViewerFactory = {
           {
             className: "af-code-row",
             dataset: { line: String(lineNum) },
+            onContextMenu: (e: MouseEvent) => {
+              if (props.readonly) return;
+              e.preventDefault();
+              const textSel = extractSelectionLineSpanFromTable(tbody, lines);
+              const span: LineSpan =
+                textSel ??
+                (selectedSpan && lineInSpan(lineNum, selectedSpan)
+                  ? selectedSpan
+                  : { start_line: lineNum, end_line: lineNum });
+              openContextMenu(e.clientX, e.clientY, [
+                {
+                  label: "Add Comment",
+                  onSelect: () => {
+                    anchorLine = span.start_line;
+                    openDraftForSpan(span);
+                  },
+                },
+              ]);
+            },
           },
           gutterTd,
           codeTd
@@ -290,8 +382,8 @@ export const codeViewerFactory: ViewerFactory = {
       const prevScrollTop = scrollHost.scrollTop;
       const prevScrollLeft = scrollHost.scrollLeft;
 
-      // Capture active focus inside inline composer or reply box before reconciling
-      const activeEl = document.activeElement;
+      const activeEl =
+        typeof document !== "undefined" ? document.activeElement : null;
       const activeDraftFocused = Boolean(
         activeEl && activeEl.classList.contains("af-inline-textarea")
       );
@@ -301,17 +393,15 @@ export const codeViewerFactory: ViewerFactory = {
               .threadId ?? null
           : null;
 
-      // Remove previous inline rows
       for (const row of inlineRows) {
         row.remove();
       }
       inlineRows.length = 0;
       clearChildren(wholeSlot);
 
-      // Index threads per line and per end_line
-      const threadsByLine = new Map<number, FeedbackDetail[]>();
-      const threadsByEndLine = new Map<number, FeedbackDetail[]>();
-      const wholeThreads: FeedbackDetail[] = [];
+      const threadsByLine = new Map<number, typeof props.threads[number][]>();
+      const threadsByEndLine = new Map<number, typeof props.threads[number][]>();
+      const wholeThreads: typeof props.threads[number][] = [];
 
       for (const detail of props.threads) {
         const selector = getEffectiveSelector(detail);
@@ -324,7 +414,10 @@ export const codeViewerFactory: ViewerFactory = {
           wholeThreads.push(detail);
           continue;
         }
-        const clampedStart = Math.max(1, Math.min(lines.length || 1, span.start_line));
+        const clampedStart = Math.max(
+          1,
+          Math.min(lines.length || 1, span.start_line)
+        );
         const clampedEnd = Math.max(
           clampedStart,
           Math.min(lines.length || clampedStart, span.end_line)
@@ -339,7 +432,6 @@ export const codeViewerFactory: ViewerFactory = {
         else threadsByEndLine.set(clampedEnd, [detail]);
       }
 
-      // Render whole-file threads & whole-file draft
       if (wholeThreads.length > 0 || activeDraftEndLine === "whole") {
         for (const detail of wholeThreads) {
           const isSelected = props.selectedThreadId === detail.item.id;
@@ -348,7 +440,7 @@ export const codeViewerFactory: ViewerFactory = {
           wholeSlot.appendChild(
             renderInlineThreadCard({
               detail,
-              anchorLabel: "Whole File",
+              anchorLabel: "File",
               expanded,
               selected: isSelected,
               readonly: props.readonly,
@@ -366,16 +458,12 @@ export const codeViewerFactory: ViewerFactory = {
         }
         if (activeDraftEndLine === "whole" && activeDraft) {
           wholeSlot.appendChild(
-            renderInlineComposer({
-              anchorLabel: "Whole File",
+            renderCommentComposer({
+              anchorLabel: "File",
               draft: activeDraft,
               initialBody: draftBody,
-              initialSeverity: draftSeverity,
               onBodyChange: (b) => {
                 draftBody = b;
-              },
-              onSeverityChange: (s) => {
-                draftSeverity = s;
               },
               onCancel: clearDraft,
               callbacks: props.callbacks,
@@ -384,7 +472,6 @@ export const codeViewerFactory: ViewerFactory = {
         }
       }
 
-      // Update per-line classes & insert inline rows below anchored lines
       for (const [lineNum, tr] of lineRows.entries()) {
         const lineThreads = threadsByLine.get(lineNum) ?? [];
         const topStatus = highestPriorityStatus(lineThreads);
@@ -395,12 +482,7 @@ export const codeViewerFactory: ViewerFactory = {
 
         tr.classList.toggle("af-line-selected", isSel);
         tr.classList.toggle("af-line-active-thread", hasSelectedThread);
-        tr.classList.remove(
-          "af-line-open",
-          "af-line-clarification",
-          "af-line-addressed",
-          "af-line-resolved"
-        );
+        tr.classList.remove("af-line-open", "af-line-resolved");
         if (topStatus) {
           tr.classList.add(`af-line-${statusSlug(topStatus)}`);
         }
@@ -413,13 +495,14 @@ export const codeViewerFactory: ViewerFactory = {
         }
 
         const endThreads = threadsByEndLine.get(lineNum) ?? [];
-        const hasDraftHere = activeDraftEndLine === lineNum && activeDraft !== null;
+        const hasDraftHere =
+          activeDraftEndLine === lineNum && activeDraft !== null;
         if (endThreads.length > 0 || hasDraftHere) {
           const stack = el("div", { className: "af-inline-stack" });
           for (const detail of endThreads) {
             const selector = getEffectiveSelector(detail);
             const span = extractSelectorLineSpan(selector);
-            const anchorLbl = span ? formatLineSpan(span) : "Thread";
+            const anchorLbl = span ? formatLineSpan(span) : undefined;
             const isSelected = props.selectedThreadId === detail.item.id;
             const expanded =
               isSelected || expandedThreadIds.has(detail.item.id);
@@ -449,16 +532,12 @@ export const codeViewerFactory: ViewerFactory = {
                 ? activeDraft.selector.lines
                 : null;
             stack.appendChild(
-              renderInlineComposer({
+              renderCommentComposer({
                 anchorLabel: span ? formatLineSpan(span) : `L${lineNum}`,
                 draft: activeDraft,
                 initialBody: draftBody,
-                initialSeverity: draftSeverity,
                 onBodyChange: (b) => {
                   draftBody = b;
-                },
-                onSeverityChange: (s) => {
-                  draftSeverity = s;
                 },
                 onCancel: clearDraft,
                 callbacks: props.callbacks,
@@ -505,19 +584,16 @@ export const codeViewerFactory: ViewerFactory = {
     }
 
     const onComposerSubmit = () => {
-      // Clear local draft state when a thread is newly selected or created
       activeDraft = null;
       activeDraftEndLine = null;
       draftBody = "";
-      draftSeverity = null;
       selectedSpan = null;
     };
     root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
-    // Initial render
     renderCodeRows();
-    renderToolbar();
+    renderSubBar();
     if (initialProps.selectedThreadId) {
       expandedThreadIds.add(initialProps.selectedThreadId);
     }
@@ -530,7 +606,6 @@ export const codeViewerFactory: ViewerFactory = {
         const prevThreadCount = props.threads.length;
         props = nextProps;
 
-        // If a brand-new thread was created while draft was open, close inline draft
         if (
           activeDraft &&
           nextProps.selectedThreadId &&
@@ -540,7 +615,6 @@ export const codeViewerFactory: ViewerFactory = {
           activeDraft = null;
           activeDraftEndLine = null;
           draftBody = "";
-          draftSeverity = null;
           selectedSpan = null;
         }
         lastSelectedThreadId = nextProps.selectedThreadId;
@@ -561,13 +635,12 @@ export const codeViewerFactory: ViewerFactory = {
             activeDraft = null;
             activeDraftEndLine = null;
             draftBody = "";
-            draftSeverity = null;
             selectedSpan = null;
             anchorLine = null;
           }
           renderCodeRows();
         }
-        renderToolbar();
+        renderSubBar();
         syncDecorationsAndInlineRows();
         if (nextInfo.path === prevInfo.path) {
           scrollHost.scrollTop = prevTop;

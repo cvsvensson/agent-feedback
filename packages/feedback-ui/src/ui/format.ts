@@ -1,53 +1,23 @@
 import type {
-  AddressedInfo,
   AnchorDriftStatus,
-  Author,
+  AuthorKind,
+  CommentMessage,
   FeedbackStatus,
-  Severity,
-  ThreadMessage,
+  SourceHint,
 } from "@agent-feedback/protocol";
 import { createIcon } from "../icons.js";
 import { el } from "./dom.js";
 
 export function statusLabel(status: FeedbackStatus): string {
-  switch (status) {
-    case "open":
-      return "Open";
-    case "needs_clarification":
-      return "Needs Clarification";
-    case "addressed":
-      return "Addressed";
-    case "resolved":
-      return "Resolved";
-  }
+  return status === "open" ? "Open" : "Resolved";
 }
 
 export function statusSlug(status: FeedbackStatus): string {
-  switch (status) {
-    case "open":
-      return "open";
-    case "needs_clarification":
-      return "clarification";
-    case "addressed":
-      return "addressed";
-    case "resolved":
-      return "resolved";
-  }
+  return status === "open" ? "open" : "resolved";
 }
 
-export function severityLabel(severity: Severity): string {
-  switch (severity) {
-    case "blocking":
-      return "Blocking";
-    case "major":
-      return "Major";
-    case "minor":
-      return "Minor";
-    case "nit":
-      return "Nit";
-    case "question":
-      return "Question";
-  }
+export function authorLabel(author: AuthorKind): string {
+  return author === "agent" ? "Agent" : "You";
 }
 
 export function driftLabel(
@@ -60,7 +30,7 @@ export function driftLabel(
     case "shifted":
       return "Shifted";
     case "modified_in_place":
-      return "Modified in place";
+      return "Modified";
     case "ambiguous":
       return "Ambiguous";
     case "detached":
@@ -95,18 +65,15 @@ export function formatRelativeTime(iso: string): string {
   return iso.slice(0, 10);
 }
 
-export function renderAuthorBadge(author: Author): HTMLElement {
-  const isAgent = author.kind === "agent";
+export function renderAuthorBadge(author: AuthorKind): HTMLElement {
+  const isAgent = author === "agent";
   return el(
     "span",
     {
-      className: `af-author-badge ${isAgent ? "af-author-agent" : "af-author-human"}`,
+      className: `af-author-badge ${isAgent ? "af-author-agent" : "af-author-user"}`,
     },
-    createIcon(isAgent ? "bot" : "user", 12),
-    el("span", {}, author.name),
-    isAgent && author.model
-      ? el("span", { className: "af-author-meta" }, author.model)
-      : null
+    createIcon(isAgent ? "bot" : "user", 11),
+    el("span", {}, authorLabel(author))
   );
 }
 
@@ -119,149 +86,46 @@ export function renderStatusPill(status: FeedbackStatus): HTMLElement {
   );
 }
 
-export function renderSeverityBadge(
-  severity: Severity | null | undefined
-): HTMLElement | null {
-  if (!severity) return null;
+export function renderSourceHintChip(
+  hint: SourceHint,
+  onNavigate?: (hint: SourceHint) => void
+): HTMLElement {
+  const lineText =
+    hint.lines.end_line > hint.lines.start_line
+      ? `${hint.lines.start_line}-${hint.lines.end_line}`
+      : `${hint.lines.start_line}`;
+  const label = `\u2197 ${hint.path}:${lineText}`;
   return el(
-    "span",
-    { className: `af-severity-badge af-severity-${severity}` },
-    severityLabel(severity)
+    "button",
+    {
+      type: "button",
+      className: "af-source-hint-chip af-mono",
+      title: hint.note
+        ? `${hint.resolver} (${hint.confidence}): ${hint.note}`
+        : `Jump to ${hint.path}:${lineText} (${hint.resolver})`,
+      onClick: (e: Event) => {
+        e.stopPropagation();
+        onNavigate?.(hint);
+      },
+    },
+    label
   );
 }
 
-export function renderAddressedBox(
-  addressed: AddressedInfo,
-  onOpenFile?: (path: string) => void
-): HTMLElement {
-  const metaItems: (HTMLElement | null)[] = [];
-  if (addressed.commit_oid) {
-    metaItems.push(
-      el(
-        "span",
-        { className: "af-meta-chip af-mono", title: addressed.commit_oid },
-        createIcon("gitCommit", 12),
-        addressed.commit_oid.slice(0, 7)
-      )
-    );
-  }
-  if (addressed.artifact_sha256) {
-    metaItems.push(
-      el(
-        "span",
-        {
-          className: "af-meta-chip af-mono",
-          title: `Artifact SHA-256: ${addressed.artifact_sha256}`,
-        },
-        `sha:${addressed.artifact_sha256.slice(0, 8)}`
-      )
-    );
-  }
-
-  const touched = addressed.files_touched ?? [];
-
+export function renderCommentEntry(msg: CommentMessage): HTMLElement {
   return el(
     "div",
-    { className: "af-addressed-box" },
+    { className: `af-comment-entry af-comment-${msg.author}` },
     el(
       "div",
-      { className: "af-addressed-header" },
+      { className: "af-comment-header" },
+      renderAuthorBadge(msg.author),
       el(
         "span",
-        { className: "af-addressed-title" },
-        createIcon("checkDouble", 14),
-        "Addressed for Verification"
-      ),
-      renderAuthorBadge(addressed.addressed_by)
+        { className: "af-comment-time", title: msg.created_at },
+        formatRelativeTime(msg.created_at)
+      )
     ),
-    el("p", { className: "af-addressed-summary" }, addressed.summary),
-    touched.length > 0
-      ? el(
-          "div",
-          { className: "af-touched-files" },
-          el("span", { className: "af-touched-label" }, "Files touched:"),
-          ...touched.map((filePath) =>
-            el(
-              "button",
-              {
-                type: "button",
-                className: "af-file-chip af-mono",
-                title: `Open ${filePath}`,
-                onClick: (e: Event) => {
-                  e.stopPropagation();
-                  onOpenFile?.(filePath);
-                },
-              },
-              filePath
-            )
-          )
-        )
-      : null,
-    metaItems.length > 0
-      ? el("div", { className: "af-addressed-meta" }, ...metaItems)
-      : null
+    el("div", { className: "af-comment-body" }, msg.body)
   );
-}
-
-export function renderMessageEntry(msg: ThreadMessage): HTMLElement {
-  const kind = msg.kind;
-  const header = el(
-    "div",
-    { className: "af-msg-header" },
-    renderAuthorBadge(msg.author),
-    el(
-      "span",
-      { className: "af-msg-time", title: msg.created_at },
-      formatRelativeTime(msg.created_at)
-    )
-  );
-
-  let bodyEl: HTMLElement;
-  let extraClass = "";
-
-  switch (kind.kind) {
-    case "comment":
-      bodyEl = el("div", { className: "af-msg-body" }, kind.body);
-      break;
-    case "clarification_requested":
-      extraClass = "af-msg-clarification";
-      bodyEl = el(
-        "div",
-        { className: "af-msg-clarification-box" },
-        el(
-          "div",
-          { className: "af-msg-callout-label" },
-          createIcon("helpCircle", 13),
-          "Clarification Requested"
-        ),
-        el("div", { className: "af-msg-body" }, kind.question)
-      );
-      break;
-    case "addressed":
-      extraClass = "af-msg-event";
-      bodyEl = el(
-        "div",
-        { className: "af-msg-event-text" },
-        `Marked addressed: ${kind.info.summary}`
-      );
-      break;
-    case "resolved":
-      extraClass = "af-msg-event";
-      bodyEl = el(
-        "div",
-        { className: "af-msg-event-text" },
-        `Resolved (${kind.info.disposition})${kind.info.note ? `: ${kind.info.note}` : ""}`
-      );
-      break;
-    case "reopened":
-      extraClass = "af-msg-event";
-      bodyEl = el(
-        "div",
-        { className: "af-msg-event-text" },
-        `Reopened${kind.reason ? `: ${kind.reason}` : ""}`
-      );
-      break;
-  }
-
-  return el("div", { className: `af-msg-entry ${extraClass}` }, header, bodyEl);
 }

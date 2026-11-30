@@ -1,9 +1,8 @@
 import type {
-  AddressFeedbackRequest,
   ArtifactContent,
   ArtifactTarget,
-  BulkResolveRequest,
-  BulkResolveResponse,
+  BlobRef,
+  BlobUploadResponse,
   CreateFeedbackRequest,
   DeleteFeedbackRequest,
   FeedbackDetail,
@@ -20,6 +19,7 @@ import type {
   WorkspaceFileEntry,
 } from "@agent-feedback/protocol";
 import type {
+  ArtifactBytes,
   FeedbackTransport,
   ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
@@ -28,14 +28,10 @@ import type {
   TransportCapabilities,
   TransportErrorCode,
   Unsubscribe,
+  UploadBlobMeta,
 } from "@agent-feedback/protocol";
 import { TransportError } from "@agent-feedback/protocol";
-
-export interface ServerInfoResponse {
-  workspace_name: string;
-  initial_target: string | null;
-  capabilities: TransportCapabilities;
-}
+import type { DocumentServerInfo } from "../core/store.js";
 
 export interface BrowserLocationLike {
   protocol: string;
@@ -76,12 +72,7 @@ export interface HttpWsTransportOptions {
   reconnectMaxDelayMs?: number;
 }
 
-const ALL_STATUSES: readonly FeedbackStatus[] = [
-  "open",
-  "needs_clarification",
-  "addressed",
-  "resolved",
-];
+const ALL_STATUSES: readonly FeedbackStatus[] = ["open", "resolved"];
 
 const KNOWN_ERROR_CODES = new Set<TransportErrorCode>([
   "validation_error",
@@ -89,7 +80,6 @@ const KNOWN_ERROR_CODES = new Set<TransportErrorCode>([
   "not_found",
   "short_id_ambiguous",
   "etag_conflict",
-  "invalid_state_transition",
   "unauthorized_actor",
   "lock_timeout",
   "network_error",
@@ -110,7 +100,10 @@ function mapStatusToErrorCode(status: number): TransportErrorCode {
     case 409:
       return "etag_conflict";
     case 423:
+    case 503:
       return "lock_timeout";
+    case 501:
+      return "unsupported";
     default:
       return "internal_error";
   }
@@ -190,8 +183,7 @@ export class HttpWsTransport implements FeedbackTransport {
   readonly kind = "http" as const;
   capabilities: TransportCapabilities = {
     supportsGitDiff: false,
-    supportsBlobUpload: false,
-    supportsOfflinePatchExport: false,
+    supportsBlobUpload: true,
     supportsResolve: true,
     supportsRefresh: true,
     isReadOnly: false,
@@ -231,7 +223,10 @@ export class HttpWsTransport implements FeedbackTransport {
 
     if (options.wsBaseUrl) {
       this.wsBaseUrl = options.wsBaseUrl.replace(/\/+$/, "");
-    } else if (this.baseUrl.startsWith("http://") || this.baseUrl.startsWith("https://")) {
+    } else if (
+      this.baseUrl.startsWith("http://") ||
+      this.baseUrl.startsWith("https://")
+    ) {
       this.wsBaseUrl = this.baseUrl.replace(/^http/i, "ws");
     } else if (loc?.host) {
       const wsProto = loc.protocol === "https:" ? "wss:" : "ws:";
@@ -241,8 +236,7 @@ export class HttpWsTransport implements FeedbackTransport {
     }
 
     this.fetchFn =
-      options.fetchFn ??
-      ((input, init) => globalThis.fetch(input, init));
+      options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
 
     this.webSocketFactory =
       options.webSocketFactory ??
@@ -276,8 +270,8 @@ export class HttpWsTransport implements FeedbackTransport {
     );
   }
 
-  async fetchServerInfo(): Promise<ServerInfoResponse> {
-    const info = await this.requestJson<ServerInfoResponse>("GET", "/api/info");
+  async fetchServerInfo(): Promise<DocumentServerInfo> {
+    const info = await this.requestJson<DocumentServerInfo>("GET", "/api/info");
     if (info.capabilities) {
       this.capabilities = { ...info.capabilities };
     }
@@ -317,19 +311,10 @@ export class HttpWsTransport implements FeedbackTransport {
     options?: ReadArtifactOptions
   ): Promise<ArtifactContent> {
     const params = new URLSearchParams();
-    switch (target.kind) {
-      case "workspace_file":
-        params.set("path", target.path);
-        break;
-      case "git_diff_entry":
-        params.set("kind", "git_diff_entry");
-        params.set("path", target.new_path);
-        params.set("basis", JSON.stringify(target.basis));
-        break;
-      case "external_artifact":
-        params.set("kind", "external_artifact");
-        params.set("sha256", target.sha256);
-        break;
+    if (target.kind === "workspace_file") {
+      params.set("path", target.path);
+    } else {
+      params.set("target", JSON.stringify(target));
     }
     if (options?.diffView) {
       params.set("diff_view", options.diffView);
@@ -360,6 +345,72 @@ export class HttpWsTransport implements FeedbackTransport {
     return content;
   }
 
+  async readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes> {
+    const path =
+      target.kind === "workspace_file"
+        ? target.path
+        : target.kind === "git_diff_entry"
+          ? target.new_path
+          : null;
+    if (!path) {
+      throw new TransportError(
+        "unsupported",
+        "External artifacts cannot be fetched from /api/raw"
+      );
+    }
+    const res = await this.performFetch(
+      "GET",
+      `/api/raw?path=${encodeURIComponent(path)}`
+    );
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const mimeType =
+      res.headers.get("content-type") ?? "application/octet-stream";
+    return { bytes, mimeType };
+  }
+
+  async uploadBlob(
+    pngBytes: Uint8Array,
+    meta?: UploadBlobMeta
+  ): Promise<BlobRef> {
+    const headers: Record<string, string> = {
+      "Content-Type": meta?.mediaType ?? "image/png",
+    };
+    if (this.token) {
+      headers["Authorization"] = `Bearer ${this.token}`;
+    }
+
+    const copy = new Uint8Array(pngBytes.byteLength);
+    copy.set(pngBytes);
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}/api/blobs`, {
+        method: "POST",
+        headers,
+        body: copy,
+      });
+    } catch (err) {
+      throw new TransportError(
+        "network_error",
+        err instanceof Error ? err.message : "Blob upload network request failed"
+      );
+    }
+
+    if (!response.ok) {
+      throw await this.parseErrorResponse(response);
+    }
+    const parsed = (await response.json()) as BlobUploadResponse;
+    return parsed.blob;
+  }
+
+  async readBlobBytes(sha256: Sha256Hex): Promise<Uint8Array> {
+    const res = await this.performFetch(
+      "GET",
+      `/api/blobs/${encodeURIComponent(sha256)}`
+    );
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async listFeedback(
     query?: ListFeedbackQuery
   ): Promise<ListFeedbackResponse> {
@@ -373,8 +424,6 @@ export class HttpWsTransport implements FeedbackTransport {
     }
     if (query?.path) params.set("path", query.path);
     if (query?.kind) params.set("kind", query.kind);
-    if (query?.severity) params.set("severity", query.severity);
-    if (query?.tag) params.set("tag", query.tag);
     if (query?.search) params.set("search", query.search);
     if (query?.limit !== undefined && query.limit !== null) {
       params.set("limit", String(query.limit));
@@ -414,46 +463,25 @@ export class HttpWsTransport implements FeedbackTransport {
     );
   }
 
-  async addressFeedback(
-    id: ThreadId,
-    input: AddressFeedbackRequest
-  ): Promise<FeedbackDetail> {
-    return this.requestJson<FeedbackDetail>(
-      "POST",
-      `/api/feedback/${encodeURIComponent(id)}/address`,
-      input
-    );
-  }
-
   async resolveFeedback(
     id: ThreadId,
-    input: ResolveFeedbackRequest
+    input?: ResolveFeedbackRequest
   ): Promise<FeedbackDetail> {
     return this.requestJson<FeedbackDetail>(
       "POST",
       `/api/feedback/${encodeURIComponent(id)}/resolve`,
-      input
-    );
-  }
-
-  async bulkResolveFeedback(
-    input: BulkResolveRequest
-  ): Promise<BulkResolveResponse> {
-    return this.requestJson<BulkResolveResponse>(
-      "POST",
-      "/api/feedback/bulk-resolve",
-      input
+      input ?? { author: "user" }
     );
   }
 
   async reopenFeedback(
     id: ThreadId,
-    input: ReopenFeedbackRequest
+    input?: ReopenFeedbackRequest
   ): Promise<FeedbackDetail> {
     return this.requestJson<FeedbackDetail>(
       "POST",
       `/api/feedback/${encodeURIComponent(id)}/reopen`,
-      input
+      input ?? { author: "user" }
     );
   }
 
@@ -658,7 +686,9 @@ export class HttpWsTransport implements FeedbackTransport {
               : mapStatusToErrorCode(response.status);
           return new TransportError(
             code,
-            parsed.error.message || response.statusText || `HTTP ${response.status}`,
+            parsed.error.message ||
+              response.statusText ||
+              `HTTP ${response.status}`,
             { status: response.status, details: parsed.error.details }
           );
         }
