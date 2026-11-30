@@ -26,12 +26,13 @@ use tokio::sync::broadcast;
 
 use crate::error::AppError;
 use crate::paths::{
-    classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
+    classify_workspace_media_type, mime_type_for_path, path_to_posix, resolve_jailed_path,
     resolve_untrusted_workspace_path, url_encode,
 };
+use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
 use crate::reanchor::{AnchorReconciler, CachedArtifactFile};
-use crate::watcher::{start_workspace_watcher, RecentWriteTracker, WatcherHandle};
+use crate::watcher::{start_workspace_watcher_with_pdf_sync, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
 const DEFAULT_WATCH_DEBOUNCE: Duration = Duration::from_millis(60);
@@ -91,6 +92,7 @@ pub struct FeedbackService {
     watch_debounce: Duration,
     events_tx: broadcast::Sender<HostEvent>,
     recent_writes: Arc<Mutex<RecentWriteTracker>>,
+    pdf_scan_cache: Arc<Mutex<HashMap<SafeRelativePath, PdfScanStamp>>>,
 }
 
 impl FeedbackService {
@@ -144,6 +146,7 @@ impl FeedbackService {
             watch_debounce,
             events_tx,
             recent_writes: Arc::new(Mutex::new(RecentWriteTracker::default())),
+            pdf_scan_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -205,12 +208,13 @@ impl FeedbackService {
     }
 
     pub fn start_watcher(&self) -> Result<WatcherHandle, AppError> {
-        start_workspace_watcher(
+        start_workspace_watcher_with_pdf_sync(
             self.canonical_workspace_root.clone(),
             Arc::clone(&self.store),
             Arc::clone(&self.recent_writes),
             self.events_tx.clone(),
             self.watch_debounce,
+            Some(self.pdf_sync_context()),
         )
     }
 
@@ -567,6 +571,9 @@ impl FeedbackService {
     /// Queries persisted feedback threads, returning status counts (scoped by `query.path`
     /// before status filtering), sorted by `(updated_at DESC, id ASC)`.
     pub fn list_feedback(&self, query: &ListFeedbackQuery) -> Result<ListFeedbackResponse, AppError> {
+        self.pdf_sync_context()
+            .sync_workspace_pdfs(query.path.as_deref(), true)?;
+
         let all = self.store.list()?;
 
         let path_scoped: Vec<_> = match query.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
@@ -730,6 +737,12 @@ impl FeedbackService {
         id_or_prefix: Option<&str>,
         path: Option<&str>,
     ) -> Result<(), AppError> {
+        let synced_count = if id_or_prefix.is_none() {
+            self.pdf_sync_context().sync_workspace_pdfs(path, false)?
+        } else {
+            0
+        };
+
         let path_filter = path
             .map(str::trim)
             .filter(|p| !p.is_empty())
@@ -778,7 +791,7 @@ impl FeedbackService {
             }
         }
 
-        if !any_updated {
+        if !any_updated && synced_count == 0 {
             let _ = self.events_tx.send(HostEvent::StoreUpdated {
                 thread_id: requested_thread_id,
                 etag: None,
@@ -980,6 +993,18 @@ impl FeedbackService {
             action: Some(action.to_string()),
         });
     }
+
+    fn pdf_sync_context(&self) -> PdfSyncContext {
+        PdfSyncContext {
+            canonical_workspace_root: self.canonical_workspace_root.clone(),
+            store: Arc::clone(&self.store),
+            source_resolver: Arc::clone(&self.source_resolver),
+            git_provider: Arc::clone(&self.git_provider),
+            recent_writes: Arc::clone(&self.recent_writes),
+            events_tx: self.events_tx.clone(),
+            pdf_scan_cache: Arc::clone(&self.pdf_scan_cache),
+        }
+    }
 }
 
 fn merge_source_hints(caller: Vec<SourceHint>, resolved: Vec<SourceHint>) -> Vec<SourceHint> {
@@ -1109,19 +1134,4 @@ fn thread_matches_search(item: &FeedbackItem, needle_lower: &str) -> bool {
     item.comments
         .iter()
         .any(|msg| msg.body.to_lowercase().contains(needle_lower))
-}
-
-fn path_to_posix(rel: &Path) -> Option<String> {
-    let mut segments = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            std::path::Component::Normal(s) => segments.push(s.to_str()?),
-            _ => return None,
-        }
-    }
-    if segments.is_empty() {
-        None
-    } else {
-        Some(segments.join("/"))
-    }
 }

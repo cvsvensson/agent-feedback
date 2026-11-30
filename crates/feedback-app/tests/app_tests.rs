@@ -840,3 +840,234 @@ fn default_service_wires_git_reconciler_and_source_resolver_pipeline() {
     );
     assert_eq!(refreshed.item.source_hints[0].lines, LineSpan::new(24, 24));
 }
+
+fn build_annotated_sample_pdf(
+    sample_pdf_bytes: &[u8],
+    extra_sticky_notes: &[(&str, &str, [i64; 4])],
+) -> Vec<u8> {
+    use lopdf::{dictionary, encode_utf16_be, Document, Object, StringFormat};
+
+    let mut doc = Document::load_mem(sample_pdf_bytes).unwrap();
+    let page_id = *doc.get_pages().get(&1).unwrap();
+    let mut annots: Vec<Object> = Vec::new();
+
+    // 1) Primary sticky note over figure chart box -> SyncTeX sample.tex:24.
+    let sticky_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![160.into(), 372.into(), 184.into(), 396.into()],
+        "Contents" => Object::string_literal("Figure bars need units"),
+        "NM" => Object::string_literal("edge-note-1"),
+    });
+    annots.push(sticky_id.into());
+
+    // 2) Highlight over "1 Introduction" with UTF-16BE BOM /Contents -> SyncTeX sample.tex:10.
+    let mut utf16 = Vec::new();
+    encode_utf16_be("Review §1 intro wording — café", &mut utf16);
+    let hl_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 676.into(), 212.into(), 696.into()],
+        "QuadPoints" => vec![
+            72.into(), 696.into(),
+            212.into(), 696.into(),
+            72.into(), 676.into(),
+            212.into(), 676.into(),
+        ],
+        "Contents" => Object::String(utf16, StringFormat::Hexadecimal),
+        "NM" => Object::string_literal("edge-hl-1"),
+    });
+    annots.push(hl_id.into());
+
+    // 3) Decorative empty highlight + Popup mirror that must be skipped.
+    let empty_hl = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 530.into(), 250.into(), 550.into()],
+        "Subj" => Object::string_literal("Highlight"),
+    });
+    let popup = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Popup",
+        "Rect" => vec![200.into(), 372.into(), 320.into(), 450.into()],
+        "Contents" => Object::string_literal("Popup mirror"),
+        "Parent" => sticky_id,
+    });
+    annots.push(empty_hl.into());
+    annots.push(popup.into());
+
+    for (nm, body, rect) in extra_sticky_notes {
+        let extra = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![rect[0].into(), rect[1].into(), rect[2].into(), rect[3].into()],
+            "Contents" => Object::string_literal(*body),
+            "NM" => Object::string_literal(*nm),
+        });
+        annots.push(extra.into());
+    }
+
+    doc.get_dictionary_mut(page_id)
+        .unwrap()
+        .set("Annots", annots);
+
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn external_pdf_annotations_auto_ingest_with_synctex_and_stay_idempotent() {
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/artifacts");
+    let ws = TempDir::new().unwrap();
+
+    fs::copy(fx.join("sample.tex"), ws.path().join("sample.tex")).unwrap();
+    fs::copy(fx.join("sample.synctex.gz"), ws.path().join("sample.synctex.gz")).unwrap();
+    let base_pdf = fs::read(fx.join("sample.pdf")).unwrap();
+    let annotated_pdf = build_annotated_sample_pdf(&base_pdf, &[]);
+    fs::write(ws.path().join("sample.pdf"), &annotated_pdf).unwrap();
+
+    let svc = FeedbackService::open(ServiceConfig::new(ws.path())).unwrap();
+    let list_res = svc.list_feedback(&ListFeedbackQuery::default()).unwrap();
+
+    assert_eq!(list_res.counts.open, 2);
+    assert_eq!(list_res.counts.resolved, 0);
+    assert_eq!(list_res.counts.total, 2);
+
+    let sticky = list_res
+        .items
+        .iter()
+        .find(|t| t.first_comment == "Figure bars need units")
+        .expect("sticky note ingested");
+    assert_eq!(sticky.status, FeedbackStatus::Open);
+    assert_eq!(
+        sticky.selector_kind,
+        feedback_domain::SelectorKind::SpatialRegion
+    );
+    let sticky_hint = sticky.best_source_hint.as_ref().expect("synctex hint");
+    assert_eq!(sticky_hint.path.as_str(), "sample.tex");
+    assert_eq!(sticky_hint.lines, LineSpan::new(24, 24));
+    assert_eq!(sticky_hint.confidence, SourceConfidence::Deterministic);
+    assert_eq!(sticky_hint.resolver, "synctex");
+
+    let sticky_detail = svc.get_feedback(&sticky.id.to_string()).unwrap();
+    assert_eq!(sticky_detail.item.comments[0].author, AuthorKind::User);
+
+    let hl = list_res
+        .items
+        .iter()
+        .find(|t| t.first_comment == "Review §1 intro wording — café")
+        .expect("UTF-16BE highlight ingested");
+    assert_eq!(hl.status, FeedbackStatus::Open);
+    assert_eq!(hl.selector_kind, feedback_domain::SelectorKind::PdfText);
+    assert_eq!(hl.quote_excerpt.as_deref(), Some("1 Introduction"));
+    let hl_hint = hl.best_source_hint.as_ref().expect("synctex hint");
+    assert_eq!(hl_hint.path.as_str(), "sample.tex");
+    assert_eq!(hl_hint.lines, LineSpan::new(10, 10));
+    assert_eq!(hl_hint.confidence, SourceConfidence::Deterministic);
+
+    // Resolve sticky note as Agent, then re-run list_feedback & refresh_feedback repeatedly.
+    svc.resolve_feedback(
+        &sticky.id.to_string(),
+        ResolveFeedbackRequest {
+            reply: Some("Added axis units".to_string()),
+            author: AuthorKind::Agent,
+            expected_etag: Some(sticky.etag.clone()),
+        },
+    )
+    .unwrap();
+
+    let after_list = svc.list_feedback(&ListFeedbackQuery::default()).unwrap();
+    assert_eq!(after_list.counts.open, 1);
+    assert_eq!(after_list.counts.resolved, 1);
+    assert_eq!(after_list.counts.total, 2);
+
+    svc.refresh_feedback(None, None).unwrap();
+    svc.refresh_feedback(None, Some("sample.pdf")).unwrap();
+
+    let after_refresh = svc.list_feedback(&ListFeedbackQuery::default()).unwrap();
+    assert_eq!(after_refresh.counts.open, 1);
+    assert_eq!(after_refresh.counts.resolved, 1);
+    assert_eq!(after_refresh.counts.total, 2);
+
+    let stayed_resolved = svc.get_feedback(&sticky.id.to_string()).unwrap();
+    assert_eq!(stayed_resolved.item.status, FeedbackStatus::Resolved);
+
+    // Save updated PDF adding one new annotation -> only the new note is created; old stays Resolved.
+    let updated_pdf = build_annotated_sample_pdf(
+        &base_pdf,
+        &[("edge-note-2", "Tighten methodology prose", [72, 558, 96, 582])],
+    );
+    fs::write(ws.path().join("sample.pdf"), &updated_pdf).unwrap();
+
+    let after_edit = svc.list_feedback(&ListFeedbackQuery::default()).unwrap();
+    assert_eq!(after_edit.counts.open, 2);
+    assert_eq!(after_edit.counts.resolved, 1);
+    assert_eq!(after_edit.counts.total, 3);
+    assert!(after_edit
+        .items
+        .iter()
+        .any(|t| t.first_comment == "Tighten methodology prose"));
+}
+
+#[tokio::test]
+async fn watcher_ingests_external_pdf_annotation_on_artifact_changed() {
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/artifacts");
+    let ws = TempDir::new().unwrap();
+
+    fs::copy(fx.join("sample.tex"), ws.path().join("sample.tex")).unwrap();
+    fs::copy(fx.join("sample.synctex.gz"), ws.path().join("sample.synctex.gz")).unwrap();
+    let base_pdf = fs::read(fx.join("sample.pdf")).unwrap();
+    fs::write(ws.path().join("sample.pdf"), &base_pdf).unwrap();
+
+    let svc = FeedbackService::open(ServiceConfig {
+        watch_debounce: Duration::from_millis(50),
+        ..ServiceConfig::new(ws.path())
+    })
+    .unwrap();
+    svc.init_workspace(false).unwrap();
+    let mut rx = svc.subscribe();
+    let _watcher = svc.start_watcher().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    // External PDF viewer saves annotated sample.pdf while watcher is running.
+    let annotated_pdf = build_annotated_sample_pdf(&base_pdf, &[]);
+    fs::write(ws.path().join("sample.pdf"), &annotated_pdf).unwrap();
+
+    let mut created_ids = Vec::new();
+    let mut saw_artifact = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline && (created_ids.len() < 2 || !saw_artifact) {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(400), rx.recv()).await {
+            match ev {
+                HostEvent::StoreUpdated {
+                    thread_id: Some(id),
+                    action: Some(act),
+                    ..
+                } if act == "created" => {
+                    if !created_ids.contains(&id) {
+                        created_ids.push(id);
+                    }
+                }
+                HostEvent::ArtifactChanged { paths }
+                    if paths.iter().any(|p| p.as_str() == "sample.pdf") =>
+                {
+                    saw_artifact = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    assert!(saw_artifact, "expected ArtifactChanged for sample.pdf");
+    assert_eq!(
+        created_ids.len(),
+        2,
+        "expected 2 StoreUpdated created events from watcher PDF ingestion"
+    );
+
+    let list_res = svc.list_feedback(&ListFeedbackQuery::default()).unwrap();
+    assert_eq!(list_res.counts.total, 2);
+    assert_eq!(list_res.counts.open, 2);
+}

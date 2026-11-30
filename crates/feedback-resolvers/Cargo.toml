@@ -7,14 +7,17 @@ license.workspace = true
 [dependencies]
 feedback-domain.workspace = true
 flate2.workspace = true
+lopdf.workspace = true
 lru.workspace = true
 parking_lot.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 typst-syntax.workspace = true
 unicode-normalization.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true

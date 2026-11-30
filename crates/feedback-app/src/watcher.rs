@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
 use crate::error::AppError;
+use crate::pdf_sync::{is_pdf_path, PdfSyncContext};
 
 const RECENT_WRITE_TTL: Duration = Duration::from_secs(5);
 
@@ -90,6 +91,24 @@ pub fn start_workspace_watcher(
     events_tx: broadcast::Sender<HostEvent>,
     debounce: Duration,
 ) -> Result<WatcherHandle, AppError> {
+    start_workspace_watcher_with_pdf_sync(
+        canonical_root,
+        store,
+        recent_writes,
+        events_tx,
+        debounce,
+        None,
+    )
+}
+
+pub(crate) fn start_workspace_watcher_with_pdf_sync(
+    canonical_root: PathBuf,
+    store: Arc<dyn FeedbackStore>,
+    recent_writes: Arc<Mutex<RecentWriteTracker>>,
+    events_tx: broadcast::Sender<HostEvent>,
+    debounce: Duration,
+    pdf_sync: Option<PdfSyncContext>,
+) -> Result<WatcherHandle, AppError> {
     let (tx, rx) = mpsc::channel::<WatcherMsg>();
     let event_tx = tx.clone();
 
@@ -117,6 +136,7 @@ pub fn start_workspace_watcher(
                 &recent_writes,
                 &events_tx,
                 debounce,
+                pdf_sync.as_ref(),
             );
         })
         .map_err(|err| AppError::Internal(format!("failed to spawn watcher thread: {err}")))?;
@@ -135,6 +155,7 @@ fn run_debounce_loop(
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
     debounce: Duration,
+    pdf_sync: Option<&PdfSyncContext>,
 ) {
     let mut pending_paths: Vec<PathBuf> = Vec::new();
     let mut batch_deadline: Option<Instant> = None;
@@ -172,7 +193,14 @@ fn run_debounce_loop(
             None => {
                 if !pending_paths.is_empty() {
                     let batch = std::mem::take(&mut pending_paths);
-                    process_event_batch(batch, canonical_root, store, recent_writes, events_tx);
+                    process_event_batch(
+                        batch,
+                        canonical_root,
+                        store,
+                        recent_writes,
+                        events_tx,
+                        pdf_sync,
+                    );
                 }
                 batch_deadline = None;
             }
@@ -196,6 +224,7 @@ fn process_event_batch(
     store: &Arc<dyn FeedbackStore>,
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
+    pdf_sync: Option<&PdfSyncContext>,
 ) {
     let mut seen_threads = BTreeSet::new();
     let mut changed_artifacts = BTreeSet::new();
@@ -257,6 +286,20 @@ fn process_event_batch(
     }
 
     if !changed_artifacts.is_empty() {
+        if let Some(syncer) = pdf_sync {
+            for rel_path in &changed_artifacts {
+                if is_pdf_path(rel_path) {
+                    if let Err(err) = syncer.sync_pdf_path(rel_path, false) {
+                        warn!(
+                            path = %rel_path,
+                            error = %err,
+                            "failed to ingest native PDF annotations on watcher event"
+                        );
+                    }
+                }
+            }
+        }
+
         let _ = events_tx.send(HostEvent::ArtifactChanged {
             paths: changed_artifacts.into_iter().collect(),
         });

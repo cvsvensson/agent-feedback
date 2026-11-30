@@ -1,0 +1,1291 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use feedback_domain::{
+    AnchorSelector, ArtifactAnchor, ArtifactTarget, Geometry2D, MediaType, MessageId, NormRect,
+    PdfPageHighlight, SafeRelativePath, Sha256Hex, TextQuote, ThreadId, ViewportInfo,
+    DEFAULT_QUOTE_CONTEXT_CHARS,
+};
+use lopdf::content::Content;
+use lopdf::{
+    decode_text_string, Dictionary, Document, Encoding, Object, ObjectId, StringFormat,
+    DEFAULT_MAX_DECOMPRESSED_SIZE,
+};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::error::ResolverError;
+use crate::util::{canonicalize_workspace_root, head_chars, resolve_jailed_path, tail_chars};
+
+const MAX_PAGE_TREE_DEPTH: usize = 256;
+const MAX_GRAPHICS_STACK_DEPTH: usize = 64;
+const MAX_NEARBY_TEXT_CHARS: usize = 160;
+
+/// Supported PDF markup annotation `/Subtype` values mapped to feedback threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PdfAnnotationSubtype {
+    Text,
+    Highlight,
+    Underline,
+    StrikeOut,
+    Squiggly,
+    Square,
+    Circle,
+    FreeText,
+    Ink,
+}
+
+impl PdfAnnotationSubtype {
+    fn from_pdf_name(name: &[u8]) -> Option<Self> {
+        match name {
+            b"Text" => Some(Self::Text),
+            b"Highlight" => Some(Self::Highlight),
+            b"Underline" => Some(Self::Underline),
+            b"StrikeOut" => Some(Self::StrikeOut),
+            b"Squiggly" => Some(Self::Squiggly),
+            b"Square" => Some(Self::Square),
+            b"Circle" => Some(Self::Circle),
+            b"FreeText" => Some(Self::FreeText),
+            b"Ink" => Some(Self::Ink),
+            _ => None,
+        }
+    }
+
+    pub const fn as_pdf_name(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Highlight => "Highlight",
+            Self::Underline => "Underline",
+            Self::StrikeOut => "StrikeOut",
+            Self::Squiggly => "Squiggly",
+            Self::Square => "Square",
+            Self::Circle => "Circle",
+            Self::FreeText => "FreeText",
+            Self::Ink => "Ink",
+        }
+    }
+
+    pub const fn is_text_markup(self) -> bool {
+        matches!(
+            self,
+            Self::Highlight | Self::Underline | Self::StrikeOut | Self::Squiggly
+        )
+    }
+}
+
+/// Native PDF annotation extracted via pure-Rust `lopdf`, ready for idempotent ingestion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractedPdfAnnotation {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub annot_key: Sha256Hex,
+    pub subtype: PdfAnnotationSubtype,
+    pub page: u32,
+    pub body: String,
+    pub anchor: ArtifactAnchor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PdfBox {
+    llx: f64,
+    lly: f64,
+    urx: f64,
+    ury: f64,
+}
+
+impl PdfBox {
+    const fn default_letter() -> Self {
+        Self {
+            llx: 0.0,
+            lly: 0.0,
+            urx: 612.0,
+            ury: 792.0,
+        }
+    }
+
+    fn normalized(x1: f64, y1: f64, x2: f64, y2: f64) -> Option<Self> {
+        if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {
+            return None;
+        }
+        Some(Self {
+            llx: x1.min(x2),
+            lly: y1.min(y2),
+            urx: x1.max(x2),
+            ury: y1.max(y2),
+        })
+    }
+
+    fn width(self) -> f64 {
+        self.urx - self.llx
+    }
+
+    fn height(self) -> f64 {
+        self.ury - self.lly
+    }
+
+    fn is_non_empty_area(self) -> bool {
+        self.width() > 0.0 && self.height() > 0.0
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let llx = self.llx.max(other.llx);
+        let lly = self.lly.max(other.lly);
+        let urx = self.urx.min(other.urx);
+        let ury = self.ury.min(other.ury);
+        let candidate = Self { llx, lly, urx, ury };
+        candidate.is_non_empty_area().then_some(candidate)
+    }
+
+    fn expand(self, pad_x: f64, pad_y: f64) -> Self {
+        Self {
+            llx: self.llx - pad_x,
+            lly: self.lly - pad_y,
+            urx: self.urx + pad_x,
+            ury: self.ury + pad_y,
+        }
+    }
+
+    fn overlaps(self, other: Self, tol: f64) -> bool {
+        self.urx >= other.llx - tol
+            && self.llx <= other.urx + tol
+            && self.ury >= other.lly - tol
+            && self.lly <= other.ury + tol
+    }
+
+    fn center(self) -> (f64, f64) {
+        (0.5 * (self.llx + self.urx), 0.5 * (self.lly + self.ury))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PositionedTextRun {
+    text: String,
+    bbox: PdfBox,
+    page_offset_start: usize,
+    page_offset_end: usize,
+}
+
+#[derive(Debug, Clone)]
+struct PageTextIndex {
+    full_text: String,
+    runs: Vec<PositionedTextRun>,
+}
+
+/// Extracts all commented markup annotations from a jailed workspace PDF.
+pub fn extract_pdf_annotations(
+    workspace_root: &Path,
+    pdf_rel_path: &SafeRelativePath,
+) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
+    let canonical_root = canonicalize_workspace_root(workspace_root)?;
+    let pdf_abs = resolve_jailed_path(&canonical_root, pdf_rel_path)?;
+    let bytes = fs::read(&pdf_abs)?;
+    extract_pdf_annotations_from_bytes(pdf_rel_path, &bytes)
+}
+
+/// Extracts all commented markup annotations from in-memory PDF bytes.
+pub fn extract_pdf_annotations_from_bytes(
+    pdf_rel_path: &SafeRelativePath,
+    bytes: &[u8],
+) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
+    let doc = Document::load_mem(bytes).map_err(|err| ResolverError::Parse {
+        path: pdf_rel_path.to_string(),
+        message: format!("failed to parse PDF: {err}"),
+    })?;
+
+    if doc.is_encrypted() {
+        return Err(ResolverError::Parse {
+            path: pdf_rel_path.to_string(),
+            message: "encrypted PDFs are not supported for annotation extraction".to_string(),
+        });
+    }
+
+    let pdf_sha256 = Sha256Hex::hash_bytes(bytes);
+    let pages = doc.get_pages();
+    let mut extracted = Vec::new();
+
+    for (page_num, page_id) in pages {
+        if page_num == 0 {
+            continue;
+        }
+        let Ok(page_dict) = doc.get_dictionary(page_id) else {
+            continue;
+        };
+        let Ok(annots) = doc.get_page_annotations(page_id) else {
+            continue;
+        };
+        if annots.is_empty() {
+            continue;
+        }
+
+        let effective_box = resolve_effective_page_box(&doc, page_dict);
+        let rotation_deg = resolve_page_rotation(&doc, page_dict);
+        let viewport = viewport_for_page(effective_box, rotation_deg);
+        let mut page_text_cache: Option<PageTextIndex> = None;
+
+        for annot in annots {
+            let Some(subtype) = parse_annot_subtype(&doc, annot) else {
+                continue;
+            };
+
+            // Skip Acrobat review-state markers (`/StateModel` + `/IRT` system notes).
+            if annot.has(b"StateModel") {
+                continue;
+            }
+
+            let Some(body) = extract_annot_comment(&doc, annot) else {
+                continue;
+            };
+
+            let raw_pdf_rect = extract_annot_pdf_rect(&doc, annot);
+            let mut quad_boxes = if subtype.is_text_markup() {
+                extract_annot_quad_boxes(&doc, annot)
+            } else {
+                Vec::new()
+            };
+
+            if quad_boxes.is_empty() {
+                if let Some(rect_box) = raw_pdf_rect {
+                    quad_boxes.push(rect_box);
+                } else {
+                    continue;
+                }
+            }
+
+            let mut norm_rects = Vec::with_capacity(quad_boxes.len());
+            for pdf_box in &quad_boxes {
+                if let Some(norm) = pdf_rect_to_norm_rect(*pdf_box, effective_box, rotation_deg) {
+                    norm_rects.push(norm);
+                }
+            }
+            if norm_rects.is_empty() {
+                continue;
+            }
+
+            let union_norm_rect = match raw_pdf_rect
+                .and_then(|r| pdf_rect_to_norm_rect(r, effective_box, rotation_deg))
+            {
+                Some(r) => r,
+                None => union_norm_rects(&norm_rects),
+            };
+
+            let nm = extract_optional_text_key(&doc, annot, b"NM")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            let (annot_key, thread_id, message_id) = derive_deterministic_identity(
+                pdf_rel_path,
+                page_num,
+                subtype,
+                nm.as_deref(),
+                &union_norm_rect,
+                &body,
+            );
+
+            let page_text = page_text_cache
+                .get_or_insert_with(|| build_page_text_index(&doc, page_id));
+
+            let selector = build_selector(
+                subtype,
+                page_num,
+                viewport,
+                &quad_boxes,
+                norm_rects,
+                union_norm_rect,
+                page_text,
+            );
+
+            let anchor = ArtifactAnchor {
+                target: ArtifactTarget::WorkspaceFile {
+                    path: pdf_rel_path.clone(),
+                    media_type: MediaType::Pdf,
+                    sha256: Some(pdf_sha256.clone()),
+                    git_head_oid: None,
+                },
+                selector,
+            };
+
+            if anchor.validate().is_err() {
+                continue;
+            }
+
+            extracted.push(ExtractedPdfAnnotation {
+                thread_id,
+                message_id,
+                annot_key,
+                subtype,
+                page: page_num,
+                body,
+                anchor,
+            });
+        }
+    }
+
+    Ok(extracted)
+}
+
+fn build_selector(
+    subtype: PdfAnnotationSubtype,
+    page: u32,
+    viewport: ViewportInfo,
+    pdf_boxes: &[PdfBox],
+    norm_rects: Vec<NormRect>,
+    union_norm_rect: NormRect,
+    page_text: &PageTextIndex,
+) -> AnchorSelector {
+    if subtype.is_text_markup() {
+        if let Some(quote) = extract_quote_for_boxes(page_text, pdf_boxes) {
+            return AnchorSelector::PdfText {
+                segments: vec![PdfPageHighlight {
+                    page,
+                    viewport,
+                    rects: norm_rects,
+                }],
+                quote,
+                outline_path: Vec::new(),
+            };
+        }
+    }
+
+    let nearby_text = extract_nearby_text(page_text, pdf_boxes);
+    AnchorSelector::SpatialRegion {
+        page: Some(page),
+        diff_side: None,
+        geometry: Geometry2D::Rect {
+            x: union_norm_rect.x,
+            y: union_norm_rect.y,
+            w: union_norm_rect.w,
+            h: union_norm_rect.h,
+        },
+        viewport,
+        snapshot: None,
+        context_snapshot: None,
+        nearby_text,
+        outline_path: Vec::new(),
+    }
+}
+
+fn derive_deterministic_identity(
+    pdf_rel_path: &SafeRelativePath,
+    page: u32,
+    subtype: PdfAnnotationSubtype,
+    nm: Option<&str>,
+    rect: &NormRect,
+    contents_trimmed: &str,
+) -> (Sha256Hex, ThreadId, MessageId) {
+    let key_material = match nm {
+        Some(unique_name) => format!(
+            "pdf-annot:nm\0{}\0{}\0{}\0{}",
+            pdf_rel_path.as_str(),
+            page,
+            unique_name,
+            contents_trimmed
+        ),
+        None => {
+            let qx = quantize_unit(rect.x);
+            let qy = quantize_unit(rect.y);
+            let qw = quantize_unit(rect.w);
+            let qh = quantize_unit(rect.h);
+            format!(
+                "pdf-annot:rect\0{}\0{}\0{}\0{qx},{qy},{qw},{qh}\0{}",
+                pdf_rel_path.as_str(),
+                page,
+                subtype.as_pdf_name(),
+                contents_trimmed
+            )
+        }
+    };
+
+    let annot_key = Sha256Hex::hash_bytes(key_material.as_bytes());
+    let thread_id = ThreadId::from_uuid(uuid_v5_from_hash_input(&format!(
+        "pdf-annot:{}",
+        annot_key.as_str()
+    )));
+    let message_id = MessageId::from_uuid(uuid_v5_from_hash_input(&format!(
+        "pdf-annot-msg:{}",
+        annot_key.as_str()
+    )));
+
+    (annot_key, thread_id, message_id)
+}
+
+fn quantize_unit(v: f64) -> u32 {
+    (v.clamp(0.0, 1.0) * 10_000.0).round() as u32
+}
+
+fn uuid_v5_from_hash_input(input: &str) -> Uuid {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut bytes: [u8; 16] = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    // Set RFC 4122 version 5 (name-based SHA) and variant 1 bits.
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+fn parse_annot_subtype(doc: &Document, annot: &Dictionary) -> Option<PdfAnnotationSubtype> {
+    let obj = annot.get(b"Subtype").ok()?;
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    let name = resolved.as_name().ok()?;
+    PdfAnnotationSubtype::from_pdf_name(name)
+}
+
+fn extract_annot_comment(doc: &Document, annot: &Dictionary) -> Option<String> {
+    if let Some(contents) = extract_optional_text_key(doc, annot, b"Contents") {
+        let trimmed = contents.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    if let Some(rich_contents) = extract_optional_text_key(doc, annot, b"RC") {
+        let stripped = strip_xml_tags(&rich_contents);
+        let trimmed = stripped.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    if let Some(subj) = extract_optional_text_key(doc, annot, b"Subj") {
+        let trimmed = subj.trim();
+        if !trimmed.is_empty() && !is_generic_viewer_subject(trimmed) {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    None
+}
+
+fn is_generic_viewer_subject(subj: &str) -> bool {
+    matches!(
+        subj.to_ascii_lowercase().as_str(),
+        "highlight"
+            | "underline"
+            | "strikeout"
+            | "squiggly"
+            | "text"
+            | "sticky note"
+            | "note"
+            | "freetext"
+            | "free text"
+            | "typewriter"
+            | "text box"
+            | "textbox"
+            | "callout"
+            | "square"
+            | "rectangle"
+            | "circle"
+            | "oval"
+            | "ink"
+            | "pencil"
+            | "comment"
+            | "drawing"
+    )
+}
+
+fn extract_optional_text_key(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
+    let obj = dict.get(key).ok()?;
+    decode_pdf_text_object(doc, obj)
+}
+
+fn decode_pdf_text_object(doc: &Document, obj: &Object) -> Option<String> {
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    let owned_bytes: Vec<u8>;
+    let bytes: &[u8] = match resolved {
+        Object::String(b, _) => b.as_slice(),
+        Object::Stream(stream) => {
+            owned_bytes = match stream.decompressed_content_with_limit(DEFAULT_MAX_DECOMPRESSED_SIZE)
+            {
+                Ok(data) => data,
+                Err(_) => stream.content.clone(),
+            };
+            &owned_bytes
+        }
+        _ => return None,
+    };
+
+    decode_pdf_text_bytes(bytes)
+}
+
+fn decode_pdf_text_bytes(bytes: &[u8]) -> Option<String> {
+    let decoded = if bytes.starts_with(b"\xFE\xFF") {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.starts_with(b"\xEF\xBB\xBF") {
+        String::from_utf8_lossy(&bytes[3..]).into_owned()
+    } else if bytes.is_ascii() {
+        String::from_utf8_lossy(bytes).into_owned()
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
+        utf8.to_owned()
+    } else {
+        decode_text_string(&Object::String(bytes.to_vec(), StringFormat::Literal)).ok()?
+    };
+
+    let cleaned = decoded
+        .replace('\0', "")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    Some(cleaned)
+}
+
+fn strip_xml_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+
+    for ch in raw.chars() {
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let tag_lower = tag_buf.trim().to_ascii_lowercase();
+                if (tag_lower.starts_with("/p")
+                    || tag_lower.starts_with("br")
+                    || tag_lower.starts_with("/div")
+                    || tag_lower.starts_with("/li"))
+                    && !out.ends_with('\n')
+                    && !out.is_empty()
+                {
+                    out.push('\n');
+                }
+                tag_buf.clear();
+            } else if tag_buf.len() < 64 {
+                tag_buf.push(ch);
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+        } else {
+            out.push(ch);
+        }
+    }
+
+    let unescaped = decode_xml_entities(&out);
+    unescaped
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+        if let Some(semi_idx) = after_amp.find(';') {
+            let entity = &after_amp[..semi_idx];
+            if entity.len() <= 16 {
+                if let Some(ch) = resolve_xml_entity(entity) {
+                    out.push(ch);
+                    rest = &after_amp[semi_idx + 1..];
+                    continue;
+                }
+            }
+        }
+        out.push('&');
+        rest = after_amp;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn resolve_xml_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => {
+            let num = entity.strip_prefix('#')?;
+            let code = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                num.parse::<u32>().ok()?
+            };
+            char::from_u32(code)
+        }
+    }
+}
+
+fn get_inherited_page_attr<'a>(
+    doc: &'a Document,
+    page_dict: &'a Dictionary,
+    key: &[u8],
+) -> Option<&'a Object> {
+    let mut current = page_dict;
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+
+    for _ in 0..MAX_PAGE_TREE_DEPTH {
+        if let Ok(obj) = current.get(key) {
+            if let Ok((_, resolved)) = doc.dereference(obj) {
+                return Some(resolved);
+            }
+        }
+        let Ok(parent_id) = current.get(b"Parent").and_then(Object::as_reference) else {
+            break;
+        };
+        if !seen.insert(parent_id) {
+            break;
+        }
+        let Ok(parent_dict) = doc.get_dictionary(parent_id) else {
+            break;
+        };
+        current = parent_dict;
+    }
+
+    None
+}
+
+fn resolve_effective_page_box(doc: &Document, page_dict: &Dictionary) -> PdfBox {
+    let media_box = get_inherited_page_attr(doc, page_dict, b"MediaBox")
+        .and_then(|obj| parse_pdf_box(doc, obj))
+        .filter(|b| b.is_non_empty_area())
+        .unwrap_or_else(PdfBox::default_letter);
+
+    get_inherited_page_attr(doc, page_dict, b"CropBox")
+        .and_then(|obj| parse_pdf_box(doc, obj))
+        .and_then(|crop| media_box.intersect(crop))
+        .unwrap_or(media_box)
+}
+
+fn resolve_page_rotation(doc: &Document, page_dict: &Dictionary) -> u16 {
+    let Some(obj) = get_inherited_page_attr(doc, page_dict, b"Rotate") else {
+        return 0;
+    };
+    let deg = match obj {
+        Object::Integer(i) => *i,
+        Object::Real(f) if f.is_finite() => f.round() as i64,
+        _ => return 0,
+    };
+    match deg.rem_euclid(360) {
+        90 => 90,
+        180 => 180,
+        270 => 270,
+        _ => 0,
+    }
+}
+
+fn viewport_for_page(effective_box: PdfBox, rotation_deg: u16) -> ViewportInfo {
+    let unrot_w = effective_box.width();
+    let unrot_h = effective_box.height();
+    let (width, height) = match rotation_deg {
+        90 | 270 => (unrot_h, unrot_w),
+        _ => (unrot_w, unrot_h),
+    };
+    ViewportInfo {
+        width,
+        height,
+        rotation_deg,
+        view_box: None,
+    }
+}
+
+fn parse_pdf_number(doc: &Document, obj: &Object) -> Option<f64> {
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    match resolved {
+        Object::Integer(i) => Some(*i as f64),
+        Object::Real(f) if f.is_finite() => Some(f64::from(*f)),
+        _ => None,
+    }
+}
+
+fn parse_pdf_box(doc: &Document, obj: &Object) -> Option<PdfBox> {
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    let arr = resolved.as_array().ok()?;
+    if arr.len() < 4 {
+        return None;
+    }
+    let x1 = parse_pdf_number(doc, &arr[0])?;
+    let y1 = parse_pdf_number(doc, &arr[1])?;
+    let x2 = parse_pdf_number(doc, &arr[2])?;
+    let y2 = parse_pdf_number(doc, &arr[3])?;
+    PdfBox::normalized(x1, y1, x2, y2)
+}
+
+fn extract_annot_pdf_rect(doc: &Document, annot: &Dictionary) -> Option<PdfBox> {
+    if let Ok(rect_obj) = annot.get(b"Rect") {
+        if let Some(b) = parse_pdf_box(doc, rect_obj) {
+            return Some(b);
+        }
+    }
+    // Fallback for Ink annotations missing `/Rect` but carrying `/InkList`.
+    let ink_obj = annot.get(b"InkList").ok()?;
+    let (_, resolved) = doc.dereference(ink_obj).ok()?;
+    let strokes = resolved.as_array().ok()?;
+    let mut x_min = f64::INFINITY;
+    let mut y_min = f64::INFINITY;
+    let mut x_max = f64::NEG_INFINITY;
+    let mut y_max = f64::NEG_INFINITY;
+    let mut any = false;
+    for stroke in strokes {
+        let Ok((_, stroke_res)) = doc.dereference(stroke) else {
+            continue;
+        };
+        let Ok(coords) = stroke_res.as_array() else {
+            continue;
+        };
+        for pair in coords.as_chunks::<2>().0 {
+            if let (Some(x), Some(y)) = (
+                parse_pdf_number(doc, &pair[0]),
+                parse_pdf_number(doc, &pair[1]),
+            ) {
+                x_min = x_min.min(x);
+                y_min = y_min.min(y);
+                x_max = x_max.max(x);
+                y_max = y_max.max(y);
+                any = true;
+            }
+        }
+    }
+    if any {
+        PdfBox::normalized(x_min, y_min, x_max, y_max)
+    } else {
+        None
+    }
+}
+
+fn extract_annot_quad_boxes(doc: &Document, annot: &Dictionary) -> Vec<PdfBox> {
+    let Ok(quad_obj) = annot.get(b"QuadPoints") else {
+        return Vec::new();
+    };
+    let Ok((_, resolved)) = doc.dereference(quad_obj) else {
+        return Vec::new();
+    };
+    let Ok(arr) = resolved.as_array() else {
+        return Vec::new();
+    };
+
+    let mut boxes = Vec::new();
+    for quad in arr.as_chunks::<8>().0 {
+        let mut xs = [0.0f64; 4];
+        let mut ys = [0.0f64; 4];
+        let mut valid = true;
+        for i in 0..4 {
+            match (
+                parse_pdf_number(doc, &quad[2 * i]),
+                parse_pdf_number(doc, &quad[2 * i + 1]),
+            ) {
+                (Some(x), Some(y)) => {
+                    xs[i] = x;
+                    ys[i] = y;
+                }
+                _ => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if !valid {
+            continue;
+        }
+        let llx = xs.into_iter().fold(f64::INFINITY, f64::min);
+        let urx = xs.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        let lly = ys.into_iter().fold(f64::INFINITY, f64::min);
+        let ury = ys.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        if let Some(b) = PdfBox::normalized(llx, lly, urx, ury) {
+            if b.is_non_empty_area() {
+                boxes.push(b);
+            }
+        }
+    }
+    boxes
+}
+
+fn pdf_point_to_visual_norm(
+    px: f64,
+    py: f64,
+    effective_box: PdfBox,
+    rotation_deg: u16,
+) -> (f64, f64) {
+    let pw = effective_box.width();
+    let ph = effective_box.height();
+    let ux = ((px - effective_box.llx) / pw).clamp(0.0, 1.0);
+    let uy = ((effective_box.ury - py) / ph).clamp(0.0, 1.0);
+    match rotation_deg {
+        90 => (1.0 - uy, ux),
+        180 => (1.0 - ux, 1.0 - uy),
+        270 => (uy, 1.0 - ux),
+        _ => (ux, uy),
+    }
+}
+
+fn pdf_rect_to_norm_rect(
+    rect_bl: PdfBox,
+    effective_box: PdfBox,
+    rotation_deg: u16,
+) -> Option<NormRect> {
+    let (nx1, ny1) =
+        pdf_point_to_visual_norm(rect_bl.llx, rect_bl.lly, effective_box, rotation_deg);
+    let (nx2, ny2) =
+        pdf_point_to_visual_norm(rect_bl.urx, rect_bl.ury, effective_box, rotation_deg);
+
+    let mut x = nx1.min(nx2).clamp(0.0, 1.0);
+    let mut y = ny1.min(ny2).clamp(0.0, 1.0);
+    let max_x = nx1.max(nx2).clamp(0.0, 1.0);
+    let max_y = ny1.max(ny2).clamp(0.0, 1.0);
+    let mut w = (max_x - x).max(0.0);
+    let mut h = (max_y - y).max(0.0);
+
+    let vp = viewport_for_page(effective_box, rotation_deg);
+    let min_w = (12.0 / vp.width).clamp(1e-5, 1.0);
+    let min_h = (12.0 / vp.height).clamp(1e-5, 1.0);
+
+    if w < 1e-9 {
+        w = min_w;
+        if x + w > 1.0 {
+            x = (1.0 - w).max(0.0);
+        }
+    }
+    if h < 1e-9 {
+        h = min_h;
+        if y + h > 1.0 {
+            y = (1.0 - h).max(0.0);
+        }
+    }
+
+    w = w.min(1.0 - x);
+    h = h.min(1.0 - y);
+    let rect = NormRect { x, y, w, h };
+    rect.validate().ok()?;
+    Some(rect)
+}
+
+fn union_norm_rects(rects: &[NormRect]) -> NormRect {
+    let mut x_min = f64::INFINITY;
+    let mut y_min = f64::INFINITY;
+    let mut x_max = f64::NEG_INFINITY;
+    let mut y_max = f64::NEG_INFINITY;
+    for r in rects {
+        x_min = x_min.min(r.x);
+        y_min = y_min.min(r.y);
+        x_max = x_max.max(r.x + r.w);
+        y_max = y_max.max(r.y + r.h);
+    }
+    let x = x_min.clamp(0.0, 1.0);
+    let y = y_min.clamp(0.0, 1.0);
+    let w = (x_max - x).clamp(1e-6, 1.0 - x);
+    let h = (y_max - y).clamp(1e-6, 1.0 - y);
+    NormRect { x, y, w, h }
+}
+
+// ============================================================================
+// Positioned Page Text Extraction (for PdfText quotes and nearby_text)
+// ============================================================================
+
+const IDENTITY_MATRIX: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+fn mul_matrix(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+fn transform_origin(m: [f64; 6]) -> (f64, f64) {
+    (m[4], m[5])
+}
+
+fn build_page_text_index(doc: &Document, page_id: ObjectId) -> PageTextIndex {
+    let mut runs = extract_raw_text_runs(doc, page_id);
+    if runs.is_empty() {
+        return PageTextIndex {
+            full_text: String::new(),
+            runs,
+        };
+    }
+
+    // Sort into approximate visual reading order (top-to-bottom descending `y`, then left-to-right `x`).
+    runs.sort_by(|a, b| {
+        let ay = a.bbox.center().1;
+        let by = b.bbox.center().1;
+        if (ay - by).abs() > 4.0 {
+            by.partial_cmp(&ay).unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            a.bbox
+                .llx
+                .partial_cmp(&b.bbox.llx)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }
+    });
+
+    let mut full_text = String::new();
+    for run in &mut runs {
+        if !full_text.is_empty() && !full_text.ends_with(char::is_whitespace) {
+            full_text.push(' ');
+        }
+        run.page_offset_start = full_text.len();
+        full_text.push_str(&run.text);
+        run.page_offset_end = full_text.len();
+    }
+
+    PageTextIndex { full_text, runs }
+}
+
+fn extract_raw_text_runs(doc: &Document, page_id: ObjectId) -> Vec<PositionedTextRun> {
+    let Ok(fonts) = doc.get_page_fonts(page_id) else {
+        return Vec::new();
+    };
+    let encodings: BTreeMap<Vec<u8>, Encoding<'_>> = fonts
+        .into_iter()
+        .filter_map(|(name, font)| {
+            font.get_font_encoding_with_limit(doc, DEFAULT_MAX_DECOMPRESSED_SIZE)
+                .ok()
+                .map(|enc| (name, enc))
+        })
+        .collect();
+
+    let Ok(content_data) = doc.get_page_content_with_limit(page_id, DEFAULT_MAX_DECOMPRESSED_SIZE)
+    else {
+        return Vec::new();
+    };
+    let Ok(content) = Content::decode(&content_data) else {
+        return Vec::new();
+    };
+
+    let mut runs = Vec::new();
+    let mut ctm_stack: Vec<[f64; 6]> = Vec::new();
+    let mut ctm = IDENTITY_MATRIX;
+    let mut tm = IDENTITY_MATRIX;
+    let mut lm = IDENTITY_MATRIX;
+    let mut leading = 0.0f64;
+    let mut font_size = 12.0f64;
+    let mut current_encoding: Option<&Encoding<'_>> = None;
+
+    for op in &content.operations {
+        match op.operator.as_str() {
+            "q" => {
+                if ctm_stack.len() < MAX_GRAPHICS_STACK_DEPTH {
+                    ctm_stack.push(ctm);
+                }
+            }
+            "Q" => {
+                if let Some(prev) = ctm_stack.pop() {
+                    ctm = prev;
+                }
+            }
+            "cm" => {
+                if let Some(m) = parse_op_matrix(&op.operands) {
+                    ctm = mul_matrix(m, ctm);
+                }
+            }
+            "BT" => {
+                tm = IDENTITY_MATRIX;
+                lm = IDENTITY_MATRIX;
+            }
+            "ET" => {
+                tm = IDENTITY_MATRIX;
+                lm = IDENTITY_MATRIX;
+            }
+            "Tf" => {
+                if let Some(Ok(font_name)) = op.operands.first().map(Object::as_name) {
+                    current_encoding = encodings.get(font_name);
+                }
+                if let Some(sz) = op.operands.get(1).and_then(op_as_f64) {
+                    if sz.abs() > 0.0 {
+                        font_size = sz.abs();
+                    }
+                }
+            }
+            "TL" => {
+                if let Some(tl) = op.operands.first().and_then(op_as_f64) {
+                    leading = tl;
+                }
+            }
+            "Tm" => {
+                if let Some(m) = parse_op_matrix(&op.operands) {
+                    tm = m;
+                    lm = m;
+                }
+            }
+            "Td" => {
+                if let (Some(tx), Some(ty)) = (
+                    op.operands.first().and_then(op_as_f64),
+                    op.operands.get(1).and_then(op_as_f64),
+                ) {
+                    lm = mul_matrix([1.0, 0.0, 0.0, 1.0, tx, ty], lm);
+                    tm = lm;
+                }
+            }
+            "TD" => {
+                if let (Some(tx), Some(ty)) = (
+                    op.operands.first().and_then(op_as_f64),
+                    op.operands.get(1).and_then(op_as_f64),
+                ) {
+                    leading = -ty;
+                    lm = mul_matrix([1.0, 0.0, 0.0, 1.0, tx, ty], lm);
+                    tm = lm;
+                }
+            }
+            "T*" => {
+                lm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -leading], lm);
+                tm = lm;
+            }
+            "Tj" | "TJ" | "'" | "\"" => {
+                if matches!(op.operator.as_str(), "'" | "\"") {
+                    lm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -leading], lm);
+                    tm = lm;
+                }
+                let Some(encoding) = current_encoding else {
+                    continue;
+                };
+                let slice = if op.operator == "\"" {
+                    op.operands.get(2).map(std::slice::from_ref).unwrap_or(&[])
+                } else {
+                    &op.operands
+                };
+
+                let mut text = String::new();
+                collect_op_text(&mut text, encoding, slice);
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+
+                let combined = mul_matrix(tm, ctm);
+                let (px, py) = transform_origin(combined);
+                let eff_height = (font_size * tm[2].hypot(tm[3]) * ctm[2].hypot(ctm[3]))
+                    .abs()
+                    .max(6.0);
+                let eff_x_scale = (font_size * tm[0].hypot(tm[1]) * ctm[0].hypot(ctm[1]))
+                    .abs()
+                    .max(6.0);
+                let char_count = trimmed.chars().count().max(1) as f64;
+                let approx_width = (char_count * 0.52 * eff_x_scale).max(eff_x_scale * 0.5);
+
+                if let Some(bbox) = PdfBox::normalized(
+                    px,
+                    py - 0.25 * eff_height,
+                    px + approx_width,
+                    py + 0.90 * eff_height,
+                ) {
+                    runs.push(PositionedTextRun {
+                        text: trimmed.to_string(),
+                        bbox,
+                        page_offset_start: 0,
+                        page_offset_end: 0,
+                    });
+                }
+
+                // Advance text matrix horizontally in text space so sequential Tj/TJ ops progress.
+                let text_advance = (char_count * 0.52 * font_size).max(0.0);
+                tm = mul_matrix([1.0, 0.0, 0.0, 1.0, text_advance, 0.0], tm);
+            }
+            _ => {}
+        }
+    }
+
+    runs
+}
+
+fn op_as_f64(obj: &Object) -> Option<f64> {
+    match obj {
+        Object::Integer(i) => Some(*i as f64),
+        Object::Real(f) if f.is_finite() => Some(f64::from(*f)),
+        _ => None,
+    }
+}
+
+fn parse_op_matrix(operands: &[Object]) -> Option<[f64; 6]> {
+    if operands.len() < 6 {
+        return None;
+    }
+    Some([
+        op_as_f64(&operands[0])?,
+        op_as_f64(&operands[1])?,
+        op_as_f64(&operands[2])?,
+        op_as_f64(&operands[3])?,
+        op_as_f64(&operands[4])?,
+        op_as_f64(&operands[5])?,
+    ])
+}
+
+fn collect_op_text(out: &mut String, encoding: &Encoding<'_>, operands: &[Object]) {
+    for operand in operands {
+        match operand {
+            Object::String(bytes, _) => {
+                let _ = encoding.write_to_string(bytes, out);
+            }
+            Object::Array(arr) => {
+                collect_op_text(out, encoding, arr);
+                if !out.ends_with(' ') && !out.is_empty() {
+                    out.push(' ');
+                }
+            }
+            Object::Integer(i) if *i < -100 && !out.ends_with(' ') && !out.is_empty() => {
+                out.push(' ');
+            }
+            Object::Real(f) if *f < -100.0 && !out.ends_with(' ') && !out.is_empty() => {
+                out.push(' ');
+            }
+            _ => {}
+        }
+    }
+}
+
+fn extract_quote_for_boxes(page_text: &PageTextIndex, pdf_boxes: &[PdfBox]) -> Option<TextQuote> {
+    if page_text.runs.is_empty() || pdf_boxes.is_empty() {
+        return None;
+    }
+
+    let mut matched_indices: Vec<usize> = Vec::new();
+    for (idx, run) in page_text.runs.iter().enumerate() {
+        if pdf_boxes
+            .iter()
+            .any(|b| run.bbox.overlaps(*b, 2.0))
+        {
+            matched_indices.push(idx);
+        }
+    }
+
+    if matched_indices.is_empty() {
+        return None;
+    }
+
+    // If a single wide run is much wider than the highlight box, slice by word boundaries.
+    if matched_indices.len() == 1 && pdf_boxes.len() == 1 {
+        let run = &page_text.runs[matched_indices[0]];
+        let hl = pdf_boxes[0];
+        if run.bbox.width() > hl.width() * 1.4 && run.bbox.width() > 100.0 && run.text.len() > 20 {
+            if let Some(sub) = slice_run_to_word_span(&run.text, run.bbox, hl) {
+                let prefix = tail_chars(
+                    &page_text.full_text[..run.page_offset_start],
+                    DEFAULT_QUOTE_CONTEXT_CHARS,
+                )
+                .trim_start()
+                .to_string();
+                let suffix = head_chars(
+                    &page_text.full_text[run.page_offset_end..],
+                    DEFAULT_QUOTE_CONTEXT_CHARS,
+                )
+                .trim_end()
+                .to_string();
+                return Some(TextQuote {
+                    exact: sub,
+                    prefix,
+                    suffix,
+                });
+            }
+        }
+    }
+
+    let exact = matched_indices
+        .iter()
+        .map(|&idx| page_text.runs[idx].text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let exact_trimmed = exact.trim().to_string();
+    if exact_trimmed.is_empty() {
+        return None;
+    }
+
+    let first_start = page_text.runs[*matched_indices.first()?].page_offset_start;
+    let last_end = page_text.runs[*matched_indices.last()?].page_offset_end;
+    let prefix = tail_chars(
+        &page_text.full_text[..first_start],
+        DEFAULT_QUOTE_CONTEXT_CHARS,
+    )
+    .trim_start()
+    .to_string();
+    let suffix = head_chars(
+        &page_text.full_text[last_end..],
+        DEFAULT_QUOTE_CONTEXT_CHARS,
+    )
+    .trim_end()
+    .to_string();
+
+    Some(TextQuote {
+        exact: exact_trimmed,
+        prefix,
+        suffix,
+    })
+}
+
+fn slice_run_to_word_span(text: &str, run_bbox: PdfBox, hl_box: PdfBox) -> Option<String> {
+    let run_w = run_bbox.width().max(1.0);
+    let f0 = ((hl_box.llx - run_bbox.llx) / run_w).clamp(0.0, 1.0);
+    let f1 = ((hl_box.urx - run_bbox.llx) / run_w).clamp(0.0, 1.0);
+    if f1 <= f0 {
+        return None;
+    }
+
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    if chars.is_empty() {
+        return None;
+    }
+
+    let idx0 = ((f0 * chars.len() as f64).floor() as usize).min(chars.len() - 1);
+    let idx1 = ((f1 * chars.len() as f64).ceil() as usize).clamp(idx0 + 1, chars.len());
+
+    let mut byte_start = chars[idx0].0;
+    while byte_start > 0 && !text[..byte_start].ends_with(char::is_whitespace) {
+        let prev = text[..byte_start]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i);
+        byte_start = prev;
+    }
+
+    let mut byte_end = if idx1 >= chars.len() {
+        text.len()
+    } else {
+        chars[idx1].0
+    };
+    while byte_end < text.len() && !text[byte_end..].starts_with(char::is_whitespace) {
+        let step = text[byte_end..].chars().next().map_or(1, char::len_utf8);
+        byte_end += step;
+    }
+
+    let slice = text[byte_start..byte_end].trim();
+    if slice.is_empty() {
+        None
+    } else {
+        Some(slice.to_string())
+    }
+}
+
+fn extract_nearby_text(page_text: &PageTextIndex, pdf_boxes: &[PdfBox]) -> Option<String> {
+    if page_text.runs.is_empty() || pdf_boxes.is_empty() {
+        return None;
+    }
+
+    let mut union = pdf_boxes[0];
+    for b in &pdf_boxes[1..] {
+        union.llx = union.llx.min(b.llx);
+        union.lly = union.lly.min(b.lly);
+        union.urx = union.urx.max(b.urx);
+        union.ury = union.ury.max(b.ury);
+    }
+
+    let padded = union.expand(18.0, 14.0);
+    let mut nearby_chunks: Vec<&str> = Vec::new();
+    for run in &page_text.runs {
+        if run.bbox.overlaps(padded, 0.0) {
+            nearby_chunks.push(run.text.as_str());
+        }
+    }
+
+    if nearby_chunks.is_empty() {
+        return None;
+    }
+
+    let joined = nearby_chunks.join(" ");
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(head_chars(trimmed, MAX_NEARBY_TEXT_CHARS).trim().to_string())
+    }
+}

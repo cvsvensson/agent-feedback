@@ -544,3 +544,231 @@ fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() 
     assert!(heuristic.resolve(dir.path(), &external_anchor).unwrap().is_empty());
     assert!(pipeline.resolve_hints(dir.path(), &external_anchor).is_empty());
 }
+
+#[test]
+fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
+    use feedback_resolvers::{
+        extract_pdf_annotations_from_bytes, PdfAnnotationSubtype,
+    };
+    use lopdf::{dictionary, encode_utf16_be, Document, Object, StringFormat};
+
+    // 1) Load sample.pdf and attach native markup + non-markup annotations via lopdf.
+    let sample_bytes = fs::read(fixtures_dir().join("sample.pdf")).unwrap();
+    let mut doc = Document::load_mem(&sample_bytes).unwrap();
+    let page_id = *doc.get_pages().get(&1).expect("page 1 exists");
+
+    // Sticky note inside figure chart box (126..486, y_top=342..462 => y_bl=330..450).
+    let sticky_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![160.into(), 372.into(), 184.into(), 396.into()],
+        "Contents" => Object::string_literal("Check bar chart scaling"),
+        "NM" => Object::string_literal("note-fig-1"),
+    });
+
+    // Highlight over "1 Introduction" (x=72..212, y_bl=676..696) with UTF-16BE BOM FE FF /Contents.
+    let mut utf16_bytes = Vec::new();
+    let utf16_comment = "Clarify §1 — \"Introduction\" scope!";
+    encode_utf16_be(utf16_comment, &mut utf16_bytes);
+    let highlight_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 676.into(), 212.into(), 696.into()],
+        "QuadPoints" => vec![
+            72.into(), 696.into(),
+            212.into(), 696.into(),
+            72.into(), 676.into(),
+            212.into(), 676.into(),
+        ],
+        "Contents" => Object::String(utf16_bytes, StringFormat::Hexadecimal),
+        "NM" => Object::string_literal("hl-intro-1"),
+    });
+
+    // FreeText using XHTML /RC fallback when /Contents is absent.
+    let freetext_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "FreeText",
+        "Rect" => vec![72.into(), 200.into(), 260.into(), 230.into()],
+        "RC" => Object::string_literal(
+            "<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>Verify &amp; tighten <b>summary</b></p></body>",
+        ),
+    });
+
+    // Non-markup & empty decorative annotations that MUST be skipped.
+    let link_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![72.into(), 700.into(), 200.into(), 720.into()],
+        "Contents" => Object::string_literal("https://example.com"),
+    });
+    let popup_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Popup",
+        "Rect" => vec![200.into(), 372.into(), 320.into(), 450.into()],
+        "Contents" => Object::string_literal("Popup mirror"),
+        "Parent" => sticky_id,
+    });
+    let widget_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "Rect" => vec![72.into(), 100.into(), 150.into(), 120.into()],
+        "Contents" => Object::string_literal("Form field"),
+    });
+    let empty_hl_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 530.into(), 250.into(), 550.into()],
+        "Contents" => Object::string_literal("   "),
+        "Subj" => Object::string_literal("Highlight"),
+    });
+
+    doc.get_dictionary_mut(page_id).unwrap().set(
+        "Annots",
+        vec![
+            sticky_id.into(),
+            highlight_id.into(),
+            freetext_id.into(),
+            link_id.into(),
+            popup_id.into(),
+            widget_id.into(),
+            empty_hl_id.into(),
+        ],
+    );
+
+    let mut pdf_out = Vec::new();
+    doc.save_to(&mut pdf_out).unwrap();
+
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extracted = extract_pdf_annotations_from_bytes(&rel, &pdf_out).unwrap();
+    assert_eq!(extracted.len(), 3, "expected 3 commented markup annotations");
+
+    // Verify deterministic ThreadId across repeated parses.
+    let extracted_again = extract_pdf_annotations_from_bytes(&rel, &pdf_out).unwrap();
+    assert_eq!(extracted[0].thread_id, extracted_again[0].thread_id);
+    assert_eq!(extracted[1].thread_id, extracted_again[1].thread_id);
+    assert_eq!(extracted[2].thread_id, extracted_again[2].thread_id);
+    assert_ne!(extracted[0].thread_id, extracted[1].thread_id);
+
+    // Sticky note -> SpatialRegion + deterministic SyncTeX resolution to sample.tex:24.
+    let sticky = &extracted[0];
+    assert_eq!(sticky.subtype, PdfAnnotationSubtype::Text);
+    assert_eq!(sticky.page, 1);
+    assert_eq!(sticky.body, "Check bar chart scaling");
+    match &sticky.anchor.selector {
+        AnchorSelector::SpatialRegion {
+            page,
+            geometry: Geometry2D::Rect { x, y, w, h },
+            viewport,
+            ..
+        } => {
+            assert_eq!(*page, Some(1));
+            assert_eq!(viewport.rotation_deg, 0);
+            assert!((viewport.width - 612.0).abs() < 1e-6);
+            assert!((viewport.height - 792.0).abs() < 1e-6);
+            assert!((*x - 160.0 / 612.0).abs() < 1e-6);
+            assert!((*y - (792.0 - 396.0) / 792.0).abs() < 1e-6);
+            assert!((*w - 24.0 / 612.0).abs() < 1e-6);
+            assert!((*h - 24.0 / 792.0).abs() < 1e-6);
+        }
+        other => panic!("expected SpatialRegion for sticky note, got {other:?}"),
+    }
+
+    // Highlight -> UTF-16BE decoded body + PdfText("1 Introduction") + SyncTeX sample.tex:10.
+    let hl = &extracted[1];
+    assert_eq!(hl.subtype, PdfAnnotationSubtype::Highlight);
+    assert_eq!(hl.body, utf16_comment);
+    match &hl.anchor.selector {
+        AnchorSelector::PdfText { segments, quote, .. } => {
+            assert_eq!(segments.len(), 1);
+            assert_eq!(segments[0].page, 1);
+            assert_eq!(quote.exact, "1 Introduction");
+            let r = segments[0].rects[0];
+            assert!((r.x - 72.0 / 612.0).abs() < 1e-6);
+            assert!((r.y - (792.0 - 696.0) / 792.0).abs() < 1e-6);
+            assert!((r.w - 140.0 / 612.0).abs() < 1e-6);
+            assert!((r.h - 20.0 / 792.0).abs() < 1e-6);
+        }
+        other => panic!("expected PdfText for highlight, got {other:?}"),
+    }
+
+    // FreeText -> stripped XML from /RC.
+    let ft = &extracted[2];
+    assert_eq!(ft.subtype, PdfAnnotationSubtype::FreeText);
+    assert_eq!(ft.body, "Verify & tighten summary");
+
+    let synctex = SyncTeXResolver::pure_rust_only();
+    let fx = fixtures_dir();
+    let sticky_hints = synctex.resolve(&fx, &sticky.anchor).unwrap();
+    assert_eq!(sticky_hints.len(), 1);
+    assert_eq!(sticky_hints[0].path.as_str(), "sample.tex");
+    assert_eq!(sticky_hints[0].lines, LineSpan::new(24, 24));
+    assert_eq!(sticky_hints[0].confidence, SourceConfidence::Deterministic);
+
+    let hl_hints = synctex.resolve(&fx, &hl.anchor).unwrap();
+    assert_eq!(hl_hints.len(), 1);
+    assert_eq!(hl_hints[0].path.as_str(), "sample.tex");
+    assert_eq!(hl_hints[0].lines, LineSpan::new(10, 10));
+    assert_eq!(hl_hints[0].confidence, SourceConfidence::Deterministic);
+
+    // 2) Verify inherited /MediaBox + /Rotate 90 coordinate normalization round-trip.
+    let mut rot_doc = Document::with_version("1.7");
+    let pages_id = rot_doc.new_object_id();
+    let rot_annot_id = rot_doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Square",
+        "Rect" => vec![72.into(), 672.into(), 172.into(), 692.into()],
+        "Contents" => Object::string_literal("Rotated box"),
+    });
+    let rot_page_id = rot_doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Annots" => vec![rot_annot_id.into()],
+    });
+    rot_doc.objects.insert(
+        pages_id,
+        dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![rot_page_id.into()],
+            "Count" => 1,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Rotate" => 90,
+        }
+        .into(),
+    );
+    let catalog_id = rot_doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    rot_doc.trailer.set("Root", catalog_id);
+
+    let mut rot_bytes = Vec::new();
+    rot_doc.save_to(&mut rot_bytes).unwrap();
+    let rot_extracted = extract_pdf_annotations_from_bytes(&rel, &rot_bytes).unwrap();
+    assert_eq!(rot_extracted.len(), 1);
+    match &rot_extracted[0].anchor.selector {
+        AnchorSelector::SpatialRegion {
+            geometry: Geometry2D::Rect { x, y, w, h },
+            viewport,
+            ..
+        } => {
+            assert_eq!(viewport.rotation_deg, 90);
+            assert!((viewport.width - 792.0).abs() < 1e-6);
+            assert!((viewport.height - 612.0).abs() < 1e-6);
+            let round_trip = unrotate_norm_rect(
+                &NormRect {
+                    x: *x,
+                    y: *y,
+                    w: *w,
+                    h: *h,
+                },
+                viewport,
+            )
+            .unwrap();
+            assert!((round_trip.x_min - 72.0).abs() < 1e-6);
+            assert!((round_trip.y_min - 100.0).abs() < 1e-6);
+            assert!((round_trip.x_max - 172.0).abs() < 1e-6);
+            assert!((round_trip.y_max - 120.0).abs() < 1e-6);
+        }
+        other => panic!("expected SpatialRegion for rotated square, got {other:?}"),
+    }
+}

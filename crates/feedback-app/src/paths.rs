@@ -231,3 +231,18 @@ const fn hex_digit(nibble: u8) -> char {
         _ => '0',
     }
 }
+
+pub(crate) fn path_to_posix(rel: &Path) -> Option<String> {
+    let mut segments = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(s) => segments.push(s.to_str()?),
+            _ => return None,
+        }
+    }
+    if segments.is_empty() {
+        None
+    } else {
+        Some(segments.join("/"))
+    }
+}

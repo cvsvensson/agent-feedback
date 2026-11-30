@@ -774,6 +774,7 @@ dependencies = [
  "feedback-store",
  "hex",
  "ignore",
+ "lopdf",
  "notify",
  "parking_lot 0.13.0",
  "pretty_assertions",
@@ -844,16 +845,19 @@ version = "0.1.0"
 dependencies = [
  "feedback-domain",
  "flate2",
+ "lopdf",
  "lru",
  "parking_lot 0.13.0",
  "pretty_assertions",
  "pulldown-cmark",
  "regex",
+ "sha2",
  "tempfile",
  "thiserror",
  "toml 1.2.3+spec-1.1.0",
  "typst-syntax",
  "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]

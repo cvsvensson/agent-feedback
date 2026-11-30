@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod paths;
+mod pdf_sync;
 pub mod providers;
 pub mod reanchor;
 pub mod service;

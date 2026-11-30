@@ -5,6 +5,7 @@ pub mod coords;
 pub mod error;
 pub mod heuristic;
 pub mod markdown_resolver;
+pub mod pdf_annots;
 pub mod pipeline;
 pub mod synctex;
 pub mod typst_resolver;
@@ -17,6 +18,10 @@ pub use coords::{
 pub use error::ResolverError;
 pub use heuristic::HeuristicTextResolver;
 pub use markdown_resolver::{strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver};
+pub use pdf_annots::{
+    extract_pdf_annotations, extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation,
+    PdfAnnotationSubtype,
+};
 pub use pipeline::{ResolverPipeline, SourceResolver};
 pub use synctex::{SyncTexIndex, SyncTexNode, SyncTexNodeKind, SyncTeXResolver};
 pub use typst_resolver::{ParsedTypstFile, TypstResolver};
