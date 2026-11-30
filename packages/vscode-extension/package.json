@@ -1,7 +1,7 @@
 {
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
-  "description": "Editor-independent anchored review threads for code, diffs, Markdown, PDFs, and images.",
+  "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
   "version": "0.1.0",
   "publisher": "agent-feedback",
   "license": "MIT",
@@ -16,28 +16,196 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
-    "commands": [
-      {
-        "command": "agentFeedback.openStudio",
-        "title": "AgentFeedback: Open Review Studio"
-      }
-    ],
     "configuration": {
       "title": "AgentFeedback",
       "properties": {
         "agentFeedback.binaryPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to the agent-feedback binary."
+          "description": "Optional custom path to the agent-feedback binary."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "agentFeedback.addComment",
+        "title": "Add Feedback Comment",
+        "category": "AgentFeedback"
+      },
+      {
+        "command": "agentFeedback.submitComment",
+        "title": "Save Comment"
+      },
+      {
+        "command": "agentFeedback.cancelComment",
+        "title": "Cancel"
+      },
+      {
+        "command": "agentFeedback.resolveThread",
+        "title": "Resolve",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agentFeedback.reopenThread",
+        "title": "Reopen",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agentFeedback.deleteThread",
+        "title": "Delete Comment",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "agentFeedback.openMarkdownPreview",
+        "title": "Open Annotated Preview",
+        "category": "AgentFeedback",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "agentFeedback.openImageAnnotator",
+        "title": "Annotate Image in AgentFeedback",
+        "category": "AgentFeedback"
+      },
+      {
+        "command": "agentFeedback.refresh",
+        "title": "Refresh Feedback Comments",
+        "category": "AgentFeedback",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "agentFeedback.copyOpenForAgent",
+        "title": "Copy Open Feedback for Agent",
+        "category": "AgentFeedback",
+        "icon": "$(clippy)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "agentFeedback.addComment",
+          "when": "resourceScheme == file || resourceScheme == git",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "agentFeedback.openImageAnnotator",
+          "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
+          "group": "navigation@99"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "agentFeedback.openMarkdownPreview",
+          "when": "editorLangId == markdown || resourceExtname =~ /\\.(md|qmd|mdx)$/i",
+          "group": "navigation"
+        },
+        {
+          "command": "agentFeedback.openImageAnnotator",
+          "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "agentFeedback.openImageAnnotator",
+          "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
+          "group": "navigation@99"
+        },
+        {
+          "command": "agentFeedback.openMarkdownPreview",
+          "when": "resourceExtname =~ /\\.(md|qmd|mdx)$/i",
+          "group": "navigation@99"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "agentFeedback.submitComment",
+          "when": "commentController == agent-feedback",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.cancelComment",
+          "when": "commentController == agent-feedback && commentThread != open && commentThread != resolved",
+          "group": "inline@2"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "agentFeedback.resolveThread",
+          "when": "commentController == agent-feedback && commentThread == open",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.reopenThread",
+          "when": "commentController == agent-feedback && commentThread == resolved",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.deleteThread",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread == resolved)",
+          "group": "inline@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "agentFeedback.submitComment",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.cancelComment",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.resolveThread",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.reopenThread",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.deleteThread",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "agentFeedback.addComment",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c",
+        "when": "editorTextFocus"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "agentFeedback.pdfViewer",
+        "displayName": "AgentFeedback PDF Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.pdf"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "agentFeedback.imageViewer",
+        "displayName": "AgentFeedback Image Annotator",
+        "selector": [
+          {
+            "filenamePattern": "*.{png,jpg,jpeg,webp,gif,svg}"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node"
+    "test": "node scripts/test.mjs",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap"
   },
   "devDependencies": {
+    "@agent-feedback/protocol": "*",
     "@types/node": "^22.15.0",
     "@types/vscode": "^1.95.0",
     "esbuild": "^0.25.3",

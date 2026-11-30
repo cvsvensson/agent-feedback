@@ -1,0 +1,1011 @@
+import * as vscode from "vscode";
+import type {
+  AnchorDriftStatus,
+  FeedbackDetail,
+  FeedbackSummary,
+  GitDiffFileSummary,
+  HostEvent,
+  LineSpan,
+  ListFeedbackResponse,
+  SafeRelativePath,
+  StatusCounts,
+  TextQuote,
+  ThreadId,
+} from "@agent-feedback/protocol";
+import { RpcClientError } from "./rpc-client";
+import type { WorkspaceSession } from "./session";
+import {
+  type DiffTabContext,
+  detailToCommentTarget,
+  extractQuoteFromText,
+  lineSpanToRange,
+  rangeToLineSpan,
+  uriAndRangeToAnchor,
+  uriToWorkspaceRelativePath,
+} from "./uri-anchor";
+
+interface ManagedThread {
+  session: WorkspaceSession;
+  thread: vscode.CommentThread;
+  detail: FeedbackDetail;
+  targetPath: SafeRelativePath | null;
+}
+
+interface PendingSelectionHint {
+  uri: string;
+  span: LineSpan;
+  quote: TextQuote;
+  createdAt: number;
+}
+
+const PENDING_SELECTION_TTL_MS = 60_000;
+const GET_BATCH_SIZE = 8;
+
+function formatDriftLabel(status: AnchorDriftStatus | undefined): string | undefined {
+  if (!status || status.kind === "exact") {
+    return "AgentFeedback";
+  }
+  switch (status.kind) {
+    case "shifted":
+      return "AgentFeedback • Shifted";
+    case "modified_in_place":
+      return "AgentFeedback • Modified";
+    case "ambiguous":
+      return "AgentFeedback • Ambiguous";
+    case "detached":
+      return "AgentFeedback • Detached";
+    case "committed_in_head":
+      return "AgentFeedback • Committed";
+    case "reverted":
+      return "AgentFeedback • Reverted";
+  }
+}
+
+function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
+  return detail.item.comments.map((msg) => {
+    const body = new vscode.MarkdownString(msg.body);
+    body.isTrusted = false;
+    const timestamp = new Date(msg.created_at);
+    return {
+      body,
+      mode: vscode.CommentMode.Preview,
+      author: {
+        name: msg.author === "agent" ? "Agent" : "You",
+      },
+      timestamp: Number.isNaN(timestamp.getTime()) ? undefined : timestamp,
+    };
+  });
+}
+
+function targetUriFromThreadTarget(
+  target: ReturnType<typeof detailToCommentTarget>
+): vscode.Uri | null {
+  if (!target) {
+    return null;
+  }
+  if (target.scheme === "file") {
+    return vscode.Uri.file(target.fsPath);
+  }
+  return vscode.Uri.file(target.fsPath).with({
+    scheme: "git",
+    query: target.gitQuery ?? "",
+  });
+}
+
+function findDiffTabContext(uri: vscode.Uri): DiffTabContext | undefined {
+  const targetStr = uri.toString();
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (tab.input instanceof vscode.TabInputTextDiff) {
+        if (tab.input.original.toString() === targetStr) {
+          return {
+            isOriginalSide: true,
+            originalUri: tab.input.original,
+            modifiedUri: tab.input.modified,
+          };
+        }
+        if (tab.input.modified.toString() === targetStr) {
+          return {
+            isOriginalSide: false,
+            originalUri: tab.input.original,
+            modifiedUri: tab.input.modified,
+          };
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function toVsCodeRange(
+  span: LineSpan | null,
+  doc?: vscode.TextDocument
+): vscode.Range | undefined {
+  if (!span) {
+    return undefined;
+  }
+  const rangeLike = lineSpanToRange(
+    span,
+    doc?.lineCount,
+    doc
+      ? (line0) => {
+          if (line0 < 0 || line0 >= doc.lineCount) {
+            return 0;
+          }
+          return doc.lineAt(line0).text.length;
+        }
+      : undefined
+  );
+  return new vscode.Range(
+    rangeLike.start.line,
+    rangeLike.start.character,
+    rangeLike.end.line,
+    rangeLike.end.character
+  );
+}
+
+export interface CommentsManagerOptions {
+  resolveSessionForUri: (uri: vscode.Uri) => WorkspaceSession | undefined;
+  onCountsUpdated: () => void;
+  onLog: (line: string) => void;
+}
+
+/**
+ * Owns the native `vscode.CommentController` ("agent-feedback") and keeps
+ * inline editor + Git diff comment threads synchronized with `--stdio-rpc`.
+ */
+export class FeedbackCommentsManager implements vscode.Disposable {
+  private readonly controller: vscode.CommentController;
+  private readonly options: CommentsManagerOptions;
+  private readonly threadsByKey = new Map<string, ManagedThread>();
+  private readonly threadMeta = new WeakMap<
+    vscode.CommentThread,
+    { session: WorkspaceSession; id: ThreadId }
+  >();
+  private readonly inFlightCreates = new Set<Promise<void>>();
+  private readonly diffCacheByRoot = new Map<string, GitDiffFileSummary[]>();
+  private readonly disposables: vscode.Disposable[] = [];
+
+  private pendingSelection: PendingSelectionHint | null = null;
+
+  constructor(options: CommentsManagerOptions) {
+    this.options = options;
+    this.controller = vscode.comments.createCommentController(
+      "agent-feedback",
+      "AgentFeedback"
+    );
+    this.controller.options = {
+      prompt: "Add feedback for AI agent...",
+      placeHolder: "Describe the issue or change for the agent",
+    };
+    this.controller.commentingRangeProvider = {
+      provideCommentingRanges: (document) =>
+        this.provideCommentingRanges(document),
+    };
+
+    this.disposables.push(
+      this.controller,
+      vscode.workspace.onDidOpenTextDocument((doc) => {
+        this.refineThreadRangesForDocument(doc);
+      })
+    );
+  }
+
+  dispose(): void {
+    for (const entry of this.threadsByKey.values()) {
+      entry.thread.dispose();
+    }
+    this.threadsByKey.clear();
+    this.diffCacheByRoot.clear();
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+    this.disposables.length = 0;
+  }
+
+  disposeWorkspace(workspaceRoot: string): void {
+    const prefix = `${workspaceRoot}::`;
+    for (const [key, entry] of this.threadsByKey.entries()) {
+      if (key.startsWith(prefix)) {
+        entry.thread.dispose();
+        this.threadsByKey.delete(key);
+      }
+    }
+    this.diffCacheByRoot.delete(workspaceRoot);
+    this.options.onCountsUpdated();
+  }
+
+  /**
+   * Synchronizes all commentable threads and status counts for a workspace session.
+   */
+  async syncWorkspace(
+    session: WorkspaceSession,
+    forceRefresh = false
+  ): Promise<void> {
+    try {
+      const { counts, items } = await this.fetchAllSummaries(session);
+      session.counts = counts;
+      this.options.onCountsUpdated();
+
+      const seenKeys = new Set<string>();
+      const toFetch: FeedbackSummary[] = [];
+
+      for (const summary of items) {
+        const key = this.threadKey(session.workspaceRoot, summary.id);
+        seenKeys.add(key);
+        const existing = this.threadsByKey.get(key);
+        if (!existing || forceRefresh || existing.detail.etag !== summary.etag) {
+          toFetch.push(summary);
+        }
+      }
+
+      const prefix = `${session.workspaceRoot}::`;
+      for (const [key, entry] of this.threadsByKey.entries()) {
+        if (key.startsWith(prefix) && !seenKeys.has(key)) {
+          entry.thread.dispose();
+          this.threadsByKey.delete(key);
+        }
+      }
+
+      for (let i = 0; i < toFetch.length; i += GET_BATCH_SIZE) {
+        const batch = toFetch.slice(i, i + GET_BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (summary) => {
+            try {
+              const detail = await session.rpc.request<FeedbackDetail>(
+                "feedback.get",
+                { id: summary.id }
+              );
+              this.upsertThread(session, detail, false);
+            } catch (err) {
+              if (
+                err instanceof RpcClientError &&
+                err.code === "not_found"
+              ) {
+                this.removeThread(session.workspaceRoot, summary.id);
+              } else {
+                this.options.onLog(
+                  `Failed to fetch thread ${summary.id}: ${formatError(err)}`
+                );
+              }
+            }
+          })
+        );
+      }
+    } catch (err) {
+      this.options.onLog(
+        `Failed to sync workspace ${session.workspaceName}: ${formatError(err)}`
+      );
+    }
+  }
+
+  /**
+   * Handles live `host.event` push notifications emitted over `--stdio-rpc`.
+   */
+  async handleHostEvent(
+    session: WorkspaceSession,
+    event: HostEvent
+  ): Promise<void> {
+    if (event.event === "store.updated") {
+      if (this.inFlightCreates.size > 0) {
+        await Promise.allSettled([...this.inFlightCreates]);
+      }
+
+      if (event.action === "deleted" && event.thread_id) {
+        this.removeThread(session.workspaceRoot, event.thread_id);
+        await this.refreshSessionCounts(session);
+        return;
+      }
+
+      if (event.thread_id) {
+        await this.refreshSingleThread(session, event.thread_id, true);
+        await this.refreshSessionCounts(session);
+        return;
+      }
+
+      await this.syncWorkspace(session, true);
+      return;
+    }
+
+    if (event.event === "artifact.changed") {
+      const changed = new Set(event.paths);
+      const impacted: ThreadId[] = [];
+      const prefix = `${session.workspaceRoot}::`;
+
+      for (const [key, entry] of this.threadsByKey.entries()) {
+        if (!key.startsWith(prefix)) continue;
+        const hitsTarget = entry.targetPath && changed.has(entry.targetPath);
+        const hitsHint = entry.detail.item.source_hints?.some((h) =>
+          changed.has(h.path)
+        );
+        if (hitsTarget || hitsHint) {
+          impacted.push(entry.detail.item.id);
+        }
+      }
+
+      if (impacted.length === 0) {
+        return;
+      }
+
+      for (let i = 0; i < impacted.length; i += GET_BATCH_SIZE) {
+        const batch = impacted.slice(i, i + GET_BATCH_SIZE);
+        await Promise.all(
+          batch.map((id) => this.refreshSingleThread(session, id, false))
+        );
+      }
+      return;
+    }
+
+    if (event.event === "git.changed") {
+      this.diffCacheByRoot.delete(session.workspaceRoot);
+      const impacted: ThreadId[] = [];
+      const prefix = `${session.workspaceRoot}::`;
+      for (const [key, entry] of this.threadsByKey.entries()) {
+        if (
+          key.startsWith(prefix) &&
+          entry.detail.item.anchor.target.kind === "git_diff_entry"
+        ) {
+          impacted.push(entry.detail.item.id);
+        }
+      }
+      for (let i = 0; i < impacted.length; i += GET_BATCH_SIZE) {
+        const batch = impacted.slice(i, i + GET_BATCH_SIZE);
+        await Promise.all(
+          batch.map((id) => this.refreshSingleThread(session, id, false))
+        );
+      }
+    }
+  }
+
+  /**
+   * Right-click / hotkey handler (`agentFeedback.addComment`):
+   * Opens VS Code's native inline comment box at the current cursor/selection,
+   * falling back to `showInputBox` if the host fork lacks `workbench.action.addComment`.
+   */
+  async addComment(): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      void vscode.window.showInformationMessage(
+        "Open a workspace file or Git diff editor to add a feedback comment."
+      );
+      return;
+    }
+
+    const session = this.options.resolveSessionForUri(editor.document.uri);
+    if (!session) {
+      void vscode.window.showWarningMessage(
+        "Open a workspace folder before adding AgentFeedback comments."
+      );
+      return;
+    }
+
+    const relPath = uriToWorkspaceRelativePath(
+      editor.document.uri,
+      session.workspaceRoot
+    );
+    if (!relPath) {
+      void vscode.window.showWarningMessage(
+        "AgentFeedback comments are only supported on workspace files outside .agent-feedback/."
+      );
+      return;
+    }
+
+    const span = rangeToLineSpan(editor.selection);
+    const quote = extractQuoteFromText(editor.document.getText(), span);
+    this.pendingSelection = {
+      uri: editor.document.uri.toString(),
+      span,
+      quote,
+      createdAt: Date.now(),
+    };
+
+    try {
+      await vscode.commands.executeCommand("workbench.action.addComment");
+    } catch {
+      this.pendingSelection = null;
+      const body = await vscode.window.showInputBox({
+        prompt: "Add feedback comment...",
+        placeHolder: "Describe the issue or change for the AI agent",
+        ignoreFocusOut: true,
+      });
+      if (!body || !body.trim()) {
+        return;
+      }
+
+      const thread = this.controller.createCommentThread(
+        editor.document.uri,
+        new vscode.Range(
+          editor.selection.start.line,
+          editor.selection.start.character,
+          editor.selection.end.line,
+          editor.selection.end.character
+        ),
+        []
+      );
+      try {
+        await this.createFromNativeThread(
+          session,
+          thread,
+          body,
+          editor.document,
+          span,
+          quote
+        );
+      } catch (err) {
+        thread.dispose();
+        void vscode.window.showErrorMessage(
+          `Failed to create feedback comment: ${formatError(err)}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Handles submission from VS Code's native comment input box (`agentFeedback.submitComment`).
+   */
+  async submitComment(reply: vscode.CommentReply): Promise<void> {
+    if (!reply?.thread) {
+      return;
+    }
+    const body = reply.text;
+    if (!body.trim()) {
+      void vscode.window.showWarningMessage("Comment text cannot be empty.");
+      return;
+    }
+
+    const existingMeta = this.threadMeta.get(reply.thread);
+    if (existingMeta) {
+      await this.submitReplyToExisting(
+        existingMeta.session,
+        existingMeta.id,
+        body
+      );
+      return;
+    }
+
+    const session = this.options.resolveSessionForUri(reply.thread.uri);
+    if (!session) {
+      void vscode.window.showWarningMessage(
+        "Cannot create AgentFeedback comment outside an active workspace folder."
+      );
+      return;
+    }
+
+    let doc: vscode.TextDocument;
+    try {
+      doc = await vscode.workspace.openTextDocument(reply.thread.uri);
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `Failed to read target document: ${formatError(err)}`
+      );
+      return;
+    }
+
+    const selectionHint = this.consumeMatchingPendingSelection(
+      reply.thread.uri,
+      reply.thread.range
+    );
+    const span = selectionHint
+      ? selectionHint.span
+      : reply.thread.range
+        ? rangeToLineSpan(reply.thread.range)
+        : { start_line: 1, end_line: 1, start_col: null, end_col: null };
+    const quote = selectionHint
+      ? selectionHint.quote
+      : extractQuoteFromText(doc.getText(), span);
+
+    try {
+      await this.createFromNativeThread(
+        session,
+        reply.thread,
+        body,
+        doc,
+        span,
+        quote
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `Failed to save AgentFeedback comment: ${formatError(err)}`
+      );
+    }
+  }
+
+  cancelComment(arg: vscode.CommentReply | vscode.CommentThread): void {
+    const thread =
+      arg && "thread" in arg
+        ? arg.thread
+        : (arg as vscode.CommentThread | undefined);
+    if (!thread) {
+      return;
+    }
+    if (
+      this.pendingSelection &&
+      this.pendingSelection.uri === thread.uri.toString()
+    ) {
+      this.pendingSelection = null;
+    }
+    if (!this.threadMeta.has(thread)) {
+      thread.dispose();
+    }
+  }
+
+  async resolveThread(thread: vscode.CommentThread): Promise<void> {
+    const meta = this.threadMeta.get(thread);
+    if (!meta) return;
+    const managed = this.threadsByKey.get(
+      this.threadKey(meta.session.workspaceRoot, meta.id)
+    );
+    try {
+      const updated = await meta.session.rpc.request<FeedbackDetail>(
+        "feedback.resolve",
+        {
+          id: meta.id,
+          request: {
+            author: "user",
+            expected_etag: managed?.detail.etag ?? null,
+          },
+        }
+      );
+      this.upsertThread(meta.session, updated, true);
+      await this.refreshSessionCounts(meta.session);
+    } catch (err) {
+      await this.handleMutationError(meta.session, meta.id, "resolve", err);
+    }
+  }
+
+  async reopenThread(thread: vscode.CommentThread): Promise<void> {
+    const meta = this.threadMeta.get(thread);
+    if (!meta) return;
+    const managed = this.threadsByKey.get(
+      this.threadKey(meta.session.workspaceRoot, meta.id)
+    );
+    try {
+      const updated = await meta.session.rpc.request<FeedbackDetail>(
+        "feedback.reopen",
+        {
+          id: meta.id,
+          request: {
+            author: "user",
+            expected_etag: managed?.detail.etag ?? null,
+          },
+        }
+      );
+      this.upsertThread(meta.session, updated, true);
+      await this.refreshSessionCounts(meta.session);
+    } catch (err) {
+      await this.handleMutationError(meta.session, meta.id, "reopen", err);
+    }
+  }
+
+  async deleteThread(thread: vscode.CommentThread): Promise<void> {
+    const meta = this.threadMeta.get(thread);
+    if (!meta) {
+      thread.dispose();
+      return;
+    }
+    const managed = this.threadsByKey.get(
+      this.threadKey(meta.session.workspaceRoot, meta.id)
+    );
+    try {
+      await meta.session.rpc.request("feedback.delete", {
+        id: meta.id,
+        request: {
+          expected_etag: managed?.detail.etag ?? null,
+        },
+      });
+      this.removeThread(meta.session.workspaceRoot, meta.id);
+      await this.refreshSessionCounts(meta.session);
+    } catch (err) {
+      if (err instanceof RpcClientError && err.code === "not_found") {
+        this.removeThread(meta.session.workspaceRoot, meta.id);
+        await this.refreshSessionCounts(meta.session);
+        return;
+      }
+      await this.handleMutationError(meta.session, meta.id, "delete", err);
+    }
+  }
+
+  private provideCommentingRanges(
+    document: vscode.TextDocument
+  ): vscode.Range[] {
+    if (document.uri.scheme !== "file" && document.uri.scheme !== "git") {
+      return [];
+    }
+    const session = this.options.resolveSessionForUri(document.uri);
+    if (!session) {
+      return [];
+    }
+    const relPath = uriToWorkspaceRelativePath(
+      document.uri,
+      session.workspaceRoot
+    );
+    if (!relPath) {
+      return [];
+    }
+    const lastLine = Math.max(0, document.lineCount - 1);
+    return [new vscode.Range(0, 0, lastLine, 0)];
+  }
+
+  private async submitReplyToExisting(
+    session: WorkspaceSession,
+    id: ThreadId,
+    body: string
+  ): Promise<void> {
+    const managed = this.threadsByKey.get(
+      this.threadKey(session.workspaceRoot, id)
+    );
+    try {
+      const updated = await session.rpc.request<FeedbackDetail>(
+        "feedback.reply",
+        {
+          id,
+          request: {
+            body,
+            author: "user",
+            expected_etag: managed?.detail.etag ?? null,
+          },
+        }
+      );
+      this.upsertThread(session, updated, true);
+      await this.refreshSessionCounts(session);
+    } catch (err) {
+      await this.handleMutationError(session, id, "reply", err);
+    }
+  }
+
+  private async createFromNativeThread(
+    session: WorkspaceSession,
+    thread: vscode.CommentThread,
+    body: string,
+    doc: vscode.TextDocument,
+    span: LineSpan,
+    quote: TextQuote
+  ): Promise<void> {
+    const createPromise = (async () => {
+      const rangeLike = lineSpanToRange(
+        span,
+        doc.lineCount,
+        (line0) => doc.lineAt(line0).text.length
+      );
+      const diffContext =
+        thread.uri.scheme === "git"
+          ? findDiffTabContext(thread.uri)
+          : undefined;
+      const knownDiff =
+        thread.uri.scheme === "git"
+          ? await this.findKnownDiff(session, thread.uri)
+          : undefined;
+
+      const anchor = uriAndRangeToAnchor({
+        uri: thread.uri,
+        workspaceRoot: session.workspaceRoot,
+        range: rangeLike,
+        documentText: doc.getText(),
+        diffContext,
+        knownDiff,
+      });
+
+      if (!anchor) {
+        throw new Error(
+          "Target URI is outside workspace or inside .agent-feedback/."
+        );
+      }
+
+      if (anchor.selector.kind === "text_range") {
+        anchor.selector.lines = span;
+        anchor.selector.quote = quote;
+      } else if (anchor.selector.kind === "diff_range") {
+        if (anchor.selector.side === "old") {
+          anchor.selector.old_lines = span;
+        } else if (anchor.selector.side === "new") {
+          anchor.selector.new_lines = span;
+        }
+        anchor.selector.quote = quote;
+      }
+
+      const detail = await session.rpc.request<FeedbackDetail>(
+        "feedback.create",
+        {
+          anchor,
+          body,
+          author: "user",
+        }
+      );
+
+      this.adoptExistingThread(session, thread, detail, doc);
+      await this.refreshSessionCounts(session);
+    })();
+
+    this.inFlightCreates.add(createPromise);
+    try {
+      await createPromise;
+    } finally {
+      this.inFlightCreates.delete(createPromise);
+    }
+  }
+
+  private adoptExistingThread(
+    session: WorkspaceSession,
+    thread: vscode.CommentThread,
+    detail: FeedbackDetail,
+    doc?: vscode.TextDocument
+  ): void {
+    const key = this.threadKey(session.workspaceRoot, detail.item.id);
+    const prev = this.threadsByKey.get(key);
+    if (prev && prev.thread !== thread) {
+      prev.thread.dispose();
+    }
+
+    const target = detailToCommentTarget(detail, session.workspaceRoot);
+    this.threadMeta.set(thread, { session, id: detail.item.id });
+    this.threadsByKey.set(key, {
+      session,
+      thread,
+      detail,
+      targetPath: extractTargetPath(detail),
+    });
+
+    this.applyDetailToThread(thread, detail, target?.span ?? null, undefined, doc);
+  }
+
+  private upsertThread(
+    session: WorkspaceSession,
+    detail: FeedbackDetail,
+    forceCollapsibleFromStatus: boolean
+  ): void {
+    const target = detailToCommentTarget(detail, session.workspaceRoot);
+    const key = this.threadKey(session.workspaceRoot, detail.item.id);
+    const existing = this.threadsByKey.get(key);
+
+    if (!target) {
+      if (existing) {
+        existing.thread.dispose();
+        this.threadsByKey.delete(key);
+      }
+      return;
+    }
+
+    const uri = targetUriFromThreadTarget(target);
+    if (!uri) {
+      return;
+    }
+
+    const openDoc = vscode.workspace.textDocuments.find(
+      (d) => d.uri.toString() === uri.toString()
+    );
+    const range = toVsCodeRange(target.span, openDoc);
+
+    if (existing) {
+      const previousStatus = existing.detail.item.status;
+      existing.detail = detail;
+      existing.targetPath = extractTargetPath(detail);
+      this.applyDetailToThread(
+        existing.thread,
+        detail,
+        target.span,
+        forceCollapsibleFromStatus ? undefined : previousStatus,
+        openDoc
+      );
+      return;
+    }
+
+    const thread = this.controller.createCommentThread(
+      uri,
+      range ?? new vscode.Range(0, 0, 0, 0),
+      toVsCodeComments(detail)
+    );
+    this.threadMeta.set(thread, { session, id: detail.item.id });
+    this.threadsByKey.set(key, {
+      session,
+      thread,
+      detail,
+      targetPath: extractTargetPath(detail),
+    });
+    this.applyDetailToThread(thread, detail, target.span, undefined, openDoc);
+  }
+
+  private applyDetailToThread(
+    thread: vscode.CommentThread,
+    detail: FeedbackDetail,
+    span: LineSpan | null,
+    previousStatus?: string,
+    openDoc?: vscode.TextDocument
+  ): void {
+    thread.comments = toVsCodeComments(detail);
+    thread.contextValue = detail.item.status;
+    thread.canReply = true;
+    thread.state =
+      detail.item.status === "resolved"
+        ? vscode.CommentThreadState.Resolved
+        : vscode.CommentThreadState.Unresolved;
+    thread.label = formatDriftLabel(detail.resolution?.status);
+
+    const statusChanged =
+      previousStatus === undefined || previousStatus !== detail.item.status;
+    if (statusChanged) {
+      thread.collapsibleState =
+        detail.item.status === "resolved"
+          ? vscode.CommentThreadCollapsibleState.Collapsed
+          : vscode.CommentThreadCollapsibleState.Expanded;
+    }
+
+    thread.range = toVsCodeRange(span, openDoc);
+  }
+
+  private removeThread(workspaceRoot: string, id: ThreadId): void {
+    const key = this.threadKey(workspaceRoot, id);
+    const entry = this.threadsByKey.get(key);
+    if (!entry) {
+      return;
+    }
+    entry.thread.dispose();
+    this.threadsByKey.delete(key);
+  }
+
+  private refineThreadRangesForDocument(doc: vscode.TextDocument): void {
+    const uriStr = doc.uri.toString();
+    for (const entry of this.threadsByKey.values()) {
+      if (entry.thread.uri.toString() === uriStr) {
+        const target = detailToCommentTarget(
+          entry.detail,
+          entry.session.workspaceRoot
+        );
+        if (target) {
+          entry.thread.range = toVsCodeRange(target.span, doc);
+        }
+      }
+    }
+  }
+
+  private async refreshSingleThread(
+    session: WorkspaceSession,
+    id: ThreadId,
+    forceCollapsibleFromStatus: boolean
+  ): Promise<void> {
+    try {
+      const detail = await session.rpc.request<FeedbackDetail>(
+        "feedback.get",
+        { id }
+      );
+      this.upsertThread(session, detail, forceCollapsibleFromStatus);
+    } catch (err) {
+      if (err instanceof RpcClientError && err.code === "not_found") {
+        this.removeThread(session.workspaceRoot, id);
+      } else {
+        this.options.onLog(
+          `Failed to refresh thread ${id}: ${formatError(err)}`
+        );
+      }
+    }
+  }
+
+  private async refreshSessionCounts(session: WorkspaceSession): Promise<void> {
+    try {
+      const resp = await session.rpc.request<ListFeedbackResponse>(
+        "feedback.list",
+        { limit: 1 }
+      );
+      session.counts = resp.counts;
+      this.options.onCountsUpdated();
+    } catch (err) {
+      this.options.onLog(
+        `Failed to update feedback counts: ${formatError(err)}`
+      );
+    }
+  }
+
+  private async fetchAllSummaries(
+    session: WorkspaceSession
+  ): Promise<{ counts: StatusCounts; items: FeedbackSummary[] }> {
+    const limit = 200;
+    let offset = 0;
+    const allItems: FeedbackSummary[] = [];
+    let counts: StatusCounts = { open: 0, resolved: 0, total: 0 };
+
+    while (true) {
+      const page = await session.rpc.request<ListFeedbackResponse>(
+        "feedback.list",
+        { limit, offset }
+      );
+      counts = page.counts;
+      allItems.push(...page.items);
+      if (
+        page.items.length === 0 ||
+        allItems.length >= page.total_matched ||
+        page.items.length < limit
+      ) {
+        break;
+      }
+      offset += page.items.length;
+    }
+
+    return { counts, items: allItems };
+  }
+
+  private async findKnownDiff(
+    session: WorkspaceSession,
+    uri: vscode.Uri
+  ): Promise<GitDiffFileSummary | undefined> {
+    const relPath = uriToWorkspaceRelativePath(uri, session.workspaceRoot);
+    if (!relPath) {
+      return undefined;
+    }
+    let cached = this.diffCacheByRoot.get(session.workspaceRoot);
+    if (!cached) {
+      try {
+        cached = await session.rpc.request<GitDiffFileSummary[]>(
+          "diffs.list",
+          {}
+        );
+        this.diffCacheByRoot.set(session.workspaceRoot, cached);
+      } catch {
+        return undefined;
+      }
+    }
+    return cached.find(
+      (item) => item.new_path === relPath || item.old_path === relPath
+    );
+  }
+
+  private async handleMutationError(
+    session: WorkspaceSession,
+    id: ThreadId,
+    action: string,
+    err: unknown
+  ): Promise<void> {
+    if (err instanceof RpcClientError && err.code === "etag_conflict") {
+      await this.refreshSingleThread(session, id, true);
+      void vscode.window.showWarningMessage(
+        "Comment thread was updated concurrently and has been refreshed. Please try again."
+      );
+      return;
+    }
+    void vscode.window.showErrorMessage(
+      `Failed to ${action} feedback thread: ${formatError(err)}`
+    );
+  }
+
+  private consumeMatchingPendingSelection(
+    uri: vscode.Uri,
+    threadRange: vscode.Range | undefined
+  ): PendingSelectionHint | null {
+    const hint = this.pendingSelection;
+    this.pendingSelection = null;
+    if (!hint) {
+      return null;
+    }
+    if (Date.now() - hint.createdAt > PENDING_SELECTION_TTL_MS) {
+      return null;
+    }
+    if (hint.uri !== uri.toString()) {
+      return null;
+    }
+    if (threadRange) {
+      const line1 = threadRange.start.line + 1;
+      const endLine1 = threadRange.end.line + 1;
+      if (endLine1 < hint.span.start_line || line1 > hint.span.end_line) {
+        return null;
+      }
+    }
+    return hint;
+  }
+
+  private threadKey(workspaceRoot: string, id: ThreadId): string {
+    return `${workspaceRoot}::${id}`;
+  }
+}
+
+function extractTargetPath(detail: FeedbackDetail): SafeRelativePath | null {
+  const target = detail.item.anchor.target;
+  if (target.kind === "workspace_file") {
+    return target.path;
+  }
+  if (target.kind === "git_diff_entry") {
+    return target.new_path;
+  }
+  return null;
+}
+
+function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
