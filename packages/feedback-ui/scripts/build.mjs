@@ -1,90 +1,114 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const isBundle = process.argv.includes('--bundle');
-const outdir = path.resolve('dist/app/assets');
 const rootDir = path.resolve('dist/app');
+const outdir = path.join(rootDir, 'assets');
 
-if (!fs.existsSync(rootDir)) {
-  fs.mkdirSync(rootDir, { recursive: true });
+function formatSize(bytes) {
+  return `${(bytes / 1024).toFixed(2)} KB`;
 }
 
-const htmlContent = `<!DOCTYPE html>
+function makeHtmlShell({ inlineCss, inlineJs }) {
+  const headStyles = inlineCss !== null
+    ? `<style>\n${inlineCss}\n  </style>`
+    : '<link rel="stylesheet" href="./assets/main.css">';
+
+  const bodyScripts = inlineJs !== null
+    ? `<script type="module">\n${inlineJs}\n  </script>`
+    : '<script type="module" src="./assets/main.js"></script>';
+
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentFeedback Studio</title>
-  <style>
-    :root {
-      --af-bg: #0f172a;
-      --af-fg: #f8fafc;
-      --af-accent: #38bdf8;
-    }
-    body {
-      margin: 0;
-      background: var(--af-bg);
-      color: var(--af-fg);
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    .af-studio-shell {
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-    }
-    .af-header {
-      padding: 1rem;
-      border-bottom: 1px solid #334155;
-    }
-    .af-main {
-      padding: 1rem;
-    }
-  </style>
-  ${isBundle ? '' : '<link rel="stylesheet" href="./assets/main.css">'}
+  ${headStyles}
 </head>
 <body>
   <div id="app"></div>
-  <script type="module" src="${isBundle ? '' : './assets/main.js'}"></script>
-  ${isBundle ? '<script type="module">//BUNDLE_INLINE_JS</script>' : ''}
+  ${bodyScripts}
 </body>
-</html>`;
+</html>
+`;
+}
 
 if (isBundle) {
   const bundlePath = path.resolve('dist/bundle-template.html');
-  // Build JS into a string first
-  esbuild.build({
-    entryPoints: [path.resolve('src/main.ts')],
-    bundle: true,
-    format: 'esm',
-    target: 'es2022',
-    write: false,
-    minify: true,
-    sourcemap: false,
-  }).then(res => {
-    const jsCode = res.outputFiles[0].text;
-    const finalHtml = htmlContent.replace('//BUNDLE_INLINE_JS', jsCode);
-    fs.writeFileSync(bundlePath, finalHtml, 'utf8');
-    console.log('Built single-file bundle template:', bundlePath);
-  }).catch(err => {
-    console.error(err);
-    process.exit(1);
-  });
+  fs.mkdirSync(path.dirname(bundlePath), { recursive: true });
+
+  const [jsResult, cssResult] = await Promise.all([
+    esbuild.build({
+      entryPoints: [path.resolve('src/main.ts')],
+      bundle: true,
+      splitting: false,
+      format: 'esm',
+      target: 'es2022',
+      write: false,
+      minify: true,
+      sourcemap: false,
+    }),
+    esbuild.build({
+      entryPoints: [path.resolve('src/index.css')],
+      bundle: true,
+      write: false,
+      minify: true,
+      sourcemap: false,
+    }),
+  ]);
+
+  const jsCode = jsResult.outputFiles[0].text.replace(/<\/(script)/gi, '<\\/$1');
+  const cssCode = cssResult.outputFiles[0].text.replace(/<\/(style)/gi, '<\\/$1');
+  const finalHtml = makeHtmlShell({ inlineCss: cssCode, inlineJs: jsCode });
+  fs.writeFileSync(bundlePath, finalHtml, 'utf8');
+
+  const gzipBytes = zlib.gzipSync(Buffer.from(jsCode, 'utf8')).length;
+  console.log(
+    `Built single-file bundle template: ${bundlePath} (JS raw=${formatSize(Buffer.byteLength(jsCode, 'utf8'))}, JS gzip=${formatSize(gzipBytes)})`
+  );
 } else {
-  // App build with code splitting
-  esbuild.build({
-    entryPoints: [path.resolve('src/main.ts')],
-    bundle: true,
-    splitting: true,
-    format: 'esm',
-    target: 'es2022',
-    outdir,
-    sourcemap: true,
-    loader: { '.ts': 'ts' },
-  }).then(() => {
-    fs.writeFileSync(path.join(rootDir, 'index.html'), htmlContent, 'utf8');
-    console.log('Built app in dist/app');
-  }).catch(err => {
-    console.error(err);
-    process.exit(1);
-  });
+  if (fs.existsSync(rootDir)) {
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(outdir, { recursive: true });
+
+  await Promise.all([
+    esbuild.build({
+      entryPoints: [path.resolve('src/main.ts')],
+      bundle: true,
+      splitting: true,
+      format: 'esm',
+      target: 'es2022',
+      outdir,
+      minify: true,
+      sourcemap: true,
+    }),
+    esbuild.build({
+      entryPoints: { main: path.resolve('src/index.css') },
+      bundle: true,
+      outdir,
+      minify: true,
+      sourcemap: true,
+    }),
+  ]);
+
+  const mainCss = path.join(outdir, 'main.css');
+
+  fs.writeFileSync(
+    path.join(rootDir, 'index.html'),
+    makeHtmlShell({ inlineCss: null, inlineJs: null }),
+    'utf8'
+  );
+
+  const mainJsBytes = fs.readFileSync(path.join(outdir, 'main.js'));
+  const mainJsGzip = zlib.gzipSync(mainJsBytes).length;
+  const mainCssBytes = fs.readFileSync(mainCss);
+  const mainCssGzip = zlib.gzipSync(mainCssBytes).length;
+
+  console.log(
+    `Built app in ${rootDir}: main.js=${formatSize(mainJsBytes.length)} (gzip ${formatSize(mainJsGzip)}), main.css=${formatSize(mainCssBytes.length)} (gzip ${formatSize(mainCssGzip)})`
+  );
 }
