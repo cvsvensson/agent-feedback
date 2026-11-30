@@ -1,4 +1,5 @@
 use feedback_domain::{DomainError, FeedbackDetail, ValidationError};
+use feedback_git::GitError;
 use feedback_store::StoreError;
 use thiserror::Error;
 
@@ -86,6 +87,20 @@ impl From<StoreError> for AppError {
             StoreError::Domain(d) => Self::Domain(d),
             StoreError::LockTimeout { .. } => Self::LockTimeout(err.to_string()),
             other => Self::Store(other),
+        }
+    }
+}
+
+impl From<GitError> for AppError {
+    fn from(err: GitError) -> Self {
+        match err {
+            GitError::Domain(d) => Self::Domain(d),
+            GitError::InvalidPath(path) => Self::PathEscape { path },
+            GitError::InvalidTarget(msg) => {
+                Self::Domain(DomainError::validation_field("target", msg))
+            }
+            GitError::CommandFailed(msg) => Self::Internal(msg),
+            GitError::Io(io_err) => Self::Internal(format!("git I/O error: {io_err}")),
         }
     }
 }

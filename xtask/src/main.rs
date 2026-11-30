@@ -2,6 +2,7 @@
 
 mod build;
 mod codegen;
+mod dist;
 
 use clap::{Parser, Subcommand};
 
@@ -18,7 +19,7 @@ enum Command {
     Codegen(codegen::CodegenArgs),
     /// Build frontend Studio assets and embed them into `agent-feedback`.
     Build(build::BuildArgs),
-    /// Build release distribution artifacts (implemented in Task 4B).
+    /// Build release binary, VS Code extension media/bin, and `.vsix` package under `dist/`.
     Dist,
 }
 
@@ -27,8 +28,6 @@ fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Codegen(args) => codegen::run(args),
         Command::Build(args) => build::run(args),
-        Command::Dist => {
-            anyhow::bail!("`xtask dist` is not implemented yet (scheduled for Task 4B)")
-        }
+        Command::Dist => dist::run(),
     }
 }

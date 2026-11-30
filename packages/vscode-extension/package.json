@@ -5,8 +5,13 @@
   "version": "0.1.0",
   "publisher": "agent-feedback",
   "license": "MIT",
+  "readme": "README.md",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agent-feedback/agent-feedback"
+  },
   "engines": {
-    "vscode": "^1.95.0"
+    "vscode": "^1.90.0"
   },
   "categories": [
     "Other"

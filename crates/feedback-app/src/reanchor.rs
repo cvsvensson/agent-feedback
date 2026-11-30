@@ -18,8 +18,7 @@ pub struct CachedArtifactFile {
 
 /// Extensible hook for live ephemeral drift detection & re-anchoring (`DESIGN.md §4.4`).
 ///
-/// Wave 1 installs [`BaselineAnchorReconciler`]; Wave 2A plugs in the full `feedback-git`
-/// multi-format re-anchoring engine without refactoring `FeedbackService`.
+/// [`feedback_git::GitAnchorReconciler`] is installed by default in [`crate::FeedbackService`].
 pub trait AnchorReconciler: Send + Sync {
     fn resolve(
         &self,
@@ -27,6 +26,34 @@ pub trait AnchorReconciler: Send + Sync {
         item: &FeedbackItem,
         file_cache: &mut HashMap<String, Option<CachedArtifactFile>>,
     ) -> Option<AnchorResolution>;
+}
+
+impl AnchorReconciler for feedback_git::GitAnchorReconciler {
+    fn resolve(
+        &self,
+        canonical_workspace_root: &Path,
+        item: &FeedbackItem,
+        file_cache: &mut HashMap<String, Option<CachedArtifactFile>>,
+    ) -> Option<AnchorResolution> {
+        let mut git_cache: HashMap<String, Option<feedback_git::CachedArtifactBytes>> =
+            HashMap::new();
+        if let ArtifactTarget::WorkspaceFile { path, .. } = &item.anchor.target {
+            let cached = load_cached_file(canonical_workspace_root, path, file_cache);
+            git_cache.insert(
+                path.as_str().to_string(),
+                cached.map(|f| feedback_git::CachedArtifactBytes {
+                    bytes: f.bytes.clone(),
+                    sha256: f.sha256.clone(),
+                }),
+            );
+        }
+        Some(Self::resolve(
+            self,
+            canonical_workspace_root,
+            item,
+            &mut git_cache,
+        ))
+    }
 }
 
 /// Baseline Wave 1 drift checker for `WorkspaceFile` (`TextRange`, `MarkdownBlock`, `WholeArtifact`, etc.).

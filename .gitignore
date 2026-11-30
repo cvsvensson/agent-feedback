@@ -1,11 +1,13 @@
 # Rust / Cargo
 /target
+/dist/
 
 # Node / npm
 node_modules/
 packages/feedback-ui/dist
 packages/vscode-extension/dist
 packages/vscode-extension/bin
+packages/vscode-extension/media/
 *.vsix
 
 # AgentFeedback local runtime caches & locks

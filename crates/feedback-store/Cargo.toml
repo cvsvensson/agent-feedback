@@ -9,7 +9,6 @@ fd-lock.workspace = true
 feedback-domain.workspace = true
 image.workspace = true
 rand.workspace = true
-resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

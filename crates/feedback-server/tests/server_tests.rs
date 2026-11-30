@@ -279,7 +279,7 @@ async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
     // GET /api/info
     let info: Value = body_json(send_req(&router, api_get("/api/info", &token)).await).await;
     assert_eq!(info["initial_target"], "code.rs");
-    assert_eq!(info["capabilities"]["supportsGitDiff"], false);
+    assert_eq!(info["capabilities"]["supportsGitDiff"], true);
     assert_eq!(info["capabilities"]["supportsBlobUpload"], true);
     assert_eq!(info["capabilities"]["supportsResolve"], true);
     assert_eq!(info["capabilities"]["supportsRefresh"], true);
@@ -319,7 +319,7 @@ async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
         other => panic!("expected Binary for fig.svg, got {other:?}"),
     }
 
-    // /api/diffs -> [] (no git provider)
+    // /api/diffs -> [] (workspace is not a git repository)
     let diffs: Value = body_json(send_req(&router, api_get("/api/diffs", &token)).await).await;
     assert_eq!(diffs, serde_json::json!([]));
 

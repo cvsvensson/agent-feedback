@@ -256,10 +256,10 @@ fn auto_quote_extraction_and_live_drift_detection() {
         other => panic!("unexpected resolved selector: {other:?}"),
     }
 
-    // Duplicate -> Ambiguous
+    // Duplicate with identical context -> Ambiguous
     fs::write(
         &file_abs,
-        "// header 1\n// header 2\n// header 3\nfn alpha() {}\nfn target_fn() {\n    let x = 42;\n}\nfn target_fn() {\n    let x = 42;\n}\n",
+        "// header 1\n// header 2\n// header 3\nfn alpha() {}\nfn target_fn() {\n    let x = 42;\n}\nfn omega() {}\nfn alpha() {}\nfn target_fn() {\n    let x = 42;\n}\nfn omega() {}\n",
     )
     .unwrap();
     let ambiguous = svc.get_feedback(&detail.item.id.to_string()).unwrap();
@@ -709,4 +709,134 @@ async fn watcher_suppresses_duplicate_self_echo_on_in_process_create_and_delete(
         }
     }
     assert_eq!(delete_events, 1, "self-echo from delete must be suppressed");
+}
+
+#[test]
+fn default_service_wires_git_reconciler_and_source_resolver_pipeline() {
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/artifacts");
+    let ws = TempDir::new().unwrap();
+
+    fs::copy(fx.join("sample.tex"), ws.path().join("sample.tex")).unwrap();
+    fs::copy(fx.join("sample.pdf"), ws.path().join("sample.pdf")).unwrap();
+    fs::copy(fx.join("sample.synctex.gz"), ws.path().join("sample.synctex.gz")).unwrap();
+    fs::copy(fx.join("sample.rs"), ws.path().join("sample.rs")).unwrap();
+
+    // Initialize a real git repo and make an initial commit + working-tree modification.
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(ws.path())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .expect("git executes");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init"]);
+    run_git(&["config", "user.name", "App Tester"]);
+    run_git(&["config", "user.email", "app@example.com"]);
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+
+    let orig_rs = fs::read_to_string(ws.path().join("sample.rs")).unwrap();
+    fs::write(
+        ws.path().join("sample.rs"),
+        format!("{orig_rs}\npub fn added_for_diff() -> usize {{ 42 }}\n"),
+    )
+    .unwrap();
+
+    let svc = FeedbackService::new(ws.path()).unwrap();
+    assert!(svc.supports_git_diff());
+
+    let diffs = svc.list_diffs(None).unwrap();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].new_path.as_str(), "sample.rs");
+
+    let diff_target = ArtifactTarget::GitDiffEntry {
+        new_path: SafeRelativePath::new("sample.rs").unwrap(),
+        old_path: Some(SafeRelativePath::new("sample.rs").unwrap()),
+        change_kind: DiffChangeKind::Modified,
+        basis: DiffBasis::WorkingTreeVsIndex,
+        media_type: MediaType::Text,
+        old_blob_oid: None,
+        new_blob_oid: None,
+        new_sha256: None,
+    };
+    let diff_content = svc.read_artifact(&diff_target).unwrap();
+    assert!(matches!(diff_content, ArtifactContent::Diff { .. }));
+
+    // Create PDF SpatialRegion comment -> auto-resolves Deterministic SyncTeX hint to sample.tex:24.
+    let pdf_detail = svc
+        .create_feedback(CreateFeedbackRequest {
+            anchor: ArtifactAnchor {
+                target: ArtifactTarget::WorkspaceFile {
+                    path: SafeRelativePath::new("sample.pdf").unwrap(),
+                    media_type: MediaType::Pdf,
+                    sha256: None,
+                    git_head_oid: None,
+                },
+                selector: AnchorSelector::SpatialRegion {
+                    page: Some(1),
+                    diff_side: None,
+                    geometry: feedback_domain::Geometry2D::Rect {
+                        x: 160.0 / 612.0,
+                        y: 360.0 / 792.0,
+                        w: 200.0 / 612.0,
+                        h: 60.0 / 792.0,
+                    },
+                    viewport: feedback_domain::ViewportInfo {
+                        width: 612.0,
+                        height: 792.0,
+                        rotation_deg: 0,
+                        view_box: None,
+                    },
+                    snapshot: None,
+                    context_snapshot: None,
+                    nearby_text: Some("Throughput Bar Chart Placeholder".to_string()),
+                    outline_path: vec!["1.1 Methodology".to_string()],
+                },
+            },
+            body: "Check figure axes".to_string(),
+            author: AuthorKind::User,
+            source_hints: Vec::new(),
+        })
+        .unwrap();
+
+    assert_eq!(pdf_detail.item.source_hints.len(), 1);
+    assert_eq!(pdf_detail.item.source_hints[0].path.as_str(), "sample.tex");
+    assert_eq!(pdf_detail.item.source_hints[0].lines, LineSpan::new(24, 24));
+    assert_eq!(
+        pdf_detail.item.source_hints[0].confidence,
+        SourceConfidence::Deterministic
+    );
+    assert_eq!(pdf_detail.item.source_hints[0].resolver, "synctex");
+
+    // Simulate stale source hint and verify refresh_feedback updates it from ResolverPipeline.
+    let stale_id = pdf_detail.item.id;
+    svc.store()
+        .mutate_thread(stale_id, Some(&pdf_detail.etag), &mut |item| {
+            item.source_hints = vec![SourceHint {
+                path: SafeRelativePath::new("sample.tex").unwrap(),
+                lines: LineSpan::new(1, 1),
+                confidence: SourceConfidence::Heuristic,
+                resolver: "heuristic".to_string(),
+                note: None,
+            }];
+            Ok(())
+        })
+        .unwrap();
+
+    svc.refresh_feedback(Some(&stale_id.to_string()), None)
+        .unwrap();
+    let refreshed = svc.get_feedback(&stale_id.to_string()).unwrap();
+    assert_eq!(refreshed.item.source_hints.len(), 1);
+    assert_eq!(
+        refreshed.item.source_hints[0].confidence,
+        SourceConfidence::Deterministic
+    );
+    assert_eq!(refreshed.item.source_hints[0].lines, LineSpan::new(24, 24));
 }

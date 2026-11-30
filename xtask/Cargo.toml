@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 feedback-domain.workspace = true
+flate2.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

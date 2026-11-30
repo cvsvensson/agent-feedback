@@ -18,15 +18,23 @@ pub fn run(args: BuildArgs) -> Result<()> {
     Ok(())
 }
 
-fn workspace_root() -> Result<PathBuf> {
+pub(crate) fn workspace_root() -> Result<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(Path::to_path_buf)
         .context("xtask manifest directory has no workspace root parent")
 }
 
-fn build_ui(root: &Path) -> Result<()> {
-    let npm_bin = if cfg!(windows) { "npm.cmd" } else { "npm" };
+pub(crate) fn npm_binary() -> &'static str {
+    if cfg!(windows) {
+        "npm.cmd"
+    } else {
+        "npm"
+    }
+}
+
+pub(crate) fn build_ui(root: &Path) -> Result<()> {
+    let npm_bin = npm_binary();
     println!("xtask build: `{npm_bin} --workspace @agent-feedback/ui run build:app`");
 
     let status = Command::new(npm_bin)

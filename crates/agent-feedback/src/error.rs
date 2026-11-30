@@ -10,10 +10,6 @@ pub enum CliError {
     Usage {
         message: String,
     },
-    UnsupportedCommand {
-        command: &'static str,
-        milestone: &'static str,
-    },
     Io(String),
 }
 
@@ -24,17 +20,13 @@ impl CliError {
         }
     }
 
-    pub fn unsupported_command(command: &'static str, milestone: &'static str) -> Self {
-        Self::UnsupportedCommand { command, milestone }
-    }
-
     pub fn io(message: impl Into<String>) -> Self {
         Self::Io(message.into())
     }
 
     /// Deterministic CLI exit code (`DESIGN.md §7.2`):
     /// - `1`: I/O or internal error
-    /// - `2`: Validation / usage / path-escape / unsupported command error
+    /// - `2`: Validation / usage / path-escape error
     /// - `3`: Not found / ambiguous short ID
     /// - `4`: ETag optimistic concurrency conflict
     /// - `5`: Invalid state transition / unauthorized actor
@@ -42,7 +34,7 @@ impl CliError {
     pub const fn exit_code(&self) -> u8 {
         match self {
             Self::App(err) => err.exit_code(),
-            Self::Usage { .. } | Self::UnsupportedCommand { .. } => 2,
+            Self::Usage { .. } => 2,
             Self::Io(_) => 1,
         }
     }
@@ -51,7 +43,6 @@ impl CliError {
         match self {
             Self::App(app_err) => app_error_code(app_err),
             Self::Usage { .. } => "validation_error",
-            Self::UnsupportedCommand { .. } => "unsupported",
             Self::Io(_) => "internal_error",
         }
     }
@@ -69,10 +60,6 @@ impl std::fmt::Display for CliError {
         match self {
             Self::App(err) => write!(f, "{err}"),
             Self::Usage { message } => write!(f, "{message}"),
-            Self::UnsupportedCommand { command, milestone } => write!(
-                f,
-                "subcommand `{command}` is not implemented yet (scheduled for {milestone})"
-            ),
             Self::Io(message) => write!(f, "{message}"),
         }
     }

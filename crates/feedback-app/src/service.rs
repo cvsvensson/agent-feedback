@@ -11,9 +11,11 @@ use feedback_domain::{
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DomainError, FeedbackDetail,
     FeedbackItem, FeedbackStatus, FeedbackSummary, GitDiffFileSummary, HostEvent,
     ListFeedbackQuery, ListFeedbackResponse, MediaType, ReopenFeedbackRequest,
-    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, StatusCounts,
-    ThreadId, WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, SourceHint,
+    StatusCounts, ThreadId, WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
+use feedback_git::{CliGitProvider, GitAnchorReconciler};
+use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
     BlobStore, DiskFeedbackStore, FeedbackStore, StoreConfig, DEFAULT_LOCK_TIMEOUT, STORE_DIR_NAME,
 };
@@ -28,7 +30,7 @@ use crate::paths::{
     resolve_untrusted_workspace_path, url_encode,
 };
 use crate::providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
-use crate::reanchor::{AnchorReconciler, BaselineAnchorReconciler, CachedArtifactFile};
+use crate::reanchor::{AnchorReconciler, CachedArtifactFile};
 use crate::watcher::{start_workspace_watcher, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
@@ -92,6 +94,12 @@ pub struct FeedbackService {
 }
 
 impl FeedbackService {
+    /// Opens a [`FeedbackService`] for `workspace_root` with default settings and wired
+    /// Git diff, live re-anchoring, and source-tracing providers.
+    pub fn new(workspace_root: impl Into<PathBuf>) -> Result<Self, AppError> {
+        Self::open(ServiceConfig::new(workspace_root))
+    }
+
     pub fn open(config: ServiceConfig) -> Result<Self, AppError> {
         let canonical_workspace_root = fs::canonicalize(&config.workspace_root).map_err(|err| {
             AppError::Internal(format!(
@@ -111,9 +119,11 @@ impl FeedbackService {
             canonical_workspace_root,
             store,
             blobs,
-            Arc::new(BaselineAnchorReconciler),
+            Arc::new(GitAnchorReconciler::new()),
             config.watch_debounce,
-        ))
+        )
+        .with_git_provider(Arc::new(CliGitProvider::new()))
+        .with_source_resolver(Arc::new(ResolverPipeline::default_pipeline())))
     }
 
     pub fn with_components(
@@ -536,11 +546,10 @@ impl FeedbackService {
 
         req.anchor.validate()?;
 
-        if req.source_hints.is_empty() {
-            req.source_hints = self
-                .source_resolver
-                .resolve_hints(&self.canonical_workspace_root, &req.anchor);
-        }
+        let resolved_hints = self
+            .source_resolver
+            .resolve_hints(&self.canonical_workspace_root, &req.anchor);
+        req.source_hints = merge_source_hints(req.source_hints, resolved_hints);
 
         let item = FeedbackItem::create(
             req.anchor,
@@ -719,17 +728,64 @@ impl FeedbackService {
     pub fn refresh_feedback(
         &self,
         id_or_prefix: Option<&str>,
-        _path: Option<&str>,
+        path: Option<&str>,
     ) -> Result<(), AppError> {
-        let thread_id = match id_or_prefix {
-            Some(prefix) => Some(self.store.resolve_id(prefix)?),
-            None => None,
+        let path_filter = path
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|raw| {
+                SafeRelativePath::from_lossy_platform_path(raw)
+                    .map(|p| p.into_string())
+                    .unwrap_or_else(|_| raw.to_string())
+            });
+
+        let targets = match id_or_prefix {
+            Some(prefix) => vec![self.store.get_by_ref(prefix)?],
+            None => self
+                .store
+                .list()?
+                .into_iter()
+                .filter(|stored| {
+                    path_filter
+                        .as_deref()
+                        .is_none_or(|filter| thread_matches_path(&stored.item, filter))
+                })
+                .collect(),
         };
-        let _ = self.events_tx.send(HostEvent::StoreUpdated {
-            thread_id,
-            etag: None,
-            action: Some("refreshed".to_string()),
-        });
+
+        let requested_thread_id = if id_or_prefix.is_some() {
+            targets.first().map(|s| s.item.id)
+        } else {
+            None
+        };
+
+        let mut any_updated = false;
+        for stored in targets {
+            let resolved = self
+                .source_resolver
+                .resolve_hints(&self.canonical_workspace_root, &stored.item.anchor);
+            if let Some(updated_hints) =
+                reconcile_refreshed_source_hints(&stored.item.source_hints, resolved)
+            {
+                let id = stored.item.id;
+                let saved = self.mutate_and_map(id, Some(&stored.etag), |item| {
+                    item.source_hints = updated_hints.clone();
+                    item.updated_at = Utc::now().max(item.updated_at);
+                    Ok(())
+                })?;
+                any_updated = true;
+                self.record_and_broadcast(id, Some(saved.etag), "refreshed");
+            }
+        }
+
+        if !any_updated {
+            let _ = self.events_tx.send(HostEvent::StoreUpdated {
+                thread_id: requested_thread_id,
+                etag: None,
+                action: Some("refreshed".to_string()),
+            });
+        }
+
         Ok(())
     }
 
@@ -924,6 +980,73 @@ impl FeedbackService {
             action: Some(action.to_string()),
         });
     }
+}
+
+fn merge_source_hints(caller: Vec<SourceHint>, resolved: Vec<SourceHint>) -> Vec<SourceHint> {
+    let best_caller_conf = caller.iter().map(|h| h.confidence).min();
+    let filtered_resolved = resolved.into_iter().filter(|hint| {
+        best_caller_conf.is_none_or(|caller_conf| hint.confidence <= caller_conf)
+    });
+
+    let mut merged: Vec<SourceHint> = Vec::with_capacity(caller.len());
+    for hint in caller.into_iter().chain(filtered_resolved) {
+        if let Some(existing) = merged
+            .iter_mut()
+            .find(|h| h.path == hint.path && h.lines == hint.lines)
+        {
+            if hint.confidence < existing.confidence
+                || (hint.confidence == existing.confidence
+                    && existing.note.is_none()
+                    && hint.note.is_some())
+            {
+                *existing = hint;
+            }
+        } else {
+            merged.push(hint);
+        }
+    }
+
+    merged.sort_by(|a, b| {
+        a.confidence
+            .cmp(&b.confidence)
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.lines.start_line.cmp(&b.lines.start_line))
+            .then_with(|| a.lines.end_line.cmp(&b.lines.end_line))
+    });
+    merged
+}
+
+fn reconcile_refreshed_source_hints(
+    existing: &[SourceHint],
+    resolved: Vec<SourceHint>,
+) -> Option<Vec<SourceHint>> {
+    if resolved.is_empty() {
+        return None;
+    }
+    let normalized = merge_source_hints(Vec::new(), resolved);
+    if normalized.is_empty() {
+        return None;
+    }
+    if existing.is_empty() {
+        return Some(normalized);
+    }
+
+    let existing_best = existing.iter().map(|h| h.confidence).min()?;
+    let resolved_best = normalized.iter().map(|h| h.confidence).min()?;
+
+    if resolved_best < existing_best {
+        return Some(normalized);
+    }
+    if resolved_best == existing_best {
+        let same_resolver = normalized
+            .iter()
+            .any(|r| existing.iter().any(|e| e.resolver == r.resolver));
+        if same_resolver && normalized.as_slice() != existing {
+            return Some(normalized);
+        }
+    }
+
+    None
 }
 
 fn read_workspace_bytes(abs_path: &Path, display_path: &str) -> Result<Vec<u8>, AppError> {

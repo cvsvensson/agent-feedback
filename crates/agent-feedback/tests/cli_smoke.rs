@@ -359,14 +359,73 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
         .unwrap();
     assert_eq!(bad_lines.status.code(), Some(2));
 
-    // Unimplemented Wave R1 placeholder subcommands -> exit 2
-    for args in [vec!["mcp", "--json"], vec!["init-skill", "--json"]] {
-        let out = cli(ws.path()).args(args).output().unwrap();
-        assert_eq!(out.status.code(), Some(2));
-        let err = parse_stderr_error(&out);
-        assert_eq!(err["error"]["code"], "unsupported");
-        assert_eq!(err["error"]["exit_code"], 2);
+    // `init-skill` writes target SKILL.md and guards overwrite unless `--force` is given
+    let skill_out = cli(ws.path())
+        .args(["init-skill", "--target", "antigravity", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(skill_out.status.code(), Some(0));
+    let skill_json = parse_stdout_json::<Value>(&skill_out);
+    assert_eq!(skill_json["target"], "antigravity");
+    assert!(ws
+        .path()
+        .join(".agent/skills/agent-feedback/SKILL.md")
+        .is_file());
+
+    let skill_dup = cli(ws.path())
+        .args(["init-skill", "--target", "antigravity", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(skill_dup.status.code(), Some(2));
+
+    let skill_force = cli(ws.path())
+        .args(["init-skill", "--target", "antigravity", "--force", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(skill_force.status.code(), Some(0));
+
+    // `mcp` completes handshake over stdio and exits cleanly with 0 on EOF stdin
+    let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
+    let mut mcp_child = std::process::Command::new(bin)
+        .arg("--workspace")
+        .arg(ws.path())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agent-feedback mcp");
+
+    {
+        let mut mcp_in = mcp_child.stdin.take().expect("mcp stdin");
+        let init_msg = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "cli-smoke", "version": "0.1.0" }
+            }
+        }))
+        .unwrap();
+        let inited_msg = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .unwrap();
+        writeln!(mcp_in, "{init_msg}").unwrap();
+        writeln!(mcp_in, "{inited_msg}").unwrap();
+        mcp_in.flush().unwrap();
     }
+
+    let mcp_out = mcp_child.wait_with_output().expect("wait mcp output");
+    assert_eq!(mcp_out.status.code(), Some(0));
+    let mcp_stdout = String::from_utf8_lossy(&mcp_out.stdout);
+    let first_line = mcp_stdout.lines().next().expect("initialize response line");
+    let init_resp: Value = serde_json::from_str(first_line).expect("valid MCP JSON-RPC line");
+    assert_eq!(init_resp["id"], 1);
+    assert_eq!(init_resp["result"]["serverInfo"]["name"], "agent-feedback");
 }
 
 #[test]

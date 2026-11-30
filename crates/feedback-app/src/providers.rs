@@ -89,3 +89,39 @@ impl SourceResolver for NoopSourceResolver {
         Vec::new()
     }
 }
+
+impl GitProvider for feedback_git::CliGitProvider {
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    fn head_oid(&self, canonical_workspace_root: &Path) -> Option<String> {
+        Self::head_oid(self, canonical_workspace_root)
+    }
+
+    fn list_diffs(
+        &self,
+        canonical_workspace_root: &Path,
+        basis: Option<&DiffBasis>,
+    ) -> Result<Vec<GitDiffFileSummary>, AppError> {
+        Self::list_diffs(self, canonical_workspace_root, basis).map_err(AppError::from)
+    }
+
+    fn read_diff(
+        &self,
+        canonical_workspace_root: &Path,
+        target: &ArtifactTarget,
+    ) -> Result<ArtifactContent, AppError> {
+        Self::read_diff(self, canonical_workspace_root, target).map_err(AppError::from)
+    }
+}
+
+impl SourceResolver for feedback_resolvers::ResolverPipeline {
+    fn resolve_hints(
+        &self,
+        canonical_workspace_root: &Path,
+        anchor: &ArtifactAnchor,
+    ) -> Vec<SourceHint> {
+        Self::resolve_hints(self, canonical_workspace_root, anchor)
+    }
+}

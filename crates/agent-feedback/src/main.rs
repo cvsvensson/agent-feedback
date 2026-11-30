@@ -53,10 +53,12 @@ fn main() -> ExitCode {
         }
     };
 
-    init_tracing(cli.quiet);
-
     let json = cli.json;
     let quiet = cli.quiet;
+    if let Err(err) = init_tracing(&cli) {
+        print_error(&err, json);
+        return ExitCode::from(err.exit_code());
+    }
     match run(cli, json, quiet) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -67,22 +69,65 @@ fn main() -> ExitCode {
     }
 }
 
-fn init_tracing(quiet: bool) {
-    let default_level = if quiet { "error" } else { "warn" };
+fn init_tracing(cli: &Cli) -> Result<(), CliError> {
+    let default_level = if cli.quiet { "error" } else { "warn" };
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
 
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .without_time()
-        .try_init();
+    match &cli.command {
+        Command::Mcp(args) => {
+            if let Some(log_path) = &args.log_file {
+                if let Some(parent) = log_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent).map_err(|err| {
+                        CliError::io(format!(
+                            "failed to create MCP log directory `{}`: {err}",
+                            parent.display()
+                        ))
+                    })?;
+                }
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log_path)
+                    .map_err(|err| {
+                        CliError::io(format!(
+                            "failed to open MCP log file `{}`: {err}",
+                            log_path.display()
+                        ))
+                    })?;
+                let _ = tracing_subscriber::fmt()
+                    .with_env_filter(filter)
+                    .with_writer(std::sync::Mutex::new(file))
+                    .with_ansi(false)
+                    .without_time()
+                    .try_init();
+            } else {
+                let _ = tracing_subscriber::fmt()
+                    .with_env_filter(filter)
+                    .with_writer(std::io::stderr)
+                    .with_ansi(false)
+                    .without_time()
+                    .try_init();
+            }
+        }
+        _ => {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .without_time()
+                .try_init();
+        }
+    }
+
+    Ok(())
 }
 
 fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
     match cli.command {
-        Command::Mcp(args) => skill::run_mcp(&args),
-        Command::InitSkill(args) => skill::run_init_skill(&args),
+        Command::Mcp(args) => skill::run_mcp(cli.workspace.as_deref(), &args),
+        Command::InitSkill(args) => {
+            skill::run_init_skill(cli.workspace.as_deref(), &args, json, quiet)
+        }
         Command::Open(args) => run_open(cli.workspace.as_deref(), args, json, quiet),
         Command::Serve(args) => {
             let service = open_service(cli.workspace.as_deref())?;

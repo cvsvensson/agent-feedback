@@ -1,0 +1,526 @@
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+
+use crate::build::{build_ui, npm_binary, workspace_root};
+
+const EXTENSION_ID: &str = "agent-feedback-vscode";
+const EXTENSION_PUBLISHER: &str = "agent-feedback";
+const EXTENSION_VERSION: &str = "0.1.0";
+const EXTENSION_DISPLAY_NAME: &str = "AgentFeedback";
+const EXTENSION_DESCRIPTION: &str =
+    "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.";
+const VSCODE_ENGINE_RANGE: &str = "^1.90.0";
+
+pub fn run() -> Result<()> {
+    let root = workspace_root()?;
+
+    // 1. Build UI and VS Code extension TypeScript bundles.
+    build_ui(&root)?;
+    build_vscode_extension(&root)?;
+
+    // 2. Copy packages/feedback-ui/dist/app/** -> packages/vscode-extension/media/**
+    let ui_dist = root.join("packages/feedback-ui/dist/app");
+    let ext_dir = root.join("packages/vscode-extension");
+    let ext_media = ext_dir.join("media");
+    copy_dir_clean(&ui_dist, &ext_media)
+        .context("failed copying UI dist into packages/vscode-extension/media")?;
+
+    // 3. Build release agent-feedback binary into target/dist to avoid target/debug file locks.
+    build_release_binary(&root)?;
+
+    // 4. Copy release binary into extension/bin, dist/, and best-effort target/release/.
+    let bin_name = if cfg!(windows) {
+        "agent-feedback.exe"
+    } else {
+        "agent-feedback"
+    };
+    let built_bin = root.join("target/dist/release").join(bin_name);
+    if !built_bin.is_file() {
+        bail!(
+            "expected release binary at `{}` after cargo build",
+            built_bin.display()
+        );
+    }
+
+    let ext_bin_dir = ext_dir.join("bin");
+    fs::create_dir_all(&ext_bin_dir)?;
+    let ext_bin = ext_bin_dir.join(bin_name);
+    copy_executable(&built_bin, &ext_bin)?;
+
+    let dist_dir = root.join("dist");
+    fs::create_dir_all(&dist_dir)?;
+    let dist_bin = dist_dir.join(bin_name);
+    copy_executable(&built_bin, &dist_bin)?;
+
+    let target_release_bin = root.join("target/release").join(bin_name);
+    if let Some(parent) = target_release_bin.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Err(err) = copy_executable(&built_bin, &target_release_bin) {
+        eprintln!(
+            "xtask dist: warning: skipped updating `{}` ({err})",
+            target_release_bin.display()
+        );
+    }
+
+    // 5. Package pure-Rust .vsix archive at dist/agent-feedback-vscode-0.1.0.vsix.
+    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}-{EXTENSION_VERSION}.vsix"));
+    package_vsix(&ext_dir, &vsix_path)?;
+
+    let vsix_bytes = fs::metadata(&vsix_path)?.len();
+    let bin_bytes = fs::metadata(&dist_bin)?.len();
+    println!(
+        "xtask dist complete:\n  - {}\n  - {}\n  - {}",
+        format_artifact(&dist_bin, bin_bytes),
+        format_artifact(&vsix_path, vsix_bytes),
+        ext_media.display()
+    );
+
+    Ok(())
+}
+
+fn format_artifact(path: &Path, bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    format!("{} ({bytes} bytes / {mb:.2} MiB)", path.display())
+}
+
+fn build_vscode_extension(root: &Path) -> Result<()> {
+    let npm_bin = npm_binary();
+    println!("xtask dist: `{npm_bin} --workspace agent-feedback-vscode run build`");
+
+    let status = Command::new(npm_bin)
+        .args(["--workspace", "agent-feedback-vscode", "run", "build"])
+        .current_dir(root)
+        .status()
+        .with_context(|| format!("failed to spawn `{npm_bin}`"))?;
+
+    if !status.success() {
+        bail!("VS Code extension build failed with status {status}");
+    }
+    Ok(())
+}
+
+fn build_release_binary(root: &Path) -> Result<()> {
+    let cargo_bin = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    println!(
+        "xtask dist: `cargo build --release -p agent-feedback --features feedback-server/embed-ui --target-dir target/dist`"
+    );
+
+    let status = Command::new(&cargo_bin)
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "agent-feedback",
+            "--features",
+            "feedback-server/embed-ui",
+            "--target-dir",
+            "target/dist",
+        ])
+        .current_dir(root)
+        .status()
+        .context("failed to spawn `cargo` for release build")?;
+
+    if !status.success() {
+        bail!("release Cargo build failed with status {status}");
+    }
+    Ok(())
+}
+
+fn copy_executable(src: &Path, dst: &Path) -> Result<()> {
+    fs::copy(src, dst)
+        .with_context(|| format!("copying `{}` -> `{}`", src.display(), dst.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(dst)?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(dst, perms)?;
+    }
+    Ok(())
+}
+
+fn copy_dir_clean(src: &Path, dst: &Path) -> Result<()> {
+    if !src.is_dir() {
+        bail!("source directory `{}` does not exist", src.display());
+    }
+    if dst.exists() {
+        fs::remove_dir_all(dst)
+            .with_context(|| format!("cleaning directory `{}`", dst.display()))?;
+    }
+    copy_dir_recursive(src, dst)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst).with_context(|| format!("creating `{}`", dst.display()))?;
+    for entry in fs::read_dir(src).with_context(|| format!("reading `{}`", src.display()))? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path).with_context(|| {
+                format!(
+                    "copying `{}` -> `{}`",
+                    src_path.display(),
+                    dst_path.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn package_vsix(ext_dir: &Path, vsix_path: &Path) -> Result<()> {
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+
+    for required_file in ["package.json", "README.md"] {
+        let abs = ext_dir.join(required_file);
+        if !abs.is_file() {
+            bail!("missing required extension file `{}`", abs.display());
+        }
+        entries.push((format!("extension/{required_file}"), abs));
+    }
+
+    for required_dir in ["dist", "media", "bin"] {
+        let abs_dir = ext_dir.join(required_dir);
+        if !abs_dir.is_dir() {
+            bail!("missing required extension directory `{}`", abs_dir.display());
+        }
+        collect_zip_files(&abs_dir, &format!("extension/{required_dir}"), &mut entries)?;
+    }
+
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let content_types = render_content_types_xml(&entries);
+    let manifest = render_vsix_manifest();
+
+    let tmp_path = vsix_path.with_extension("vsix.tmp");
+    {
+        let file = File::create(&tmp_path)
+            .with_context(|| format!("creating `{}`", tmp_path.display()))?;
+        let mut zip = ZipWriter::new(file);
+        zip.add_entry("[Content_Types].xml", content_types.as_bytes(), false)?;
+        zip.add_entry("extension.vsixmanifest", manifest.as_bytes(), false)?;
+
+        for (archive_path, disk_path) in &entries {
+            let bytes = fs::read(disk_path)
+                .with_context(|| format!("reading `{}` for VSIX", disk_path.display()))?;
+            let is_executable = archive_path.starts_with("extension/bin/");
+            zip.add_entry(archive_path, &bytes, is_executable)?;
+        }
+        zip.finish()?;
+    }
+
+    if vsix_path.exists() {
+        fs::remove_file(vsix_path)?;
+    }
+    fs::rename(&tmp_path, vsix_path)
+        .with_context(|| format!("renaming `{}` -> `{}`", tmp_path.display(), vsix_path.display()))?;
+    Ok(())
+}
+
+fn collect_zip_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
+    let mut children: Vec<_> = fs::read_dir(dir)
+        .with_context(|| format!("reading `{}`", dir.display()))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    children.sort_by_key(|e| e.file_name());
+
+    for entry in children {
+        let path = entry.path();
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|os| anyhow::anyhow!("non-UTF-8 filename `{}`", os.to_string_lossy()))?;
+        if name == ".test" {
+            continue;
+        }
+        let archive_name = format!("{prefix}/{name}");
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            collect_zip_files(&path, &archive_name, out)?;
+        } else if ft.is_file() {
+            out.push((archive_name, path));
+        }
+    }
+    Ok(())
+}
+
+fn render_content_types_xml(entries: &[(String, PathBuf)]) -> String {
+    let mut overrides = BTreeSet::new();
+    for (archive_path, _) in entries {
+        let file_name = archive_path.rsplit('/').next().unwrap_or(archive_path);
+        if !file_name.contains('.') {
+            overrides.insert(format!("/{archive_path}"));
+        }
+    }
+
+    let mut xml = String::from(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension=".json" ContentType="application/json" />
+  <Default Extension=".vsixmanifest" ContentType="text/xml" />
+  <Default Extension=".md" ContentType="text/markdown" />
+  <Default Extension=".js" ContentType="application/javascript" />
+  <Default Extension=".mjs" ContentType="application/javascript" />
+  <Default Extension=".css" ContentType="text/css" />
+  <Default Extension=".html" ContentType="text/html" />
+  <Default Extension=".map" ContentType="application/json" />
+  <Default Extension=".svg" ContentType="image/svg+xml" />
+  <Default Extension=".png" ContentType="image/png" />
+  <Default Extension=".txt" ContentType="text/plain" />
+  <Default Extension=".exe" ContentType="application/octet-stream" />
+"#,
+    );
+    for part in overrides {
+        xml.push_str(&format!(
+            "  <Override PartName=\"{part}\" ContentType=\"application/octet-stream\" />\n"
+        ));
+    }
+    xml.push_str("</Types>\n");
+    xml
+}
+
+fn render_vsix_manifest() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="{EXTENSION_ID}" Version="{EXTENSION_VERSION}" Publisher="{EXTENSION_PUBLISHER}" />
+    <DisplayName>{EXTENSION_DISPLAY_NAME}</DisplayName>
+    <Description xml:space="preserve">{EXTENSION_DESCRIPTION}</Description>
+    <Categories>Other</Categories>
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{VSCODE_ENGINE_RANGE}" />
+    </Properties>
+  </Metadata>
+  <Installation>
+    <InstallationTarget Id="Microsoft.VisualStudio.Code" Version="{VSCODE_ENGINE_RANGE}" />
+  </Installation>
+  <Dependencies />
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+  </Assets>
+</PackageManifest>
+"#
+    )
+}
+
+struct ZipRecord {
+    name: Vec<u8>,
+    method: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    local_header_offset: u32,
+    external_attrs: u32,
+}
+
+/// Minimal pure-Rust ZIP archive writer (Store + Deflate via `flate2`) for `.vsix` packaging.
+struct ZipWriter<W: Write> {
+    inner: W,
+    written: u64,
+    records: Vec<ZipRecord>,
+}
+
+impl<W: Write> ZipWriter<W> {
+    const VERSION_MADE_BY_UNIX: u16 = (3 << 8) | 20;
+    const VERSION_NEEDED: u16 = 20;
+    const FLAG_UTF8: u16 = 0x0800;
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = (46 << 9) | (1 << 5) | 1; // 2026-01-01
+
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            written: 0,
+            records: Vec::new(),
+        }
+    }
+
+    fn add_entry(&mut self, name: &str, data: &[u8], executable: bool) -> Result<()> {
+        let normalized = name.replace('\\', "/");
+        let name_bytes = normalized.as_bytes().to_vec();
+        let name_len = u16::try_from(name_bytes.len())
+            .with_context(|| format!("ZIP entry name too long: {normalized}"))?;
+        let uncompressed_size = u32::try_from(data.len())
+            .with_context(|| format!("ZIP entry exceeds 4 GiB limit: {normalized}"))?;
+        let local_header_offset = u32::try_from(self.written)
+            .context("ZIP archive offset exceeds 4 GiB limit")?;
+
+        let crc = crc32_ieee(data);
+        let deflated = deflate_raw(data)?;
+        let (method, payload): (u16, &[u8]) = if !data.is_empty() && deflated.len() < data.len() {
+            (8, &deflated)
+        } else {
+            (0, data)
+        };
+        let compressed_size = u32::try_from(payload.len())
+            .with_context(|| format!("compressed ZIP entry exceeds 4 GiB limit: {normalized}"))?;
+
+        let mut hdr = Vec::with_capacity(30 + name_bytes.len());
+        hdr.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+        hdr.extend_from_slice(&Self::VERSION_NEEDED.to_le_bytes());
+        hdr.extend_from_slice(&Self::FLAG_UTF8.to_le_bytes());
+        hdr.extend_from_slice(&method.to_le_bytes());
+        hdr.extend_from_slice(&Self::DOS_TIME.to_le_bytes());
+        hdr.extend_from_slice(&Self::DOS_DATE.to_le_bytes());
+        hdr.extend_from_slice(&crc.to_le_bytes());
+        hdr.extend_from_slice(&compressed_size.to_le_bytes());
+        hdr.extend_from_slice(&uncompressed_size.to_le_bytes());
+        hdr.extend_from_slice(&name_len.to_le_bytes());
+        hdr.extend_from_slice(&0_u16.to_le_bytes()); // extra field len
+        hdr.extend_from_slice(&name_bytes);
+
+        self.write_all(&hdr)?;
+        self.write_all(payload)?;
+
+        let unix_mode: u32 = if executable { 0o100755 } else { 0o100644 };
+        self.records.push(ZipRecord {
+            name: name_bytes,
+            method,
+            crc32: crc,
+            compressed_size,
+            uncompressed_size,
+            local_header_offset,
+            external_attrs: unix_mode << 16,
+        });
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<()> {
+        let cd_offset = u32::try_from(self.written)
+            .context("ZIP central directory offset exceeds 4 GiB limit")?;
+        let mut cd_size: u32 = 0;
+
+        let records = std::mem::take(&mut self.records);
+        let entry_count = u16::try_from(records.len())
+            .context("ZIP entry count exceeds 65535")?;
+
+        for rec in &records {
+            let name_len = rec.name.len() as u16;
+            let mut cd = Vec::with_capacity(46 + rec.name.len());
+            cd.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+            cd.extend_from_slice(&Self::VERSION_MADE_BY_UNIX.to_le_bytes());
+            cd.extend_from_slice(&Self::VERSION_NEEDED.to_le_bytes());
+            cd.extend_from_slice(&Self::FLAG_UTF8.to_le_bytes());
+            cd.extend_from_slice(&rec.method.to_le_bytes());
+            cd.extend_from_slice(&Self::DOS_TIME.to_le_bytes());
+            cd.extend_from_slice(&Self::DOS_DATE.to_le_bytes());
+            cd.extend_from_slice(&rec.crc32.to_le_bytes());
+            cd.extend_from_slice(&rec.compressed_size.to_le_bytes());
+            cd.extend_from_slice(&rec.uncompressed_size.to_le_bytes());
+            cd.extend_from_slice(&name_len.to_le_bytes());
+            cd.extend_from_slice(&0_u16.to_le_bytes()); // extra len
+            cd.extend_from_slice(&0_u16.to_le_bytes()); // comment len
+            cd.extend_from_slice(&0_u16.to_le_bytes()); // disk start
+            cd.extend_from_slice(&0_u16.to_le_bytes()); // internal attrs
+            cd.extend_from_slice(&rec.external_attrs.to_le_bytes());
+            cd.extend_from_slice(&rec.local_header_offset.to_le_bytes());
+            cd.extend_from_slice(&rec.name);
+
+            cd_size = cd_size
+                .checked_add(cd.len() as u32)
+                .context("ZIP central directory exceeds 4 GiB")?;
+            self.write_all(&cd)?;
+        }
+
+        let mut eocd = Vec::with_capacity(22);
+        eocd.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+        eocd.extend_from_slice(&0_u16.to_le_bytes()); // disk number
+        eocd.extend_from_slice(&0_u16.to_le_bytes()); // start disk
+        eocd.extend_from_slice(&entry_count.to_le_bytes());
+        eocd.extend_from_slice(&entry_count.to_le_bytes());
+        eocd.extend_from_slice(&cd_size.to_le_bytes());
+        eocd.extend_from_slice(&cd_offset.to_le_bytes());
+        eocd.extend_from_slice(&0_u16.to_le_bytes()); // comment len
+
+        self.write_all(&eocd)?;
+        self.inner.flush()?;
+        Ok(())
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<()> {
+        self.inner.write_all(bytes)?;
+        self.written += bytes.len() as u64;
+        Ok(())
+    }
+}
+
+fn deflate_raw(data: &[u8]) -> Result<Vec<u8>> {
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(data)?;
+    Ok(encoder.finish()?)
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320_u32 & mask);
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use flate2::read::DeflateDecoder;
+
+    use super::*;
+
+    #[test]
+    fn crc32_matches_standard_check_value() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32_ieee(b""), 0x0000_0000);
+    }
+
+    #[test]
+    fn zip_writer_creates_valid_deflate_and_stored_entries() {
+        let mut buf = Vec::new();
+        {
+            let mut zip = ZipWriter::new(&mut buf);
+            let repeated = b"AgentFeedback VSIX test payload ".repeat(16);
+            zip.add_entry("extension/package.json", &repeated, false)
+                .unwrap();
+            zip.add_entry("extension/bin/agent-feedback", b"elf", true)
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        // Verify EOCD at end of archive.
+        assert!(buf.len() > 22);
+        let eocd_off = buf.len() - 22;
+        assert_eq!(&buf[eocd_off..eocd_off + 4], &0x0605_4b50_u32.to_le_bytes());
+        assert_eq!(
+            u16::from_le_bytes([buf[eocd_off + 10], buf[eocd_off + 11]]),
+            2
+        );
+
+        // Verify first local file header and deflate payload roundtrip.
+        assert_eq!(&buf[0..4], &0x0403_4b50_u32.to_le_bytes());
+        let method = u16::from_le_bytes([buf[8], buf[9]]);
+        assert_eq!(method, 8);
+        let comp_size = u32::from_le_bytes([buf[18], buf[19], buf[20], buf[21]]) as usize;
+        let name_len = u16::from_le_bytes([buf[26], buf[27]]) as usize;
+        let data_start = 30 + name_len;
+        let mut dec = DeflateDecoder::new(&buf[data_start..data_start + comp_size]);
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out).unwrap();
+        assert_eq!(out, b"AgentFeedback VSIX test payload ".repeat(16));
+    }
+}
