@@ -11,7 +11,7 @@ These rules apply to all agents modifying `AgentFeedback`:
 2. **Frontend Framework Independence & Bundle Budget:**
    - `packages/feedback-protocol`: Framework-free TypeScript only.
    - `packages/feedback-ui/src/core/`: Zero-dependency TypeScript for store, sync, triage, keyboard loop (`j`/`k`/`a`/`r`), diff hunk parsing, selection math, and bundle patching. Zero React or UI imports.
-   - `packages/feedback-ui/src/ui/`: Thin React view skin subscribing via `useSyncExternalStore`, styled with native CSS (`--af-*` custom properties, Grid/Flexbox).
+   - `packages/feedback-ui/src/ui/`: Thin rendering skin using native TypeScript/DOM (`HTMLElement` + `--af-*` custom properties, Grid/Flexbox).
    - `packages/feedback-ui/src/viewers/<kind>/`: Single-purpose lazy-loaded (`import()`) adapter modules isolating `pdfjs-dist`, `katex`, and syntax grammars so initial Studio bundle stays `< 80 KB` gzipped.
    - Do not introduce Monaco, CodeMirror, MUI, Tailwind CSS, Zustand, Mermaid, or heavy diff widget dependencies.
 
