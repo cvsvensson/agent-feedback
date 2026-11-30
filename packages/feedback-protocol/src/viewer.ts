@@ -7,6 +7,7 @@ import type {
   SourceHint,
   ThreadId,
 } from "./generated/index.js";
+import type { ArtifactBytes } from "./transport.js";
 
 /** Pending anchor selection emitted by a viewer before the user submits the thread composer. */
 export interface DraftAnchorInput {
@@ -24,10 +25,13 @@ export interface ViewerCallbacks {
   onSelectThread(threadId: ThreadId | null): void;
   onStartDraftAnchor(draft: DraftAnchorInput): void;
   onReplyThread?(threadId: ThreadId, body: string): Promise<void>;
-  onResolveThread?(threadId: ThreadId): Promise<void>;
-  onReopenThread?(threadId: ThreadId, reason?: string): Promise<void>;
+  onResolveThread?(threadId: ThreadId, reply?: string): Promise<void>;
+  onReopenThread?(threadId: ThreadId, reply?: string): Promise<void>;
+  onDeleteThread?(threadId: ThreadId): Promise<void>;
   onNavigateSourceHint?(hint: SourceHint): void;
   resolveBlobUrl(sha256: Sha256Hex): string;
+  readBlobBytes?(sha256: Sha256Hex): Promise<Uint8Array>;
+  readArtifactBytes?(target: ArtifactTarget): Promise<ArtifactBytes>;
 }
 
 /** Framework-agnostic properties passed into every mounted viewer plugin. */
@@ -67,7 +71,7 @@ export interface ViewerDescriptor {
   load(): Promise<ViewerFactory>;
 }
 
-/** Canonical alias for `ViewerDescriptor` (`DESIGN.md §6.2`). */
+/** Canonical alias for `ViewerDescriptor` (`DESIGN.md §6.1`). */
 export type ViewerPlugin = ViewerDescriptor;
 
 /**

@@ -4,20 +4,11 @@
   "description": "Aggregate root used purely for exporting `schemas/protocol-wire.schema.json`.",
   "type": "object",
   "properties": {
-    "address_feedback_request": {
-      "$ref": "#/$defs/AddressFeedbackRequest"
-    },
     "artifact_content": {
       "$ref": "#/$defs/ArtifactContent"
     },
     "blob_upload_response": {
       "$ref": "#/$defs/BlobUploadResponse"
-    },
-    "bulk_resolve_request": {
-      "$ref": "#/$defs/BulkResolveRequest"
-    },
-    "bulk_resolve_response": {
-      "$ref": "#/$defs/BulkResolveResponse"
     },
     "create_feedback_request": {
       "$ref": "#/$defs/CreateFeedbackRequest"
@@ -33,9 +24,6 @@
     },
     "host_event": {
       "$ref": "#/$defs/HostEvent"
-    },
-    "import_report": {
-      "$ref": "#/$defs/ImportReport"
     },
     "list_feedback_query": {
       "$ref": "#/$defs/ListFeedbackQuery"
@@ -64,111 +52,16 @@
     "git_diff_file_summary",
     "artifact_content",
     "host_event",
-    "import_report",
     "create_feedback_request",
     "reply_feedback_request",
-    "address_feedback_request",
     "resolve_feedback_request",
-    "bulk_resolve_request",
-    "bulk_resolve_response",
     "reopen_feedback_request",
     "delete_feedback_request",
     "blob_upload_response"
   ],
   "$defs": {
-    "AddressFeedbackRequest": {
-      "description": "Canonical transport request payload for marking a thread as `Addressed`.",
-      "type": "object",
-      "properties": {
-        "artifact_sha256": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Hex"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "author": {
-          "$ref": "#/$defs/Author"
-        },
-        "commit_oid": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "expected_etag": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Hex"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "files_touched": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SafeRelativePath"
-          }
-        },
-        "summary": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "summary",
-        "author"
-      ]
-    },
-    "AddressedInfo": {
-      "description": "Metadata recorded when an actor marks a thread as `Addressed`.",
-      "type": "object",
-      "properties": {
-        "addressed_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "addressed_by": {
-          "$ref": "#/$defs/Author"
-        },
-        "artifact_sha256": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Hex"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "commit_oid": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "files_touched": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SafeRelativePath"
-          }
-        },
-        "summary": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "summary",
-        "addressed_by",
-        "addressed_at"
-      ]
-    },
     "AnchorDriftStatus": {
-      "description": "Ephemeral drift status computed during live re-anchoring (`DESIGN.md §4.4`).",
+      "description": "Ephemeral drift status computed during live re-anchoring (`DESIGN.md §4.2`).",
       "oneOf": [
         {
           "type": "object",
@@ -261,7 +154,7 @@
       ]
     },
     "AnchorResolution": {
-      "description": "Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.4`).",
+      "description": "Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.2`).",
       "type": "object",
       "properties": {
         "confidence": {
@@ -546,7 +439,7 @@
       ]
     },
     "ArtifactContent": {
-      "description": "Canonical artifact payload shared across HTTP, stdio-RPC, and offline `.html` bundles.",
+      "description": "Canonical artifact payload shared across HTTP, stdio-RPC, and viewers.",
       "oneOf": [
         {
           "type": "object",
@@ -850,69 +743,12 @@
         }
       ]
     },
-    "Author": {
-      "description": "Thread/message actor (`Human` vs `Agent`).",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "email": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "const": "human"
-            },
-            "name": {
-              "type": "string"
-            },
-            "role": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/HumanRole"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "name"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "agent"
-            },
-            "model": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": {
-              "type": "string"
-            },
-            "session_id": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "name"
-          ]
-        }
+    "AuthorKind": {
+      "description": "Comment author kind (`user` vs `agent`).",
+      "type": "string",
+      "enum": [
+        "user",
+        "agent"
       ]
     },
     "BlobRef": {
@@ -961,72 +797,29 @@
         "blob"
       ]
     },
-    "BulkResolveRequest": {
-      "description": "Canonical transport request payload for bulk-resolving threads (e.g. all `addressed`).",
+    "CommentMessage": {
+      "description": "Chronological entry in a feedback thread's comment log.",
       "type": "object",
       "properties": {
         "author": {
-          "$ref": "#/$defs/Author"
+          "$ref": "#/$defs/AuthorKind"
         },
-        "disposition": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResolutionDisposition"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "body": {
+          "type": "string"
         },
-        "note": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
         },
-        "status": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedbackStatus"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "thread_ids": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/$defs/ThreadId"
-          }
+        "id": {
+          "$ref": "#/$defs/MessageId"
         }
       },
       "required": [
-        "author"
-      ]
-    },
-    "BulkResolveResponse": {
-      "description": "Response returned after a bulk-resolve operation.",
-      "type": "object",
-      "properties": {
-        "resolved_count": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "resolved_ids": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ThreadId"
-          }
-        }
-      },
-      "required": [
-        "resolved_ids",
-        "resolved_count"
+        "id",
+        "author",
+        "body",
+        "created_at"
       ]
     },
     "CreateFeedbackRequest": {
@@ -1037,53 +830,26 @@
           "$ref": "#/$defs/ArtifactAnchor"
         },
         "author": {
-          "$ref": "#/$defs/Author"
+          "$ref": "#/$defs/AuthorKind",
+          "default": "user"
         },
         "body": {
           "type": "string"
-        },
-        "initial_status": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedbackStatus"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "severity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "source_hints": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/SourceHint"
           }
-        },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "uniqueItems": true
         }
       },
       "required": [
         "anchor",
-        "body",
-        "author"
+        "body"
       ]
     },
     "DeleteFeedbackRequest": {
-      "description": "Canonical transport request payload for soft-deleting a thread.",
+      "description": "Canonical transport request payload for deleting a thread.",
       "type": "object",
       "properties": {
         "expected_etag": {
@@ -1315,70 +1081,27 @@
       "description": "Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.",
       "type": "object",
       "properties": {
-        "addressed": {
-          "description": "Present iff status == Addressed (full history preserved in `messages`).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AddressedInfo"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "anchor": {
           "$ref": "#/$defs/ArtifactAnchor"
+        },
+        "comments": {
+          "description": "Non-empty, ordered chronologically.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommentMessage"
+          }
         },
         "created_at": {
           "type": "string",
           "format": "date-time"
         },
-        "created_by": {
-          "$ref": "#/$defs/Author"
-        },
-        "deleted_at": {
-          "description": "Soft-delete tombstone so offline `import` bundles never resurrect deleted items.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
         "id": {
           "$ref": "#/$defs/ThreadId"
-        },
-        "messages": {
-          "description": "Non-empty, ordered chronologically.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ThreadMessage"
-          }
-        },
-        "resolved": {
-          "description": "Present iff status == Resolved (full history preserved in `messages`).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResolvedInfo"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
           "minimum": 0
-        },
-        "severity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "source_hints": {
           "type": "array",
@@ -1388,13 +1111,6 @@
         },
         "status": {
           "$ref": "#/$defs/FeedbackStatus"
-        },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "uniqueItems": true
         },
         "updated_at": {
           "type": "string",
@@ -1406,19 +1122,16 @@
         "id",
         "status",
         "anchor",
-        "created_by",
         "created_at",
         "updated_at",
-        "messages"
+        "comments"
       ]
     },
     "FeedbackStatus": {
-      "description": "4-state verification lifecycle (`DESIGN.md §3.2, §3.4`).",
+      "description": "Minimal 2-state feedback lifecycle (`DESIGN.md §3.2`).",
       "type": "string",
       "enum": [
         "open",
-        "needs_clarification",
-        "addressed",
         "resolved"
       ]
     },
@@ -1436,12 +1149,14 @@
             }
           ]
         },
+        "comment_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
         "created_at": {
           "type": "string",
           "format": "date-time"
-        },
-        "created_by": {
-          "$ref": "#/$defs/Author"
         },
         "drift_status": {
           "anyOf": [
@@ -1456,16 +1171,20 @@
         "etag": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "first_comment": {
+          "type": "string"
+        },
         "has_snapshot": {
           "type": "boolean"
         },
         "id": {
           "$ref": "#/$defs/ThreadId"
         },
-        "message_count": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+        "last_comment": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "quote_excerpt": {
           "type": [
@@ -1475,16 +1194,6 @@
         },
         "selector_kind": {
           "$ref": "#/$defs/SelectorKind"
-        },
-        "severity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "short_id": {
           "type": "string"
@@ -1501,13 +1210,6 @@
         },
         "status": {
           "$ref": "#/$defs/FeedbackStatus"
-        },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "uniqueItems": true
         },
         "target_path": {
           "anyOf": [
@@ -1535,8 +1237,8 @@
         "selector_kind",
         "target_summary",
         "has_snapshot",
-        "message_count",
-        "created_by",
+        "first_comment",
+        "comment_count",
         "created_at",
         "updated_at"
       ]
@@ -1609,11 +1311,6 @@
           "format": "uint32",
           "minimum": 0
         },
-        "addressed_count": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "basis": {
           "$ref": "#/$defs/DiffBasis"
         },
@@ -1649,6 +1346,11 @@
           "format": "uint32",
           "minimum": 0
         },
+        "resolved_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
         "total_count": {
           "type": "integer",
           "format": "uint32",
@@ -1664,7 +1366,7 @@
         "deletions",
         "is_binary",
         "open_count",
-        "addressed_count",
+        "resolved_count",
         "total_count"
       ]
     },
@@ -1748,95 +1450,6 @@
         }
       ]
     },
-    "HumanRole": {
-      "description": "Role of a human participant in a collaborative review.",
-      "type": "string",
-      "enum": [
-        "author",
-        "collaborator"
-      ]
-    },
-    "ImportReport": {
-      "description": "Idempotent merge summary returned by `agent-feedback import`.",
-      "type": "object",
-      "properties": {
-        "bundle_id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "created_threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "imported_messages": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "noop_threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "skipped_tombstones": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "updated_threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "warnings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ImportWarning"
-          }
-        },
-        "written_blobs": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "bundle_id",
-        "created_threads",
-        "updated_threads",
-        "skipped_tombstones",
-        "noop_threads",
-        "imported_messages",
-        "written_blobs"
-      ]
-    },
-    "ImportWarning": {
-      "description": "Non-fatal conflict or advisory warning emitted during `agent-feedback import`.",
-      "type": "object",
-      "properties": {
-        "code": {
-          "type": "string"
-        },
-        "message": {
-          "type": "string"
-        },
-        "thread_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ThreadId"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "code",
-        "message"
-      ]
-    },
     "LineSpan": {
       "description": "1-based inclusive line span with optional 0-based UTF-16 code-unit columns.",
       "type": "object",
@@ -1915,16 +1528,6 @@
             "null"
           ]
         },
-        "severity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Severity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "status": {
           "type": [
             "array",
@@ -1933,12 +1536,6 @@
           "items": {
             "$ref": "#/$defs/FeedbackStatus"
           }
-        },
-        "tag": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       }
     },
@@ -1998,93 +1595,6 @@
       "type": "string",
       "format": "uuid"
     },
-    "MessageKind": {
-      "description": "Event kind carried inside a `ThreadMessage`.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "body": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "comment"
-            }
-          },
-          "required": [
-            "kind",
-            "body"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "clarification_requested"
-            },
-            "question": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "question"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "info": {
-              "$ref": "#/$defs/AddressedInfo"
-            },
-            "kind": {
-              "type": "string",
-              "const": "addressed"
-            }
-          },
-          "required": [
-            "kind",
-            "info"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "info": {
-              "$ref": "#/$defs/ResolvedInfo"
-            },
-            "kind": {
-              "type": "string",
-              "const": "resolved"
-            }
-          },
-          "required": [
-            "kind",
-            "info"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "reopened"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind"
-          ]
-        }
-      ]
-    },
     "NormRect": {
       "description": "Normalized rectangle in `[0.0, 1.0]` visual top-left coordinates.",
       "type": "object",
@@ -2139,11 +1649,12 @@
       ]
     },
     "ReopenFeedbackRequest": {
-      "description": "Canonical transport request payload for reopening a thread.",
+      "description": "Canonical transport request payload for reopening a feedback thread.",
       "type": "object",
       "properties": {
         "author": {
-          "$ref": "#/$defs/Author"
+          "$ref": "#/$defs/AuthorKind",
+          "default": "user"
         },
         "expected_etag": {
           "anyOf": [
@@ -2155,23 +1666,21 @@
             }
           ]
         },
-        "reason": {
+        "reply": {
           "type": [
             "string",
             "null"
           ]
         }
-      },
-      "required": [
-        "author"
-      ]
+      }
     },
     "ReplyFeedbackRequest": {
-      "description": "Canonical transport request payload for replying (or requesting clarification) on a thread.",
+      "description": "Canonical transport request payload for appending a reply comment to a thread.",
       "type": "object",
       "properties": {
         "author": {
-          "$ref": "#/$defs/Author"
+          "$ref": "#/$defs/AuthorKind",
+          "default": "user"
         },
         "body": {
           "type": "string"
@@ -2185,25 +1694,10 @@
               "type": "null"
             }
           ]
-        },
-        "needs_clarification": {
-          "type": "boolean",
-          "default": false
         }
       },
       "required": [
-        "body",
-        "author"
-      ]
-    },
-    "ResolutionDisposition": {
-      "description": "Disposition chosen when resolving a feedback thread.",
-      "type": "string",
-      "enum": [
-        "fixed",
-        "wont_fix",
-        "obsolete",
-        "duplicate"
+        "body"
       ]
     },
     "ResolveFeedbackRequest": {
@@ -2211,10 +1705,8 @@
       "type": "object",
       "properties": {
         "author": {
-          "$ref": "#/$defs/Author"
-        },
-        "disposition": {
-          "$ref": "#/$defs/ResolutionDisposition"
+          "$ref": "#/$defs/AuthorKind",
+          "default": "user"
         },
         "expected_etag": {
           "anyOf": [
@@ -2226,44 +1718,13 @@
             }
           ]
         },
-        "note": {
+        "reply": {
           "type": [
             "string",
             "null"
           ]
         }
-      },
-      "required": [
-        "disposition",
-        "author"
-      ]
-    },
-    "ResolvedInfo": {
-      "description": "Metadata recorded when a human (or explicitly permitted agent) resolves a thread.",
-      "type": "object",
-      "properties": {
-        "disposition": {
-          "$ref": "#/$defs/ResolutionDisposition"
-        },
-        "note": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "resolved_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "resolved_by": {
-          "$ref": "#/$defs/Author"
-        }
-      },
-      "required": [
-        "disposition",
-        "resolved_by",
-        "resolved_at"
-      ]
+      }
     },
     "SafeRelativePath": {
       "description": "Strictly validated lexical workspace-relative POSIX path (`/` separators, no traversal).\n\nFilesystem symlink canonicalization lives in Layer 2 (`feedback-app`); Layer 0 remains pure.",
@@ -2279,17 +1740,6 @@
         "markdown_block",
         "pdf_text",
         "spatial_region"
-      ]
-    },
-    "Severity": {
-      "description": "Optional review severity tag.",
-      "type": "string",
-      "enum": [
-        "blocking",
-        "major",
-        "minor",
-        "nit",
-        "question"
       ]
     },
     "Sha256Hex": {
@@ -2336,19 +1786,9 @@
       ]
     },
     "StatusCounts": {
-      "description": "Aggregated feedback status counts across non-deleted threads.",
+      "description": "Aggregated feedback status counts across threads.",
       "type": "object",
       "properties": {
-        "addressed": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "needs_clarification": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "open": {
           "type": "integer",
           "format": "uint32",
@@ -2367,8 +1807,6 @@
       },
       "required": [
         "open",
-        "needs_clarification",
-        "addressed",
         "resolved",
         "total"
       ]
@@ -2397,31 +1835,6 @@
       "description": "Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).",
       "type": "string",
       "format": "uuid"
-    },
-    "ThreadMessage": {
-      "description": "Immutable chronological entry in a feedback thread's message log.",
-      "type": "object",
-      "properties": {
-        "author": {
-          "$ref": "#/$defs/Author"
-        },
-        "created_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "id": {
-          "$ref": "#/$defs/MessageId"
-        },
-        "kind": {
-          "$ref": "#/$defs/MessageKind"
-        }
-      },
-      "required": [
-        "id",
-        "author",
-        "created_at",
-        "kind"
-      ]
     },
     "ViewportInfo": {
       "description": "Rendered page/canvas viewport metadata (points for PDFs, pixels for raster/SVG images).",
@@ -2461,14 +1874,9 @@
       ]
     },
     "WorkspaceFileEntry": {
-      "description": "Workspace file tree entry returned to Browser Studio and VS Code sidebar.",
+      "description": "Workspace file entry returned to single-file viewer / editor integrations.",
       "type": "object",
       "properties": {
-        "addressed_count": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "media_type": {
           "$ref": "#/$defs/MediaType"
         },
@@ -2479,6 +1887,11 @@
         },
         "path": {
           "$ref": "#/$defs/SafeRelativePath"
+        },
+        "resolved_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         },
         "size_bytes": {
           "type": "integer",
@@ -2496,7 +1909,7 @@
         "media_type",
         "size_bytes",
         "open_count",
-        "addressed_count",
+        "resolved_count",
         "total_count"
       ]
     }

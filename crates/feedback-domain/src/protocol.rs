@@ -1,24 +1,19 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use uuid::Uuid;
 
 use crate::anchor::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, DiffBasis, DiffChangeKind, MediaType,
     SelectorKind, SourceConfidence, SourceHint,
 };
-use crate::item::{
-    Author, FeedbackItem, FeedbackStatus, ResolutionDisposition, Severity, ThreadMessage,
-};
+use crate::item::{AuthorKind, FeedbackItem, FeedbackStatus};
 use crate::primitives::{BlobRef, SafeRelativePath, Sha256Hex, ThreadId};
 
 /// Maximum number of characters included in `FeedbackSummary::quote_excerpt`.
 pub const SUMMARY_QUOTE_MAX_CHARS: usize = 200;
 
-/// Ephemeral drift status computed during live re-anchoring (`DESIGN.md §4.4`).
+/// Ephemeral drift status computed during live re-anchoring (`DESIGN.md §4.2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AnchorDriftStatus {
@@ -31,7 +26,7 @@ pub enum AnchorDriftStatus {
     Reverted,
 }
 
-/// Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.4`).
+/// Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.2`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct AnchorResolution {
     pub status: AnchorDriftStatus,
@@ -53,12 +48,10 @@ impl AnchorResolution {
     }
 }
 
-/// Aggregated feedback status counts across non-deleted threads.
+/// Aggregated feedback status counts across threads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct StatusCounts {
     pub open: u32,
-    pub needs_clarification: u32,
-    pub addressed: u32,
     pub resolved: u32,
     pub total: u32,
 }
@@ -67,8 +60,6 @@ impl StatusCounts {
     pub fn increment(&mut self, status: FeedbackStatus) {
         match status {
             FeedbackStatus::Open => self.open += 1,
-            FeedbackStatus::NeedsClarification => self.needs_clarification += 1,
-            FeedbackStatus::Addressed => self.addressed += 1,
             FeedbackStatus::Resolved => self.resolved += 1,
         }
         self.total += 1;
@@ -82,10 +73,6 @@ pub struct FeedbackSummary {
     pub short_id: String,
     pub etag: Sha256Hex,
     pub status: FeedbackStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub tags: BTreeSet<String>,
     pub selector_kind: SelectorKind,
     pub target_summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,8 +84,10 @@ pub struct FeedbackSummary {
     pub has_snapshot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_rel_path: Option<SafeRelativePath>,
-    pub message_count: u32,
-    pub created_by: Author,
+    pub first_comment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_comment: Option<String>,
+    pub comment_count: u32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,13 +119,22 @@ impl FeedbackSummary {
             SafeRelativePath::new(format!(".agent-feedback/blobs/{}.png", blob.sha256)).ok()
         });
 
+        let first_comment = item
+            .comments
+            .first()
+            .map(|c| c.body.clone())
+            .unwrap_or_default();
+        let last_comment = if item.comments.len() > 1 {
+            item.comments.last().map(|c| c.body.clone())
+        } else {
+            None
+        };
+
         Self {
             id: item.id,
             short_id: item.id.short_id(),
             etag,
             status: item.status,
-            severity: item.severity,
-            tags: item.tags.clone(),
             selector_kind: item.anchor.selector.kind(),
             target_summary: item.anchor.target.summary_label(),
             target_path: item.anchor.target.path().cloned(),
@@ -144,8 +142,9 @@ impl FeedbackSummary {
             quote_excerpt,
             has_snapshot,
             snapshot_rel_path,
-            message_count: u32::try_from(item.messages.len()).unwrap_or(u32::MAX),
-            created_by: item.created_by.clone(),
+            first_comment,
+            last_comment,
+            comment_count: u32::try_from(item.comments.len()).unwrap_or(u32::MAX),
             created_at: item.created_at,
             updated_at: item.updated_at,
             drift_status: resolution.map(|r| r.status.clone()),
@@ -176,10 +175,6 @@ pub struct ListFeedbackQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<SelectorKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tag: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
@@ -204,57 +199,7 @@ pub struct FeedbackDetail {
     pub resolution: Option<AnchorResolution>,
 }
 
-/// Offline collaborator delta patch exported from standalone `.html` review bundles (`DESIGN.md §4.3`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct FeedbackPatchBundle {
-    pub schema_version: u32,
-    pub bundle_id: Uuid,
-    pub exported_at: DateTime<Utc>,
-    #[serde(default)]
-    pub base_thread_tips: BTreeMap<ThreadId, crate::primitives::MessageId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub new_threads: Vec<FeedbackItem>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub thread_patches: Vec<ThreadPatch>,
-    /// Base64-encoded PNG payloads keyed by expected SHA-256 hex digest.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub blobs: BTreeMap<Sha256Hex, String>,
-}
-
-/// Per-thread delta inside a `FeedbackPatchBundle`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct ThreadPatch {
-    pub thread_id: ThreadId,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub appended_messages: Vec<ThreadMessage>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub added_tags: BTreeSet<String>,
-}
-
-/// Idempotent merge summary returned by `agent-feedback import`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct ImportReport {
-    pub bundle_id: Uuid,
-    pub created_threads: u32,
-    pub updated_threads: u32,
-    pub skipped_tombstones: u32,
-    pub noop_threads: u32,
-    pub imported_messages: u32,
-    pub written_blobs: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ImportWarning>,
-}
-
-/// Non-fatal conflict or advisory warning emitted during `agent-feedback import`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct ImportWarning {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_id: Option<ThreadId>,
-    pub code: String,
-    pub message: String,
-}
-
-/// Workspace file tree entry returned to Browser Studio and VS Code sidebar.
+/// Workspace file entry returned to single-file viewer / editor integrations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct WorkspaceFileEntry {
     pub path: SafeRelativePath,
@@ -262,7 +207,7 @@ pub struct WorkspaceFileEntry {
     #[ts(type = "number")]
     pub size_bytes: u64,
     pub open_count: u32,
-    pub addressed_count: u32,
+    pub resolved_count: u32,
     pub total_count: u32,
 }
 
@@ -311,11 +256,11 @@ pub struct GitDiffFileSummary {
     pub deletions: u32,
     pub is_binary: bool,
     pub open_count: u32,
-    pub addressed_count: u32,
+    pub resolved_count: u32,
     pub total_count: u32,
 }
 
-/// Canonical artifact payload shared across HTTP, stdio-RPC, and offline `.html` bundles.
+/// Canonical artifact payload shared across HTTP, stdio-RPC, and viewers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactContent {
@@ -390,86 +335,45 @@ pub enum HostEvent {
 pub struct CreateFeedbackRequest {
     pub anchor: ArtifactAnchor,
     pub body: String,
-    pub author: Author,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub tags: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_status: Option<FeedbackStatus>,
+    #[serde(default)]
+    pub author: AuthorKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_hints: Vec<SourceHint>,
 }
 
-/// Canonical transport request payload for replying (or requesting clarification) on a thread.
+/// Canonical transport request payload for appending a reply comment to a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ReplyFeedbackRequest {
     pub body: String,
-    pub author: Author,
     #[serde(default)]
-    pub needs_clarification: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_etag: Option<Sha256Hex>,
-}
-
-/// Canonical transport request payload for marking a thread as `Addressed`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct AddressFeedbackRequest {
-    pub summary: String,
-    pub author: Author,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit_oid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact_sha256: Option<Sha256Hex>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files_touched: Vec<SafeRelativePath>,
+    pub author: AuthorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_etag: Option<Sha256Hex>,
 }
 
 /// Canonical transport request payload for resolving a feedback thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ResolveFeedbackRequest {
-    pub disposition: ResolutionDisposition,
-    pub author: Author,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub reply: Option<String>,
+    #[serde(default)]
+    pub author: AuthorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_etag: Option<Sha256Hex>,
 }
 
-/// Canonical transport request payload for bulk-resolving threads (e.g. all `addressed`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct BulkResolveRequest {
-    pub author: Author,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<FeedbackStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disposition: Option<ResolutionDisposition>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_ids: Option<Vec<ThreadId>>,
-}
-
-/// Response returned after a bulk-resolve operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct BulkResolveResponse {
-    pub resolved_ids: Vec<ThreadId>,
-    pub resolved_count: u32,
-}
-
-/// Canonical transport request payload for reopening a thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+/// Canonical transport request payload for reopening a feedback thread.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ReopenFeedbackRequest {
-    pub author: Author,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    pub reply: Option<String>,
+    #[serde(default)]
+    pub author: AuthorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_etag: Option<Sha256Hex>,
 }
 
-/// Canonical transport request payload for soft-deleting a thread.
+/// Canonical transport request payload for deleting a thread.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct DeleteFeedbackRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -492,13 +396,9 @@ pub struct ProtocolWireSchema {
     pub git_diff_file_summary: GitDiffFileSummary,
     pub artifact_content: ArtifactContent,
     pub host_event: HostEvent,
-    pub import_report: ImportReport,
     pub create_feedback_request: CreateFeedbackRequest,
     pub reply_feedback_request: ReplyFeedbackRequest,
-    pub address_feedback_request: AddressFeedbackRequest,
     pub resolve_feedback_request: ResolveFeedbackRequest,
-    pub bulk_resolve_request: BulkResolveRequest,
-    pub bulk_resolve_response: BulkResolveResponse,
     pub reopen_feedback_request: ReopenFeedbackRequest,
     pub delete_feedback_request: DeleteFeedbackRequest,
     pub blob_upload_response: BlobUploadResponse,

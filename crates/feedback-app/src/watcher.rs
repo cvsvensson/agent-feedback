@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use feedback_domain::{HostEvent, SafeRelativePath, Sha256Hex, ThreadId};
-use feedback_store::{FeedbackStore, STORE_DIR_NAME};
+use feedback_domain::{DomainError, HostEvent, SafeRelativePath, Sha256Hex, ThreadId};
+use feedback_store::{FeedbackStore, StoreError, STORE_DIR_NAME};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
@@ -16,30 +16,47 @@ use crate::error::AppError;
 
 const RECENT_WRITE_TTL: Duration = Duration::from_secs(5);
 
-/// Tracks recent in-process thread writes `(ThreadId, etag)` to suppress duplicate `notify` self-echoes.
+/// Tracks recent in-process thread writes `(ThreadId, Option<etag>)` to suppress duplicate `notify` self-echoes.
 #[derive(Debug, Default)]
 pub struct RecentWriteTracker {
-    entries: HashMap<ThreadId, (Sha256Hex, Instant)>,
+    writes: HashMap<ThreadId, (Sha256Hex, Instant)>,
+    deletes: HashMap<ThreadId, Instant>,
 }
 
 impl RecentWriteTracker {
     pub fn record(&mut self, id: ThreadId, etag: Sha256Hex) {
         let now = Instant::now();
         self.prune(now);
-        self.entries.insert(id, (etag, now));
+        self.deletes.remove(&id);
+        self.writes.insert(id, (etag, now));
+    }
+
+    pub fn record_delete(&mut self, id: ThreadId) {
+        let now = Instant::now();
+        self.prune(now);
+        self.writes.remove(&id);
+        self.deletes.insert(id, now);
     }
 
     pub fn is_suppressed(&mut self, id: &ThreadId, etag: &Sha256Hex) -> bool {
         let now = Instant::now();
         self.prune(now);
-        self.entries
+        self.writes
             .get(id)
             .is_some_and(|(recorded_etag, _)| recorded_etag == etag)
     }
 
+    pub fn is_delete_suppressed(&mut self, id: &ThreadId) -> bool {
+        let now = Instant::now();
+        self.prune(now);
+        self.deletes.contains_key(id)
+    }
+
     fn prune(&mut self, now: Instant) {
-        self.entries
+        self.writes
             .retain(|_, (_, ts)| now.saturating_duration_since(*ts) <= RECENT_WRITE_TTL);
+        self.deletes
+            .retain(|_, ts| now.saturating_duration_since(*ts) <= RECENT_WRITE_TTL);
     }
 }
 
@@ -207,8 +224,8 @@ fn process_event_batch(
     }
 
     for thread_id in seen_threads {
-        match store.get_including_tombstone(thread_id) {
-            Ok(Some(stored)) => {
+        match store.get(thread_id) {
+            Ok(stored) => {
                 if recent_writes
                     .lock()
                     .is_suppressed(&thread_id, &stored.etag)
@@ -216,18 +233,17 @@ fn process_event_batch(
                     debug!("suppressed self-echo store event for thread {thread_id}");
                     continue;
                 }
-                let action = if stored.item.deleted_at.is_some() {
-                    "deleted"
-                } else {
-                    "updated"
-                };
                 let _ = events_tx.send(HostEvent::StoreUpdated {
                     thread_id: Some(thread_id),
                     etag: Some(stored.etag),
-                    action: Some(action.to_string()),
+                    action: Some("updated".to_string()),
                 });
             }
-            Ok(None) => {
+            Err(StoreError::Domain(DomainError::NotFound { .. })) => {
+                if recent_writes.lock().is_delete_suppressed(&thread_id) {
+                    debug!("suppressed self-echo delete event for thread {thread_id}");
+                    continue;
+                }
                 let _ = events_tx.send(HostEvent::StoreUpdated {
                     thread_id: Some(thread_id),
                     etag: None,

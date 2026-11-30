@@ -6,31 +6,32 @@ mod output;
 mod skill;
 mod workspace;
 
-use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
-use feedback_app::{classify_workspace_media_type, url_encode, AppError, FeedbackService, ServiceConfig};
-use feedback_domain::{
-    AddressFeedbackRequest, AnchorSelector, ArtifactAnchor, ArtifactTarget, BulkResolveRequest,
-    CreateFeedbackRequest, DeleteFeedbackRequest, DomainError, FeedbackStatus, ListFeedbackQuery,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, TextQuote,
+use feedback_app::{
+    classify_workspace_media_type, url_encode, AppError, FeedbackService, ServiceConfig,
 };
-use feedback_server::{FeedbackServer, ServerConfig};
+use feedback_domain::{
+    AnchorSelector, ArtifactAnchor, ArtifactTarget, CreateFeedbackRequest, DeleteFeedbackRequest,
+    DomainError, FeedbackStatus, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
+    ResolveFeedbackRequest, Sha256Hex, TextQuote,
+};
+use feedback_server::{run_stdio_rpc, FeedbackServer, ServerConfig, StdioRpcConfig};
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
 
 use crate::cli::{
-    AddressArgs, BulkResolveArgs, Cli, CliActor, Command, CreateArgs, DeleteArgs, GetArgs,
-    ListArgs, OpenArgs, RefreshArgs, ReopenArgs, ReplyArgs, ResolveArgs, ServeArgs,
+    Cli, Command, CreateArgs, DeleteArgs, GetArgs, ListArgs, OpenArgs, RefreshArgs, ReopenArgs,
+    ReplyArgs, ResolveArgs, ServeArgs,
 };
 use crate::error::{print_error, print_usage_error, CliError};
 use crate::output::ServerStartInfo;
 use crate::workspace::{
-    build_agent_author, build_human_author, discover_workspace_root, find_ancestor_workspace,
-    normalize_filter_path, normalize_target_path, parse_line_span,
+    discover_workspace_root, find_ancestor_workspace, normalize_filter_path, normalize_target_path,
+    parse_line_span,
 };
 
 fn main() -> ExitCode {
@@ -82,81 +83,80 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
     match cli.command {
         Command::Mcp(args) => skill::run_mcp(&args),
         Command::InitSkill(args) => skill::run_init_skill(&args),
-        Command::Export(args) => skill::run_export(&args),
-        Command::Import(args) => skill::run_import(&args),
-        Command::Gc => skill::run_gc(),
         Command::Open(args) => run_open(cli.workspace.as_deref(), args, json, quiet),
         Command::Serve(args) => {
+            let service = open_service(cli.workspace.as_deref())?;
             if args.stdio_rpc {
-                return Err(CliError::unsupported_command(
-                    "serve --stdio-rpc",
-                    "Milestone 3 / Task 3C",
-                ));
+                run_stdio_rpc_cli(service)
+            } else {
+                run_serve(service, args, json, quiet)
             }
-            let service = open_service(cli.workspace.as_deref(), args.allow_agent_resolve)?;
-            run_serve(service, args, json, quiet)
         }
         Command::List(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_list(&service, args, json)
         }
         Command::Get(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_get(&service, args, json)
         }
         Command::Create(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_create(&service, args, json, quiet)
         }
         Command::Reply(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_reply(&service, args, json, quiet)
         }
-        Command::Address(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
-            run_address(&service, args, json, quiet)
-        }
         Command::Resolve(args) => {
-            let service = open_service(cli.workspace.as_deref(), args.allow_agent_resolve)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_resolve(&service, args, json, quiet)
         }
-        Command::BulkResolve(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
-            run_bulk_resolve(&service, args, json, quiet)
-        }
         Command::Reopen(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_reopen(&service, args, json, quiet)
         }
         Command::Delete(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_delete(&service, args, json, quiet)
         }
         Command::Refresh(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             run_refresh(&service, args, json, quiet)
         }
+        Command::Gc => {
+            let service = open_service(cli.workspace.as_deref())?;
+            let removed = service.gc_blobs()?;
+            output::print_gc(removed, json, quiet)
+        }
         Command::Init(args) => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             let report = service.init_workspace(args.private)?;
             output::print_init(&report, json, quiet)
         }
         Command::Doctor => {
-            let service = open_service(cli.workspace.as_deref(), false)?;
+            let service = open_service(cli.workspace.as_deref())?;
             let report = service.doctor()?;
             output::print_doctor(&report, json)
         }
     }
 }
 
-fn open_service(
-    explicit_workspace: Option<&std::path::Path>,
-    allow_agent_resolve: bool,
-) -> Result<FeedbackService, CliError> {
+fn open_service(explicit_workspace: Option<&std::path::Path>) -> Result<FeedbackService, CliError> {
     let root = discover_workspace_root(explicit_workspace)?;
-    let mut cfg = ServiceConfig::new(root);
-    cfg.allow_agent_resolve = allow_agent_resolve;
-    Ok(FeedbackService::open(cfg)?)
+    Ok(FeedbackService::open(ServiceConfig::new(root))?)
+}
+
+fn run_stdio_rpc_cli(service: FeedbackService) -> Result<(), CliError> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| CliError::io(format!("failed to start async runtime: {err}")))?;
+
+    rt.block_on(async move {
+        run_stdio_rpc(Arc::new(service), StdioRpcConfig::default()).await?;
+        Ok(())
+    })
 }
 
 fn run_open(
@@ -178,15 +178,15 @@ fn run_open(
                 .map(std::path::Path::new)
                 .filter(|p| p.is_dir())
             {
-                (open_service(Some(dir), false)?, None)
+                (open_service(Some(dir))?, None)
             } else {
-                (open_service(None, false)?, args.target)
+                (open_service(None)?, args.target)
             }
         } else {
-            (open_service(None, false)?, args.target)
+            (open_service(None)?, args.target)
         }
     } else {
-        (open_service(explicit_workspace, false)?, args.target)
+        (open_service(explicit_workspace)?, args.target)
     };
 
     let normalized_target = match effective_target.as_deref() {
@@ -310,8 +310,6 @@ fn run_list(service: &FeedbackService, args: ListArgs, json: bool) -> Result<(),
         status,
         path,
         kind: args.kind.map(Into::into),
-        severity: args.severity.map(Into::into),
-        tag: args.tag,
         search: args.search,
         limit: args.limit,
         offset: args.offset,
@@ -368,18 +366,6 @@ fn run_create(
         None => AnchorSelector::WholeArtifact,
     };
 
-    let author = match args.r#as.unwrap_or(CliActor::Human) {
-        CliActor::Human => build_human_author(args.author_name)?,
-        CliActor::Agent => build_agent_author(args.author_name)?,
-    };
-
-    let tags: BTreeSet<String> = args
-        .tag
-        .into_iter()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect();
-
     let req = CreateFeedbackRequest {
         anchor: ArtifactAnchor {
             target: ArtifactTarget::WorkspaceFile {
@@ -391,10 +377,7 @@ fn run_create(
             selector,
         },
         body: args.message,
-        author,
-        severity: args.severity.map(Into::into),
-        tags,
-        initial_status: args.initial_status.map(Into::into),
+        author: args.r#as.into(),
         source_hints: Vec::new(),
     };
 
@@ -408,54 +391,14 @@ fn run_reply(
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let actor_kind = args.r#as.unwrap_or(if args.needs_clarification {
-        CliActor::Agent
-    } else {
-        CliActor::Human
-    });
-    let author = match actor_kind {
-        CliActor::Human => build_human_author(args.author_name)?,
-        CliActor::Agent => build_agent_author(args.author_name)?,
-    };
-
     let req = ReplyFeedbackRequest {
         body: args.message,
-        author,
-        needs_clarification: args.needs_clarification,
+        author: args.r#as.into(),
         expected_etag: parse_optional_etag(args.expected_etag.as_deref())?,
     };
 
     let detail = service.reply_feedback(&args.id, req)?;
     output::print_mutation_detail("Updated", &detail, json, quiet)
-}
-
-fn run_address(
-    service: &FeedbackService,
-    args: AddressArgs,
-    json: bool,
-    quiet: bool,
-) -> Result<(), CliError> {
-    let files_touched = args
-        .file_touched
-        .iter()
-        .map(|raw| {
-            normalize_target_path(service, raw, false)?.ok_or_else(|| {
-                CliError::usage(format!("invalid --file-touched path `{raw}`"))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let req = AddressFeedbackRequest {
-        summary: args.summary,
-        author: build_agent_author(args.agent_name)?,
-        commit_oid: args.commit,
-        artifact_sha256: None,
-        files_touched,
-        expected_etag: parse_optional_etag(args.expected_etag.as_deref())?,
-    };
-
-    let detail = service.address_feedback(&args.id, req)?;
-    output::print_mutation_detail("Addressed", &detail, json, quiet)
 }
 
 fn run_resolve(
@@ -464,38 +407,14 @@ fn run_resolve(
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let author = match args.r#as.unwrap_or(CliActor::Human) {
-        CliActor::Human => build_human_author(args.author_name)?,
-        CliActor::Agent => build_agent_author(args.author_name)?,
-    };
-
     let req = ResolveFeedbackRequest {
-        disposition: args.disposition.into(),
-        author,
-        note: args.note,
+        reply: args.reply,
+        author: args.r#as.into(),
         expected_etag: parse_optional_etag(args.expected_etag.as_deref())?,
     };
 
     let detail = service.resolve_feedback(&args.id, req)?;
     output::print_mutation_detail("Resolved", &detail, json, quiet)
-}
-
-fn run_bulk_resolve(
-    service: &FeedbackService,
-    args: BulkResolveArgs,
-    json: bool,
-    quiet: bool,
-) -> Result<(), CliError> {
-    let req = BulkResolveRequest {
-        author: build_human_author(args.author_name)?,
-        status: args.status.map(Into::into),
-        disposition: args.disposition.map(Into::into),
-        note: args.note,
-        thread_ids: None,
-    };
-
-    let resp = service.bulk_resolve_feedback(req)?;
-    output::print_bulk_resolve(&resp, json, quiet)
 }
 
 fn run_reopen(
@@ -504,14 +423,9 @@ fn run_reopen(
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let author = match args.r#as.unwrap_or(CliActor::Human) {
-        CliActor::Human => build_human_author(args.author_name)?,
-        CliActor::Agent => build_agent_author(args.author_name)?,
-    };
-
     let req = ReopenFeedbackRequest {
-        author,
-        reason: args.reason,
+        reply: args.reply,
+        author: args.r#as.into(),
         expected_etag: parse_optional_etag(args.expected_etag.as_deref())?,
     };
 

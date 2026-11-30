@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
 use std::sync::mpsc;
@@ -7,11 +7,10 @@ use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use feedback_domain::{
-    BulkResolveResponse, FeedbackDetail, FeedbackStatus, ListFeedbackResponse, SelectorKind,
-    Severity,
+    FeedbackDetail, FeedbackStatus, ListFeedbackResponse, SelectorKind, Sha256Hex,
 };
 use pretty_assertions::assert_eq;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -36,19 +35,25 @@ fn cli(ws: &Path) -> Command {
 fn parse_stdout_json<T: serde::de::DeserializeOwned>(output: &Output) -> T {
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(&stdout).unwrap_or_else(|err| {
-        panic!("failed parsing stdout JSON: {err}\nstdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&output.stderr))
+        panic!(
+            "failed parsing stdout JSON: {err}\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        )
     })
 }
 
 fn parse_stderr_error(output: &Output) -> Value {
     let stderr = String::from_utf8_lossy(&output.stderr);
     serde_json::from_str(&stderr).unwrap_or_else(|err| {
-        panic!("failed parsing stderr error JSON: {err}\nstderr:\n{stderr}\nstdout:\n{}", String::from_utf8_lossy(&output.stdout))
+        panic!(
+            "failed parsing stderr error JSON: {err}\nstderr:\n{stderr}\nstdout:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        )
     })
 }
 
 #[test]
-fn cli_full_milestone1_review_workflow_and_exit_codes() {
+fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
     let ws = setup_workspace();
 
     // 1. init --json -> exit 0
@@ -58,7 +63,7 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
     assert_eq!(init_json["config"]["schema_version"], 1);
     assert!(ws.path().join(".agent-feedback/threads").is_dir());
 
-    // 2. create on sample.rs lines 5-10 -> exit 0, auto-populated quote.exact & short_id
+    // 2. create on sample.rs lines 5-10 -> exit 0, open, auto-populated quote.exact
     let create_rs = cli(ws.path())
         .args([
             "create",
@@ -68,10 +73,6 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
             "5-10",
             "--message",
             "Refactor struct",
-            "--severity",
-            "major",
-            "--tag",
-            "refactor,api",
             "--json",
         ])
         .output()
@@ -81,7 +82,6 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
     let rs_short_id = rs_detail.item.id.short_id();
     let stale_etag = rs_detail.etag.clone();
     assert_eq!(rs_detail.item.status, FeedbackStatus::Open);
-    assert_eq!(rs_detail.item.severity, Some(Severity::Major));
     assert_eq!(rs_detail.item.anchor.selector.kind(), SelectorKind::TextRange);
     let quote = rs_detail.item.anchor.selector.quote().expect("TextRange quote");
     assert!(
@@ -89,8 +89,6 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
         "expected auto-populated quote.exact, got {:?}",
         quote.exact
     );
-    assert!(rs_detail.item.tags.contains("refactor"));
-    assert!(rs_detail.item.tags.contains("api"));
 
     // 3. create on sample.md lines 1-3 -> exit 0
     let create_md = cli(ws.path())
@@ -115,84 +113,51 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
     assert_eq!(list_out.status.code(), Some(0));
     let list: ListFeedbackResponse = parse_stdout_json(&list_out);
     assert_eq!(list.counts.open, 2);
+    assert_eq!(list.counts.resolved, 0);
     assert_eq!(list.counts.total, 2);
     assert_eq!(list.total_matched, 2);
 
-    // 5. resolve <short_id> --as agent --json -> exit 5 (agent cannot self-resolve!)
-    let agent_resolve = cli(ws.path())
-        .args(["resolve", &rs_short_id, "--as", "agent", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(agent_resolve.status.code(), Some(5));
-    let agent_resolve_err = parse_stderr_error(&agent_resolve);
-    assert_eq!(agent_resolve_err["error"]["code"], "unauthorized_actor");
-    assert_eq!(agent_resolve_err["error"]["exit_code"], 5);
-
-    // 6. reply --needs-clarification defaults to agent -> status becomes needs_clarification,
-    //    then human reply returns status to open
-    let clar_out = cli(ws.path())
+    // 5. reply as agent -> stays open, 2 comments
+    let reply_out = cli(ws.path())
         .args([
             "reply",
             &rs_short_id,
+            "--as",
+            "agent",
             "--message",
-            "Which fields should be grouped?",
-            "--needs-clarification",
+            "Checking field groupings",
             "--json",
         ])
         .output()
         .unwrap();
-    assert_eq!(clar_out.status.code(), Some(0));
-    let clar_detail: FeedbackDetail = parse_stdout_json(&clar_out);
-    assert_eq!(clar_detail.item.status, FeedbackStatus::NeedsClarification);
+    assert_eq!(reply_out.status.code(), Some(0));
+    let replied: FeedbackDetail = parse_stdout_json(&reply_out);
+    assert_eq!(replied.item.status, FeedbackStatus::Open);
+    assert_eq!(replied.item.comments.len(), 2);
 
-    let human_reply = cli(ws.path())
+    // 6. resolve with --reply and --as agent -> exit 0, status resolved, 3 comments
+    let resolve_out = cli(ws.path())
         .args([
-            "reply",
+            "resolve",
             &rs_short_id,
-            "--message",
-            "Group x/y and width/height into Point/Size.",
+            "--reply",
+            "Refactored ViewportRect fields",
+            "--as",
+            "agent",
             "--json",
         ])
         .output()
         .unwrap();
-    assert_eq!(human_reply.status.code(), Some(0));
-    let replied_detail: FeedbackDetail = parse_stdout_json(&human_reply);
-    assert_eq!(replied_detail.item.status, FeedbackStatus::Open);
+    assert_eq!(resolve_out.status.code(), Some(0));
+    let resolved: FeedbackDetail = parse_stdout_json(&resolve_out);
+    assert_eq!(resolved.item.status, FeedbackStatus::Resolved);
+    assert_eq!(resolved.item.comments.len(), 3);
 
-    // 7. address <short_id> --summary "Refactored struct fields" --file-touched sample.rs --json -> exit 0, status addressed
-    let addr_out = cli(ws.path())
-        .args([
-            "address",
-            &rs_short_id,
-            "--summary",
-            "Refactored struct fields",
-            "--file-touched",
-            "sample.rs",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(addr_out.status.code(), Some(0));
-    let addr_detail: FeedbackDetail = parse_stdout_json(&addr_out);
-    assert_eq!(addr_detail.item.status, FeedbackStatus::Addressed);
-    assert_eq!(
-        addr_detail
-            .item
-            .addressed
-            .as_ref()
-            .unwrap()
-            .files_touched
-            .len(),
-        1
-    );
-
-    // 8. address with stale etag -> exit 4 (etag conflict!)
+    // 7. resolve with stale etag -> exit 4 (etag conflict!)
     let stale_out = cli(ws.path())
         .args([
-            "address",
+            "resolve",
             &rs_short_id,
-            "--summary",
-            "Stale",
             "--expected-etag",
             stale_etag.as_str(),
             "--json",
@@ -204,49 +169,72 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
     assert_eq!(stale_err["error"]["code"], "etag_conflict");
     assert_eq!(stale_err["error"]["exit_code"], 4);
 
-    // 9. resolve <short_id> --json -> exit 0, status resolved
-    let resolve_out = cli(ws.path())
+    // 8. user reply on resolved automatically reopens to open!
+    let user_reopen = cli(ws.path())
+        .args([
+            "reply",
+            &rs_short_id,
+            "--message",
+            "Please add a doc comment too",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(user_reopen.status.code(), Some(0));
+    let reopened_by_reply: FeedbackDetail = parse_stdout_json(&user_reopen);
+    assert_eq!(reopened_by_reply.item.status, FeedbackStatus::Open);
+
+    // 9. user resolve without reply -> resolved, then explicit reopen -> open
+    let user_resolve = cli(ws.path())
         .args(["resolve", &rs_short_id, "--json"])
         .output()
         .unwrap();
-    assert_eq!(resolve_out.status.code(), Some(0));
-    let resolved_detail: FeedbackDetail = parse_stdout_json(&resolve_out);
-    assert_eq!(resolved_detail.item.status, FeedbackStatus::Resolved);
+    assert_eq!(user_resolve.status.code(), Some(0));
+    let resolved_again: FeedbackDetail = parse_stdout_json(&user_resolve);
+    assert_eq!(resolved_again.item.status, FeedbackStatus::Resolved);
 
-    // 10. reopen -> address md -> bulk-resolve -> delete -> get returns exit 3
     let reopen_out = cli(ws.path())
-        .args(["reopen", &rs_short_id, "--reason", "Check docs too", "--json"])
+        .args([
+            "reopen",
+            &rs_short_id,
+            "--reply",
+            "Check docs too",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert_eq!(reopen_out.status.code(), Some(0));
     let reopened: FeedbackDetail = parse_stdout_json(&reopen_out);
     assert_eq!(reopened.item.status, FeedbackStatus::Open);
 
-    let addr_md = cli(ws.path())
+    // Resolve sample.md thread too
+    let resolve_md = cli(ws.path())
         .args([
-            "address",
+            "resolve",
             &md_short_id,
-            "--summary",
+            "--reply",
             "Expanded overview",
+            "--as",
+            "agent",
             "--json",
         ])
         .output()
         .unwrap();
-    assert_eq!(addr_md.status.code(), Some(0));
+    assert_eq!(resolve_md.status.code(), Some(0));
 
-    let bulk_out = cli(ws.path())
-        .args(["bulk-resolve", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(bulk_out.status.code(), Some(0));
-    let bulk_resp: BulkResolveResponse = parse_stdout_json(&bulk_out);
-    assert_eq!(bulk_resp.resolved_count, 1);
+    // 10. delete physically removes thread JSON from disk -> get returns exit 3
+    let rs_thread_path = ws
+        .path()
+        .join(".agent-feedback/threads")
+        .join(format!("{}.json", rs_detail.item.id));
+    assert!(rs_thread_path.exists());
 
     let del_out = cli(ws.path())
         .args(["delete", &rs_short_id, "--json"])
         .output()
         .unwrap();
     assert_eq!(del_out.status.code(), Some(0));
+    assert!(!rs_thread_path.exists());
 
     let get_deleted = cli(ws.path())
         .args(["get", &rs_short_id, "--json"])
@@ -264,13 +252,27 @@ fn cli_full_milestone1_review_workflow_and_exit_codes() {
     assert_eq!(missing_err["error"]["code"], "not_found");
     assert_eq!(missing_err["error"]["exit_code"], 3);
 
-    // 12. doctor --json -> exit 0
+    // 12. gc removes unreferenced blob files
+    let orphan_sha = Sha256Hex::hash_bytes(b"orphan-blob");
+    let orphan_path = ws
+        .path()
+        .join(".agent-feedback/blobs")
+        .join(format!("{orphan_sha}.png"));
+    fs::write(&orphan_path, b"not-referenced").unwrap();
+    assert!(orphan_path.exists());
+
+    let gc_out = cli(ws.path()).args(["gc", "--json"]).output().unwrap();
+    assert_eq!(gc_out.status.code(), Some(0));
+    let gc_json: Value = parse_stdout_json(&gc_out);
+    assert_eq!(gc_json["removed_blobs"], 1);
+    assert!(!orphan_path.exists());
+
+    // 13. doctor --json -> exit 0
     let doctor_out = cli(ws.path()).args(["doctor", "--json"]).output().unwrap();
     assert_eq!(doctor_out.status.code(), Some(0));
     let doctor_json: Value = parse_stdout_json(&doctor_out);
     assert_eq!(doctor_json["store_initialized"], true);
     assert_eq!(doctor_json["active_threads"], 1);
-    assert_eq!(doctor_json["tombstones"], 1);
 }
 
 #[test]
@@ -279,9 +281,13 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
     let sub = ws.path().join("nested/dir");
     fs::create_dir_all(&sub).unwrap();
 
-    // Initialize in workspace root
     assert_eq!(
-        cli(ws.path()).args(["init", "--quiet"]).output().unwrap().status.code(),
+        cli(ws.path())
+            .args(["init", "--quiet"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
         Some(0)
     );
 
@@ -301,7 +307,10 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
         .unwrap();
     assert_eq!(whole_out.status.code(), Some(0));
     let detail: FeedbackDetail = parse_stdout_json(&whole_out);
-    assert_eq!(detail.item.anchor.selector.kind(), SelectorKind::WholeArtifact);
+    assert_eq!(
+        detail.item.anchor.selector.kind(),
+        SelectorKind::WholeArtifact
+    );
 
     // Human-readable output checks
     let list_human = cli(ws.path()).args(["list"]).output().unwrap();
@@ -350,21 +359,70 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
         .unwrap();
     assert_eq!(bad_lines.status.code(), Some(2));
 
-    // Unimplemented Milestone 2-3 placeholder subcommands -> exit 2
-    for args in [
-        vec!["mcp", "--json"],
-        vec!["init-skill", "--json"],
-        vec!["export", "--json"],
-        vec!["import", "patch.json", "--json"],
-        vec!["gc", "--json"],
-        vec!["serve", "--stdio-rpc", "--json"],
-    ] {
+    // Unimplemented Wave R1 placeholder subcommands -> exit 2
+    for args in [vec!["mcp", "--json"], vec!["init-skill", "--json"]] {
         let out = cli(ws.path()).args(args).output().unwrap();
         assert_eq!(out.status.code(), Some(2));
         let err = parse_stderr_error(&out);
         assert_eq!(err["error"]["code"], "unsupported");
         assert_eq!(err["error"]["exit_code"], 2);
     }
+}
+
+#[test]
+fn cli_stdio_rpc_serves_ndjson_and_exits_cleanly_on_eof() {
+    let ws = setup_workspace();
+    let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
+    let mut child = std::process::Command::new(bin)
+        .arg("--workspace")
+        .arg(ws.path())
+        .args(["serve", "--stdio-rpc"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn serve --stdio-rpc");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let mut reader = BufReader::new(stdout);
+
+    let req1 = serde_json::to_string(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server.info",
+        "params": {}
+    }))
+    .unwrap();
+    writeln!(stdin, "{req1}").unwrap();
+    stdin.flush().unwrap();
+
+    let mut line1 = String::new();
+    reader.read_line(&mut line1).unwrap();
+    let resp1: Value = serde_json::from_str(&line1).unwrap();
+    assert_eq!(resp1["id"], 1);
+    assert_eq!(resp1["result"]["capabilities"]["supportsBlobUpload"], true);
+
+    let req2 = serde_json::to_string(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "feedback.list",
+        "params": {}
+    }))
+    .unwrap();
+    writeln!(stdin, "{req2}").unwrap();
+    stdin.flush().unwrap();
+
+    let mut line2 = String::new();
+    reader.read_line(&mut line2).unwrap();
+    let resp2: Value = serde_json::from_str(&line2).unwrap();
+    assert_eq!(resp2["id"], 2);
+    assert_eq!(resp2["result"]["counts"]["total"], 0);
+
+    // Close stdin -> clean exit 0
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
 }
 
 struct ChildGuard(Child);
@@ -415,7 +473,7 @@ fn spawn_and_read_banner(ws: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
-fn cli_open_and_serve_emit_studio_url_json_banners() {
+fn cli_open_and_serve_emit_viewer_url_json_banners() {
     let ws = setup_workspace();
 
     // Traversal target on `open` fails fast with exit 2

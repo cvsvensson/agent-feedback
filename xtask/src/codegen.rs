@@ -6,17 +6,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Args;
 use feedback_domain::{
-    AddressFeedbackRequest, AddressedInfo, AnchorDriftStatus, AnchorResolution, AnchorSelector,
-    ArtifactAnchor, ArtifactContent, ArtifactTarget, Author, BlobRef, BlobUploadResponse,
-    BulkResolveRequest, BulkResolveResponse, CreateFeedbackRequest, DeleteFeedbackRequest,
-    DiffBasis, DiffChangeKind, DiffHunk, DiffLine, DiffLineKind, DiffSide, FeedbackDetail,
-    FeedbackItem, FeedbackPatchBundle, FeedbackStatus, FeedbackSummary, Geometry2D,
-    GitDiffFileSummary, HostEvent, HumanRole, ImportReport, ImportWarning, LineSpan,
-    ListFeedbackQuery, ListFeedbackResponse, MarkdownBlockKind, MediaType, MessageId, MessageKind,
-    NormRect, PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolutionDisposition, ResolveFeedbackRequest, ResolvedInfo, SafeRelativePath, SelectorKind,
-    Severity, Sha256Hex, SourceConfidence, SourceHint, StatusCounts, TextQuote, ThreadId,
-    ThreadMessage, ThreadPatch, ViewportInfo, WorkspaceFileEntry,
+    AnchorDriftStatus, AnchorResolution, AnchorSelector, ArtifactAnchor, ArtifactContent,
+    ArtifactTarget, AuthorKind, BlobRef, BlobUploadResponse, CommentMessage,
+    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, DiffHunk, DiffLine,
+    DiffLineKind, DiffSide, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
+    Geometry2D, GitDiffFileSummary, HostEvent, LineSpan, ListFeedbackQuery, ListFeedbackResponse,
+    MarkdownBlockKind, MediaType, MessageId, NormRect, PdfPageHighlight, ProtocolWireSchema,
+    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath,
+    SelectorKind, Sha256Hex, SourceConfidence, SourceHint, StatusCounts, TextQuote, ThreadId,
+    ViewportInfo, WorkspaceFileEntry,
 };
 use schemars::JsonSchema;
 use ts_rs::{Config, TypeVisitor, TS};
@@ -63,10 +61,6 @@ fn build_expected_files(root: &Path) -> Result<BTreeMap<PathBuf, String>> {
     files.insert(
         schemas_dir.join("feedback-item.schema.json"),
         render_json_schema::<FeedbackItem>()?,
-    );
-    files.insert(
-        schemas_dir.join("feedback-patch-bundle.schema.json"),
-        render_json_schema::<FeedbackPatchBundle>()?,
     );
     files.insert(
         schemas_dir.join("protocol-wire.schema.json"),
@@ -184,17 +178,11 @@ impl<'a> TsCollector<'a> {
 
         // Entities
         self.register::<FeedbackStatus>()?;
-        self.register::<Severity>()?;
-        self.register::<HumanRole>()?;
-        self.register::<Author>()?;
-        self.register::<ResolutionDisposition>()?;
-        self.register::<AddressedInfo>()?;
-        self.register::<ResolvedInfo>()?;
-        self.register::<MessageKind>()?;
-        self.register::<ThreadMessage>()?;
+        self.register::<AuthorKind>()?;
+        self.register::<CommentMessage>()?;
         self.register::<FeedbackItem>()?;
 
-        // Wire Projections, Re-Anchoring, Bundles, Diffs & Events
+        // Wire Projections, Re-Anchoring, Diffs & Events
         self.register::<AnchorDriftStatus>()?;
         self.register::<AnchorResolution>()?;
         self.register::<StatusCounts>()?;
@@ -202,10 +190,6 @@ impl<'a> TsCollector<'a> {
         self.register::<ListFeedbackQuery>()?;
         self.register::<ListFeedbackResponse>()?;
         self.register::<FeedbackDetail>()?;
-        self.register::<FeedbackPatchBundle>()?;
-        self.register::<ThreadPatch>()?;
-        self.register::<ImportReport>()?;
-        self.register::<ImportWarning>()?;
         self.register::<WorkspaceFileEntry>()?;
         self.register::<DiffLineKind>()?;
         self.register::<DiffLine>()?;
@@ -215,10 +199,7 @@ impl<'a> TsCollector<'a> {
         self.register::<HostEvent>()?;
         self.register::<CreateFeedbackRequest>()?;
         self.register::<ReplyFeedbackRequest>()?;
-        self.register::<AddressFeedbackRequest>()?;
         self.register::<ResolveFeedbackRequest>()?;
-        self.register::<BulkResolveRequest>()?;
-        self.register::<BulkResolveResponse>()?;
         self.register::<ReopenFeedbackRequest>()?;
         self.register::<DeleteFeedbackRequest>()?;
         self.register::<BlobUploadResponse>()?;

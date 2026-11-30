@@ -11,6 +11,7 @@ embed-ui = ["dep:rust-embed"]
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 feedback-app.workspace = true
 feedback-domain.workspace = true
 futures.workspace = true

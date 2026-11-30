@@ -2,6 +2,6 @@
 import type { Sha256Hex } from "./Sha256Hex.js";
 
 /**
- * Canonical transport request payload for soft-deleting a thread.
+ * Canonical transport request payload for deleting a thread.
  */
 export type DeleteFeedbackRequest = { expected_etag?: Sha256Hex | null, };

@@ -1,15 +1,16 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use feedback_app::{AppError, FeedbackService, ServiceConfig};
+use feedback_app::{AppError, FeedbackService, GitProvider, ServiceConfig, SourceResolver};
 use feedback_domain::{
-    AnchorDriftStatus, AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget, Author,
-    BulkResolveRequest, CreateFeedbackRequest, FeedbackStatus, HostEvent, LineSpan,
-    ListFeedbackQuery, MarkdownBlockKind, MediaType, ResolutionDisposition, SafeRelativePath,
-    Severity, Sha256Hex, SourceConfidence, SourceHint, TextQuote,
+    AnchorDriftStatus, AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget, AuthorKind,
+    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, FeedbackItem,
+    FeedbackStatus, GitDiffFileSummary, HostEvent, LineSpan, ListFeedbackQuery, MarkdownBlockKind,
+    MediaType, ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest,
+    SafeRelativePath, SourceConfidence, SourceHint, TextQuote,
 };
 use feedback_store::{DiskFeedbackStore, FeedbackStore};
 use pretty_assertions::assert_eq;
@@ -25,7 +26,6 @@ fn create_escaping_dir_link(link_path: &Path, outside_target: &Path) -> bool {
         if std::os::windows::fs::symlink_dir(outside_target, link_path).is_ok() {
             return true;
         }
-        // Fallback to NTFS directory junction which works unprivileged on Windows.
         std::process::Command::new("cmd")
             .args([
                 "/C",
@@ -70,7 +70,6 @@ fn path_jailing_rejects_traversal_and_symlink_escapes() {
         let err = svc.resolve_jailed_path(&rel).unwrap_err();
         assert!(matches!(err, AppError::PathEscape { .. }));
 
-        // Even non-existent file inside an escaping symlink directory must be jailed!
         let missing_rel = SafeRelativePath::new("escape_dir/new_file.txt").unwrap();
         let err2 = svc.resolve_jailed_path(&missing_rel).unwrap_err();
         assert!(matches!(err2, AppError::PathEscape { .. }));
@@ -103,29 +102,24 @@ fn workspace_discovery_respects_gitignore_classifies_media_and_counts_threads() 
 
     let svc = FeedbackService::open(ServiceConfig::new(ws.path())).unwrap();
 
-    // Create 1 Open and 1 Addressed comment on src/main.rs
-    let open_detail = svc
-        .create_feedback(CreateFeedbackRequest {
-            anchor: ArtifactAnchor {
-                target: ArtifactTarget::WorkspaceFile {
-                    path: SafeRelativePath::new("src/main.rs").unwrap(),
-                    media_type: MediaType::Text,
-                    sha256: None,
-                    git_head_oid: None,
-                },
-                selector: AnchorSelector::WholeArtifact,
+    // Create 1 Open and 1 Resolved comment on src/main.rs
+    svc.create_feedback(CreateFeedbackRequest {
+        anchor: ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("src/main.rs").unwrap(),
+                media_type: MediaType::Text,
+                sha256: None,
+                git_head_oid: None,
             },
-            body: "Open item".to_string(),
-            author: Author::human("Alice"),
-            severity: None,
-            tags: BTreeSet::new(),
-            initial_status: None,
-            source_hints: Vec::new(),
-        })
-        .unwrap();
-    let _ = open_detail;
+            selector: AnchorSelector::WholeArtifact,
+        },
+        body: "Open item".to_string(),
+        author: AuthorKind::User,
+        source_hints: Vec::new(),
+    })
+    .unwrap();
 
-    let to_addr = svc
+    let to_resolve = svc
         .create_feedback(CreateFeedbackRequest {
             anchor: ArtifactAnchor {
                 target: ArtifactTarget::WorkspaceFile {
@@ -137,22 +131,16 @@ fn workspace_discovery_respects_gitignore_classifies_media_and_counts_threads() 
                 selector: AnchorSelector::WholeArtifact,
             },
             body: "Fix me".to_string(),
-            author: Author::human("Alice"),
-            severity: None,
-            tags: BTreeSet::new(),
-            initial_status: None,
+            author: AuthorKind::User,
             source_hints: Vec::new(),
         })
         .unwrap();
-    svc.address_feedback(
-        &to_addr.item.id.to_string(),
-        feedback_domain::AddressFeedbackRequest {
-            summary: "Fixed".to_string(),
-            author: Author::agent("codex"),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: Vec::new(),
-            expected_etag: Some(to_addr.etag),
+    svc.resolve_feedback(
+        &to_resolve.item.id.to_string(),
+        ResolveFeedbackRequest {
+            reply: Some("Fixed".to_string()),
+            author: AuthorKind::Agent,
+            expected_etag: Some(to_resolve.etag),
         },
     )
     .unwrap();
@@ -182,7 +170,7 @@ fn workspace_discovery_respects_gitignore_classifies_media_and_counts_threads() 
 
     let main_entry = files.iter().find(|f| f.path.as_str() == "src/main.rs").unwrap();
     assert_eq!(main_entry.open_count, 1);
-    assert_eq!(main_entry.addressed_count, 1);
+    assert_eq!(main_entry.resolved_count, 1);
     assert_eq!(main_entry.total_count, 2);
 
     let bin_artifact = svc
@@ -216,12 +204,11 @@ fn auto_quote_extraction_and_live_drift_detection() {
 
     let svc = FeedbackService::open(ServiceConfig::new(ws.path())).unwrap();
 
-    // Create with empty quote; service must auto-populate TextQuote & WorkspaceFile.sha256.
     let detail = svc
         .create_feedback(CreateFeedbackRequest {
             anchor: ArtifactAnchor {
                 target: ArtifactTarget::WorkspaceFile {
-                    path: file_rel.clone(),
+                    path: file_rel,
                     media_type: MediaType::Text,
                     sha256: None,
                     git_head_oid: None,
@@ -237,10 +224,7 @@ fn auto_quote_extraction_and_live_drift_detection() {
                 },
             },
             body: "Check this block".to_string(),
-            author: Author::human("Alice"),
-            severity: Some(Severity::Major),
-            tags: BTreeSet::from(["clarity".to_string()]),
-            initial_status: None,
+            author: AuthorKind::User,
             source_hints: Vec::new(),
         })
         .unwrap();
@@ -253,19 +237,12 @@ fn auto_quote_extraction_and_live_drift_detection() {
         }
         other => panic!("unexpected selector: {other:?}"),
     }
-    assert!(matches!(
-        detail.item.anchor.target,
-        ArtifactTarget::WorkspaceFile {
-            sha256: Some(_),
-            ..
-        }
-    ));
     assert_eq!(
         detail.resolution.as_ref().unwrap().status,
         AnchorDriftStatus::Exact
     );
 
-    // Insert 3 lines above the anchored block -> Shifted to lines 5..=6!
+    // Insert 3 lines above -> Shifted to 5..=6
     fs::write(
         &file_abs,
         "// header 1\n// header 2\n// header 3\nfn alpha() {}\nfn target_fn() {\n    let x = 42;\n}\nfn omega() {}\n",
@@ -275,13 +252,11 @@ fn auto_quote_extraction_and_live_drift_detection() {
     let res = shifted.resolution.unwrap();
     assert_eq!(res.status, AnchorDriftStatus::Shifted);
     match res.resolved_selector.unwrap() {
-        AnchorSelector::TextRange { lines, .. } => {
-            assert_eq!(lines, LineSpan::new(5, 6));
-        }
+        AnchorSelector::TextRange { lines, .. } => assert_eq!(lines, LineSpan::new(5, 6)),
         other => panic!("unexpected resolved selector: {other:?}"),
     }
 
-    // Duplicate the block -> Ambiguous!
+    // Duplicate -> Ambiguous
     fs::write(
         &file_abs,
         "// header 1\n// header 2\n// header 3\nfn alpha() {}\nfn target_fn() {\n    let x = 42;\n}\nfn target_fn() {\n    let x = 42;\n}\n",
@@ -293,7 +268,7 @@ fn auto_quote_extraction_and_live_drift_detection() {
         AnchorDriftStatus::Ambiguous
     );
 
-    // Delete file -> Detached!
+    // Remove -> Detached
     fs::remove_file(&file_abs).unwrap();
     let detached = svc.get_feedback(&detail.item.id.to_string()).unwrap();
     assert_eq!(
@@ -303,7 +278,7 @@ fn auto_quote_extraction_and_live_drift_detection() {
 }
 
 #[test]
-fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
+fn list_feedback_filters_two_state_transitions_and_physical_delete() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join("paper.pdf"), b"%PDF-1.4\n").unwrap();
     fs::write(ws.path().join("paper.tex"), "\\section{Intro}\nHello world\n").unwrap();
@@ -311,7 +286,6 @@ fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
 
     let svc = FeedbackService::open(ServiceConfig::new(ws.path())).unwrap();
 
-    // Thread 1 on paper.pdf with source_hint -> paper.tex
     let t1 = svc
         .create_feedback(CreateFeedbackRequest {
             anchor: ArtifactAnchor {
@@ -324,10 +298,7 @@ fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
                 selector: AnchorSelector::WholeArtifact,
             },
             body: "Clarify abstract notation".to_string(),
-            author: Author::human("Alice"),
-            severity: Some(Severity::Blocking),
-            tags: BTreeSet::from(["math".to_string()]),
-            initial_status: None,
+            author: AuthorKind::User,
             source_hints: vec![SourceHint {
                 path: SafeRelativePath::new("paper.tex").unwrap(),
                 lines: LineSpan::new(2, 2),
@@ -338,7 +309,6 @@ fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
         })
         .unwrap();
 
-    // Thread 2 on notes.md addressed
     let t2 = svc
         .create_feedback(CreateFeedbackRequest {
             anchor: ArtifactAnchor {
@@ -361,43 +331,60 @@ fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
                 },
             },
             body: "Fix typo".to_string(),
-            author: Author::human("Alice"),
-            severity: Some(Severity::Minor),
-            tags: BTreeSet::new(),
-            initial_status: None,
+            author: AuthorKind::User,
             source_hints: Vec::new(),
         })
         .unwrap();
 
-    let t2_addr = svc
-        .address_feedback(
+    let t2_res = svc
+        .resolve_feedback(
             &t2.item.id.to_string(),
-            feedback_domain::AddressFeedbackRequest {
-                summary: "Fixed wording".to_string(),
-                author: Author::agent("codex"),
-                commit_oid: None,
-                artifact_sha256: None,
-                files_touched: vec![SafeRelativePath::new("notes.md").unwrap()],
+            ResolveFeedbackRequest {
+                reply: Some("Fixed wording".to_string()),
+                author: AuthorKind::Agent,
                 expected_etag: Some(t2.etag),
             },
         )
         .unwrap();
-    assert_eq!(t2_addr.item.status, FeedbackStatus::Addressed);
-    let expected_notes_sha = Sha256Hex::hash_bytes(&fs::read(ws.path().join("notes.md")).unwrap());
-    assert_eq!(
-        t2_addr.item.addressed.as_ref().unwrap().artifact_sha256,
-        Some(expected_notes_sha)
-    );
+    assert_eq!(t2_res.item.status, FeedbackStatus::Resolved);
+    assert_eq!(t2_res.item.comments.len(), 2);
 
-    // Filter by source_hint path ("paper.tex") and status=addressed -> counts still show open=1!
+    // User reply on resolved automatically reopens to Open!
+    let t2_reopened = svc
+        .reply_feedback(
+            &t2.item.id.to_string(),
+            ReplyFeedbackRequest {
+                body: "Actually please rephrase".to_string(),
+                author: AuthorKind::User,
+                expected_etag: Some(t2_res.etag),
+            },
+        )
+        .unwrap();
+    assert_eq!(t2_reopened.item.status, FeedbackStatus::Open);
+
+    // Explicit resolve -> reopen
+    let t2_res2 = svc
+        .resolve_feedback(
+            &t2.item.id.to_string(),
+            ResolveFeedbackRequest {
+                reply: None,
+                author: AuthorKind::User,
+                expected_etag: Some(t2_reopened.etag),
+            },
+        )
+        .unwrap();
+    assert_eq!(t2_res2.item.status, FeedbackStatus::Resolved);
+
+    // Filter by source_hint path ("paper.tex") and status=resolved -> counts still show open=1!
     let tex_list = svc
         .list_feedback(&ListFeedbackQuery {
             path: Some("paper.tex".to_string()),
-            status: Some(vec![FeedbackStatus::Addressed]),
+            status: Some(vec![FeedbackStatus::Resolved]),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(tex_list.counts.open, 1);
+    assert_eq!(tex_list.counts.resolved, 0);
     assert_eq!(tex_list.counts.total, 1);
     assert_eq!(tex_list.total_matched, 0);
 
@@ -410,26 +397,145 @@ fn list_feedback_filters_counts_source_hints_and_bulk_resolve() {
         .unwrap();
     assert_eq!(searched.total_matched, 1);
     assert_eq!(searched.items[0].id, t1.item.id);
+    assert_eq!(searched.items[0].first_comment, "Clarify abstract notation");
+    assert_eq!(searched.items[0].last_comment, None);
 
-    // Bulk resolve defaults to status=Addressed & disposition=Fixed
-    let bulk = svc
-        .bulk_resolve_feedback(BulkResolveRequest {
-            author: Author::human("Alice"),
-            status: None,
-            disposition: None,
-            note: Some("Looks good".to_string()),
-            thread_ids: None,
+    // Explicit reopen
+    let t2_reopen2 = svc
+        .reopen_feedback(
+            &t2.item.id.to_string(),
+            ReopenFeedbackRequest {
+                reply: Some("Reopened".to_string()),
+                author: AuthorKind::User,
+                expected_etag: Some(t2_res2.etag),
+            },
+        )
+        .unwrap();
+    assert_eq!(t2_reopen2.item.status, FeedbackStatus::Open);
+
+    // Physical delete removes <uuid>.json
+    let t1_path = svc.store().layout().thread_path(t1.item.id);
+    assert!(t1_path.exists());
+    svc.delete_feedback(
+        &t1.item.id.to_string(),
+        DeleteFeedbackRequest {
+            expected_etag: Some(t1.etag),
+        },
+    )
+    .unwrap();
+    assert!(!t1_path.exists());
+}
+
+struct StubGitProvider;
+impl GitProvider for StubGitProvider {
+    fn head_oid(&self, _canonical_workspace_root: &Path) -> Option<String> {
+        Some("cafebabe".to_string())
+    }
+
+    fn list_diffs(
+        &self,
+        _canonical_workspace_root: &Path,
+        _basis: Option<&DiffBasis>,
+    ) -> Result<Vec<GitDiffFileSummary>, AppError> {
+        Ok(vec![GitDiffFileSummary {
+            new_path: SafeRelativePath::new("lib.rs").unwrap(),
+            old_path: Some(SafeRelativePath::new("lib.rs").unwrap()),
+            change_kind: DiffChangeKind::Modified,
+            media_type: MediaType::Text,
+            basis: DiffBasis::WorkingTreeVsIndex,
+            additions: 2,
+            deletions: 1,
+            is_binary: false,
+            open_count: 0,
+            resolved_count: 0,
+            total_count: 0,
+        }])
+    }
+
+    fn read_diff(
+        &self,
+        _canonical_workspace_root: &Path,
+        _target: &ArtifactTarget,
+    ) -> Result<ArtifactContent, AppError> {
+        Ok(ArtifactContent::Diff {
+            new_path: SafeRelativePath::new("lib.rs").unwrap(),
+            old_path: Some(SafeRelativePath::new("lib.rs").unwrap()),
+            change_kind: DiffChangeKind::Modified,
+            basis: DiffBasis::WorkingTreeVsIndex,
+            media_type: MediaType::Text,
+            is_binary: false,
+            old_blob_oid: None,
+            new_blob_oid: None,
+            new_sha256: None,
+            hunks: Vec::new(),
+            raw_patch: Some("@@ -1 +1 @@\n-old\n+new\n".to_string()),
+            old_raw_url: None,
+            new_raw_url: None,
+        })
+    }
+}
+
+struct StubSourceResolver;
+impl SourceResolver for StubSourceResolver {
+    fn resolve_hints(
+        &self,
+        _canonical_workspace_root: &Path,
+        _anchor: &ArtifactAnchor,
+    ) -> Vec<SourceHint> {
+        vec![SourceHint {
+            path: SafeRelativePath::new("lib.rs").unwrap(),
+            lines: LineSpan::new(1, 1),
+            confidence: SourceConfidence::Deterministic,
+            resolver: "stub".to_string(),
+            note: None,
+        }]
+    }
+}
+
+#[test]
+fn pluggable_git_provider_and_source_resolver_hooks_wire_cleanly() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("lib.rs"), "fn main() {}\n").unwrap();
+
+    let svc = FeedbackService::open(ServiceConfig::new(ws.path()))
+        .unwrap()
+        .with_git_provider(Arc::new(StubGitProvider))
+        .with_source_resolver(Arc::new(StubSourceResolver));
+
+    assert!(svc.supports_git_diff());
+
+    // Create comment on GitDiffEntry -> receives SourceHint from StubSourceResolver
+    let diff_target = ArtifactTarget::GitDiffEntry {
+        new_path: SafeRelativePath::new("lib.rs").unwrap(),
+        old_path: Some(SafeRelativePath::new("lib.rs").unwrap()),
+        change_kind: DiffChangeKind::Modified,
+        basis: DiffBasis::WorkingTreeVsIndex,
+        media_type: MediaType::Text,
+        old_blob_oid: None,
+        new_blob_oid: None,
+        new_sha256: None,
+    };
+    let created = svc
+        .create_feedback(CreateFeedbackRequest {
+            anchor: ArtifactAnchor {
+                target: diff_target.clone(),
+                selector: AnchorSelector::WholeArtifact,
+            },
+            body: "Diff note".to_string(),
+            author: AuthorKind::User,
+            source_hints: Vec::new(),
         })
         .unwrap();
-    assert_eq!(bulk.resolved_count, 1);
-    assert_eq!(bulk.resolved_ids, vec![t2.item.id]);
+    assert_eq!(created.item.source_hints.len(), 1);
+    assert_eq!(created.item.source_hints[0].resolver, "stub");
 
-    let final_t2 = svc.get_feedback(&t2.item.id.to_string()).unwrap();
-    assert_eq!(final_t2.item.status, FeedbackStatus::Resolved);
-    assert_eq!(
-        final_t2.item.resolved.unwrap().disposition,
-        ResolutionDisposition::Fixed
-    );
+    let diffs = svc.list_diffs(None).unwrap();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].open_count, 1);
+    assert_eq!(diffs[0].total_count, 1);
+
+    let read = svc.read_artifact(&diff_target).unwrap();
+    assert!(matches!(read, ArtifactContent::Diff { .. }));
 }
 
 #[test]
@@ -444,7 +550,6 @@ fn init_private_and_doctor_work() {
     let exclude = fs::read_to_string(ws.path().join(".git/info/exclude")).unwrap();
     assert!(exclude.contains(".agent-feedback/"));
 
-    // Idempotent second call
     let init2 = svc.init_workspace(true).unwrap();
     assert!(!init2.git_exclude_updated);
 
@@ -454,10 +559,11 @@ fn init_private_and_doctor_work() {
     assert!(report.gitignore_present);
     assert!(report.gitattributes_present);
     assert_eq!(report.active_threads, 0);
+    assert_eq!(report.blob_count, 0);
 }
 
 #[tokio::test]
-async fn watcher_broadcasts_external_store_writes_and_artifact_changes() {
+async fn watcher_broadcasts_external_store_writes_deletes_and_artifact_changes() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join("hello.rs"), "fn hi() {}\n").unwrap();
 
@@ -470,38 +576,28 @@ async fn watcher_broadcasts_external_store_writes_and_artifact_changes() {
     let mut rx = svc.subscribe();
     let _watcher = svc.start_watcher().unwrap();
 
-    // Give watcher thread a brief moment to register OS watch handle.
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // External DiskFeedbackStore writes directly to disk (simulating CLI/MCP process).
     let external_store = DiskFeedbackStore::new(svc.workspace_root());
-    let ext_item = feedback_domain::FeedbackItem::create(
-        feedback_domain::CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: Author::agent("claude"),
-            body: "External note".to_string(),
-            severity: None,
-            tags: BTreeSet::new(),
-            anchor: ArtifactAnchor {
-                target: ArtifactTarget::WorkspaceFile {
-                    path: SafeRelativePath::new("hello.rs").unwrap(),
-                    media_type: MediaType::Text,
-                    sha256: None,
-                    git_head_oid: None,
-                },
-                selector: AnchorSelector::WholeArtifact,
+    let ext_item = FeedbackItem::create(
+        ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("hello.rs").unwrap(),
+                media_type: MediaType::Text,
+                sha256: None,
+                git_head_oid: None,
             },
-            source_hints: Vec::new(),
-            initial_status: None,
+            selector: AnchorSelector::WholeArtifact,
         },
+        "External note".to_string(),
+        AuthorKind::Agent,
+        Vec::new(),
         Utc::now(),
     )
     .unwrap();
     let ext_id = ext_item.id;
     external_store.create(ext_item).unwrap();
 
-    // Modify workspace file
     fs::write(ws.path().join("hello.rs"), "fn hi_v2() {}\n").unwrap();
 
     let mut saw_store = false;
@@ -528,10 +624,28 @@ async fn watcher_broadcasts_external_store_writes_and_artifact_changes() {
 
     assert!(saw_store, "expected StoreUpdated from external store write");
     assert!(saw_artifact, "expected ArtifactChanged from file modification");
+
+    // External physical delete must broadcast StoreUpdated { action: Some("deleted") }
+    external_store.delete(ext_id, None).unwrap();
+    let mut saw_delete = false;
+    let delete_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < delete_deadline && !saw_delete {
+        if let Ok(Ok(HostEvent::StoreUpdated {
+            thread_id: Some(id),
+            action: Some(act),
+            ..
+        })) = tokio::time::timeout(Duration::from_millis(400), rx.recv()).await
+        {
+            if id == ext_id && act == "deleted" {
+                saw_delete = true;
+            }
+        }
+    }
+    assert!(saw_delete, "expected StoreUpdated deleted event from external delete");
 }
 
 #[tokio::test]
-async fn watcher_suppresses_duplicate_self_echo_on_in_process_create() {
+async fn watcher_suppresses_duplicate_self_echo_on_in_process_create_and_delete() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join("echo.rs"), "fn a() {}\n").unwrap();
 
@@ -558,16 +672,13 @@ async fn watcher_suppresses_duplicate_self_echo_on_in_process_create() {
                 selector: AnchorSelector::WholeArtifact,
             },
             body: "In-process write".to_string(),
-            author: Author::human("Alice"),
-            severity: None,
-            tags: BTreeSet::new(),
-            initial_status: None,
+            author: AuthorKind::User,
             source_hints: Vec::new(),
         })
         .unwrap();
 
-    let mut matching_events = 0usize;
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(350);
+    let mut create_events = 0usize;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
     while tokio::time::Instant::now() < deadline {
         if let Ok(Ok(HostEvent::StoreUpdated {
             thread_id: Some(id),
@@ -575,13 +686,27 @@ async fn watcher_suppresses_duplicate_self_echo_on_in_process_create() {
         })) = tokio::time::timeout(Duration::from_millis(80), rx.recv()).await
         {
             if id == created.item.id {
-                matching_events += 1;
+                create_events += 1;
             }
         }
     }
+    assert_eq!(create_events, 1, "self-echo from create must be suppressed");
 
-    assert_eq!(
-        matching_events, 1,
-        "expected exactly 1 StoreUpdated event (self-echo from watcher must be suppressed)"
-    );
+    svc.delete_feedback(&created.item.id.to_string(), DeleteFeedbackRequest::default())
+        .unwrap();
+
+    let mut delete_events = 0usize;
+    let deadline2 = tokio::time::Instant::now() + Duration::from_millis(300);
+    while tokio::time::Instant::now() < deadline2 {
+        if let Ok(Ok(HostEvent::StoreUpdated {
+            thread_id: Some(id),
+            ..
+        })) = tokio::time::timeout(Duration::from_millis(80), rx.recv()).await
+        {
+            if id == created.item.id {
+                delete_events += 1;
+            }
+        }
+    }
+    assert_eq!(delete_events, 1, "self-echo from delete must be suppressed");
 }

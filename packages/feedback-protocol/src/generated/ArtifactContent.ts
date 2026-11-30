@@ -8,6 +8,6 @@ import type { SafeRelativePath } from "./SafeRelativePath.js";
 import type { Sha256Hex } from "./Sha256Hex.js";
 
 /**
- * Canonical artifact payload shared across HTTP, stdio-RPC, and offline `.html` bundles.
+ * Canonical artifact payload shared across HTTP, stdio-RPC, and viewers.
  */
 export type ArtifactContent = { "kind": "text", path: SafeRelativePath, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, content: string, git_head_oid?: string | null, } | { "kind": "binary", target: ArtifactTarget, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, mime_type: string, raw_url: string, } | { "kind": "diff", new_path: SafeRelativePath, old_path?: SafeRelativePath | null, change_kind: DiffChangeKind, basis: DiffBasis, media_type: MediaType, is_binary: boolean, old_blob_oid?: string | null, new_blob_oid?: string | null, new_sha256?: Sha256Hex | null, hunks?: Array<DiffHunk>, raw_patch?: string | null, old_raw_url?: string | null, new_raw_url?: string | null, };

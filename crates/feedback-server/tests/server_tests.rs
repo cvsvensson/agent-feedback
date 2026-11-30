@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::future::Future;
 use std::io;
@@ -12,14 +11,15 @@ use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use axum::serve::Listener;
 use axum::Router;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use chrono::Utc;
 use feedback_app::{FeedbackService, ServiceConfig};
 use feedback_domain::{
-    AddressFeedbackRequest, AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget,
-    Author, BulkResolveResponse, CreateFeedbackInput, CreateFeedbackRequest, FeedbackDetail,
-    FeedbackItem, FeedbackStatus, HostEvent, LineSpan, ListFeedbackResponse, MediaType,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolutionDisposition, ResolveFeedbackRequest,
-    SafeRelativePath, TextQuote, WorkspaceFileEntry,
+    AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget, AuthorKind,
+    BlobUploadResponse, CreateFeedbackRequest, FeedbackDetail, FeedbackItem, FeedbackStatus,
+    HostEvent, LineSpan, ListFeedbackResponse, MediaType, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, TextQuote, WorkspaceFileEntry,
 };
 use feedback_server::{build_server_router, FeedbackServer, ServerConfig};
 use feedback_store::{DiskFeedbackStore, FeedbackStore};
@@ -34,6 +34,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tower::ServiceExt;
+
+const SAMPLE_PNG: &[u8] = include_bytes!("../../../fixtures/artifacts/sample.png");
 
 fn setup_router(
     ws: &TempDir,
@@ -92,8 +94,6 @@ fn api_post_json<T: Serialize>(uri: &str, token: &str, payload: &T) -> Request<B
         .unwrap()
 }
 
-/// In-memory `axum::serve::Listener` driving real HTTP/1.1 + WebSocket upgrades over `tokio::io::duplex`
-/// without requiring OS TCP socket `connect()` permissions inside sandboxes.
 struct DuplexListener {
     rx: mpsc::Receiver<DuplexStream>,
     addr: SocketAddr,
@@ -167,7 +167,7 @@ async fn security_middleware_enforces_token_and_loopback_origin_host() {
     let bad_tok = send_req(&router, api_get("/api/info", "wrong-token")).await;
     assert_eq!(bad_tok.status(), StatusCode::UNAUTHORIZED);
 
-    // Evil Origin -> 403 (even with valid token!)
+    // Evil Origin -> 403
     let evil_origin = send_req(
         &router,
         Request::builder()
@@ -229,7 +229,7 @@ async fn security_middleware_enforces_token_and_loopback_origin_host() {
 }
 
 #[tokio::test]
-async fn info_files_artifacts_raw_stubs_and_static_ui_work() {
+async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join("code.rs"), "fn demo() {}\n").unwrap();
     fs::write(
@@ -280,6 +280,7 @@ async fn info_files_artifacts_raw_stubs_and_static_ui_work() {
     let info: Value = body_json(send_req(&router, api_get("/api/info", &token)).await).await;
     assert_eq!(info["initial_target"], "code.rs");
     assert_eq!(info["capabilities"]["supportsGitDiff"], false);
+    assert_eq!(info["capabilities"]["supportsBlobUpload"], true);
     assert_eq!(info["capabilities"]["supportsResolve"], true);
     assert_eq!(info["capabilities"]["supportsRefresh"], true);
 
@@ -318,31 +319,83 @@ async fn info_files_artifacts_raw_stubs_and_static_ui_work() {
         other => panic!("expected Binary for fig.svg, got {other:?}"),
     }
 
-    // Stubs: /api/diffs -> [], GET /api/blobs/{sha} -> 404, POST /api/blobs -> 501
+    // /api/diffs -> [] (no git provider)
     let diffs: Value = body_json(send_req(&router, api_get("/api/diffs", &token)).await).await;
     assert_eq!(diffs, serde_json::json!([]));
 
-    let blob_get = send_req(
+    // Missing blob -> 404
+    let blob_missing = send_req(
         &router,
         api_get(&format!("/api/blobs/{}", "a".repeat(64)), &token),
     )
     .await;
-    assert_eq!(blob_get.status(), StatusCode::NOT_FOUND);
+    assert_eq!(blob_missing.status(), StatusCode::NOT_FOUND);
 
-    let blob_post = send_req(
+    // Invalid empty PNG upload -> 400 validation_error
+    let blob_invalid = send_req(
         &router,
         Request::builder()
             .method(Method::POST)
             .uri("/api/blobs")
             .header(HOST, "127.0.0.1:8080")
             .header(AUTHORIZATION, format!("Bearer {token}"))
+            .header(CONTENT_TYPE, "image/png")
             .body(Body::empty())
             .unwrap(),
     )
     .await;
-    assert_eq!(blob_post.status(), StatusCode::NOT_IMPLEMENTED);
-    let blob_err: Value = body_json(blob_post).await;
-    assert_eq!(blob_err["error"]["code"], "unsupported");
+    assert_eq!(blob_invalid.status(), StatusCode::BAD_REQUEST);
+    let blob_err: Value = body_json(blob_invalid).await;
+    assert_eq!(blob_err["error"]["code"], "validation_error");
+
+    // Upload raw PNG bytes -> 201 Created, GET returns exact image/png bytes
+    let blob_raw_resp = send_req(
+        &router,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/blobs")
+            .header(HOST, "127.0.0.1:8080")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .header(CONTENT_TYPE, "image/png")
+            .body(Body::from(SAMPLE_PNG))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(blob_raw_resp.status(), StatusCode::CREATED);
+    let uploaded: BlobUploadResponse = body_json(blob_raw_resp).await;
+    assert_eq!(uploaded.blob.media_type, "image/png");
+    assert_eq!(uploaded.blob.byte_size, SAMPLE_PNG.len() as u64);
+
+    // Upload same PNG via JSON `{ base64 }` -> idempotent BlobRef
+    let blob_json_resp = send_req(
+        &router,
+        api_post_json(
+            "/api/blobs",
+            &token,
+            &serde_json::json!({ "base64": BASE64_STANDARD.encode(SAMPLE_PNG) }),
+        ),
+    )
+    .await;
+    assert_eq!(blob_json_resp.status(), StatusCode::CREATED);
+    let uploaded_json: BlobUploadResponse = body_json(blob_json_resp).await;
+    assert_eq!(uploaded_json.blob, uploaded.blob);
+
+    let fetched_blob = send_req(
+        &router,
+        api_get(&format!("/api/blobs/{}", uploaded.blob.sha256), &token),
+    )
+    .await;
+    assert_eq!(fetched_blob.status(), StatusCode::OK);
+    assert_eq!(
+        fetched_blob
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "image/png"
+    );
+    assert_eq!(body_bytes(fetched_blob).await, SAMPLE_PNG);
 }
 
 #[tokio::test]
@@ -354,7 +407,7 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     )
     .unwrap();
 
-    let (_svc, router, token) = setup_router(&ws, None);
+    let (svc, router, token) = setup_router(&ws, None);
 
     // Create -> 201 Created
     let create_resp = send_req(
@@ -381,10 +434,7 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
                     },
                 },
                 body: "Use tracing instead of println".to_string(),
-                author: Author::human("Alice"),
-                severity: None,
-                tags: BTreeSet::from(["logging".to_string()]),
-                initial_status: None,
+                author: AuthorKind::User,
                 source_hints: Vec::new(),
             },
         ),
@@ -395,13 +445,13 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     let id = created.item.id;
     let short = id.short_id();
 
-    // GET /api/feedback?status=open,addressed
-    let list: ListFeedbackResponse = body_json(
-        send_req(&router, api_get("/api/feedback?status=open,addressed", &token)).await,
-    )
-    .await;
+    // GET /api/feedback?status=open
+    let list: ListFeedbackResponse =
+        body_json(send_req(&router, api_get("/api/feedback?status=open", &token)).await).await;
     assert_eq!(list.total_matched, 1);
     assert_eq!(list.counts.open, 1);
+    assert_eq!(list.items[0].first_comment, "Use tracing instead of println");
+    assert_eq!(list.items[0].last_comment, None);
 
     // GET by short ID
     let fetched: FeedbackDetail =
@@ -417,8 +467,7 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
             &token,
             &ReplyFeedbackRequest {
                 body: "Will switch to tracing::info!".to_string(),
-                author: Author::agent("codex"),
-                needs_clarification: false,
+                author: AuthorKind::Agent,
                 expected_etag: Some(created.etag.clone()),
             },
         ),
@@ -426,20 +475,17 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     .await;
     assert_eq!(reply_resp.status(), StatusCode::OK);
     let replied: FeedbackDetail = body_json(reply_resp).await;
-    assert_eq!(replied.item.messages.len(), 2);
+    assert_eq!(replied.item.comments.len(), 2);
 
     // Stale etag -> 409 Conflict with full FeedbackDetail in error.details
     let conflict_resp = send_req(
         &router,
         api_post_json(
-            &format!("/api/feedback/{id}/address"),
+            &format!("/api/feedback/{id}/resolve"),
             &token,
-            &AddressFeedbackRequest {
-                summary: "Stale attempt".to_string(),
-                author: Author::agent("codex"),
-                commit_oid: None,
-                artifact_sha256: None,
-                files_touched: Vec::new(),
+            &ResolveFeedbackRequest {
+                reply: Some("Stale attempt".to_string()),
+                author: AuthorKind::Agent,
                 expected_etag: Some(created.etag),
             },
         ),
@@ -452,55 +498,16 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
         serde_json::from_value(conflict_json["error"]["details"].clone()).unwrap();
     assert_eq!(latest_detail.etag, replied.etag);
 
-    // Address with fresh etag -> 200
-    let addr_resp = send_req(
-        &router,
-        api_post_json(
-            &format!("/api/feedback/{id}/address"),
-            &token,
-            &AddressFeedbackRequest {
-                summary: "Replaced println! with tracing::info!".to_string(),
-                author: Author::agent("codex"),
-                commit_oid: None,
-                artifact_sha256: None,
-                files_touched: vec![SafeRelativePath::new("main.rs").unwrap()],
-                expected_etag: Some(replied.etag),
-            },
-        ),
-    )
-    .await;
-    assert_eq!(addr_resp.status(), StatusCode::OK);
-    let addressed: FeedbackDetail = body_json(addr_resp).await;
-    assert_eq!(addressed.item.status, FeedbackStatus::Addressed);
-
-    // Agent resolve -> 403 Forbidden
-    let agent_resolve = send_req(
-        &router,
-        api_post_json(
-            &format!("/api/feedback/{id}/resolve"),
-            &token,
-            &ResolveFeedbackRequest {
-                disposition: ResolutionDisposition::Fixed,
-                author: Author::agent("codex"),
-                note: None,
-                expected_etag: Some(addressed.etag.clone()),
-            },
-        ),
-    )
-    .await;
-    assert_eq!(agent_resolve.status(), StatusCode::FORBIDDEN);
-
-    // Human resolve -> 200
+    // Agent resolve with reply note -> 200, status = resolved
     let resolve_resp = send_req(
         &router,
         api_post_json(
             &format!("/api/feedback/{id}/resolve"),
             &token,
             &ResolveFeedbackRequest {
-                disposition: ResolutionDisposition::Fixed,
-                author: Author::human("Alice"),
-                note: Some("Verified".to_string()),
-                expected_etag: Some(addressed.etag),
+                reply: Some("Replaced println! with tracing::info!".to_string()),
+                author: AuthorKind::Agent,
+                expected_etag: Some(replied.etag),
             },
         ),
     )
@@ -508,17 +515,18 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     assert_eq!(resolve_resp.status(), StatusCode::OK);
     let resolved: FeedbackDetail = body_json(resolve_resp).await;
     assert_eq!(resolved.item.status, FeedbackStatus::Resolved);
+    assert_eq!(resolved.item.comments.len(), 3);
 
-    // Reopen -> 200, Re-address -> 200, Bulk resolve -> 200
-    let reopened: FeedbackDetail = body_json(
+    // User reply on resolved automatically reopens -> open
+    let user_reopen: FeedbackDetail = body_json(
         send_req(
             &router,
             api_post_json(
-                &format!("/api/feedback/{id}/reopen"),
+                &format!("/api/feedback/{id}/reply"),
                 &token,
-                &ReopenFeedbackRequest {
-                    author: Author::human("Alice"),
-                    reason: Some("Also update README".to_string()),
+                &ReplyFeedbackRequest {
+                    body: "Please also add span context".to_string(),
+                    author: AuthorKind::User,
                     expected_etag: Some(resolved.etag),
                 },
             ),
@@ -526,44 +534,43 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
         .await,
     )
     .await;
-    assert_eq!(reopened.item.status, FeedbackStatus::Open);
+    assert_eq!(user_reopen.item.status, FeedbackStatus::Open);
 
-    let _readdressed: FeedbackDetail = body_json(
+    // User direct resolve (empty body) -> 200, status = resolved
+    let resolved2: FeedbackDetail = body_json(
+        send_req(
+            &router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/feedback/{id}/resolve"))
+                .header(HOST, "127.0.0.1:8080")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(resolved2.item.status, FeedbackStatus::Resolved);
+
+    // Reopen -> 200
+    let reopened: FeedbackDetail = body_json(
         send_req(
             &router,
             api_post_json(
-                &format!("/api/feedback/{id}/address"),
+                &format!("/api/feedback/{id}/reopen"),
                 &token,
-                &AddressFeedbackRequest {
-                    summary: "Updated README too".to_string(),
-                    author: Author::agent("codex"),
-                    commit_oid: None,
-                    artifact_sha256: None,
-                    files_touched: Vec::new(),
-                    expected_etag: Some(reopened.etag),
+                &ReopenFeedbackRequest {
+                    reply: Some("Also update README".to_string()),
+                    author: AuthorKind::User,
+                    expected_etag: Some(resolved2.etag),
                 },
             ),
         )
         .await,
     )
     .await;
-
-    let bulk: BulkResolveResponse = body_json(
-        send_req(
-            &router,
-            api_post_json(
-                "/api/feedback/bulk-resolve",
-                &token,
-                &serde_json::json!({
-                    "author": { "kind": "human", "name": "Alice" }
-                }),
-            ),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(bulk.resolved_count, 1);
-    assert_eq!(bulk.resolved_ids, vec![id]);
+    assert_eq!(reopened.item.status, FeedbackStatus::Open);
 
     // Refresh -> 204
     let refresh_resp = send_req(
@@ -579,14 +586,14 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     .await;
     assert_eq!(refresh_resp.status(), StatusCode::NO_CONTENT);
 
-    // Delete -> 204, subsequent GET -> 404
-    let after_bulk: FeedbackDetail =
-        body_json(send_req(&router, api_get(&format!("/api/feedback/{id}"), &token)).await).await;
+    // Delete -> 204, physically removes file, subsequent GET -> 404
+    let thread_file = svc.store().layout().thread_path(id);
+    assert!(thread_file.exists());
     let del_resp = send_req(
         &router,
         Request::builder()
             .method(Method::DELETE)
-            .uri(format!("/api/feedback/{id}?expected_etag={}", after_bulk.etag))
+            .uri(format!("/api/feedback/{id}?expected_etag={}", reopened.etag))
             .header(HOST, "127.0.0.1:8080")
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())
@@ -594,12 +601,12 @@ async fn rest_feedback_lifecycle_cas_conflict_and_delete() {
     )
     .await;
     assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+    assert!(!thread_file.exists());
 
     let get_deleted = send_req(&router, api_get(&format!("/api/feedback/{id}"), &token)).await;
     assert_eq!(get_deleted.status(), StatusCode::NOT_FOUND);
 
-    // Malformed JSON -> 400 validation_error, invalid status query -> 400 validation_error,
-    // unknown /api route -> 404 not_found
+    // Malformed JSON -> 400 validation_error, invalid status query -> 400, unknown /api route -> 404
     let bad_json = send_req(
         &router,
         Request::builder()
@@ -634,7 +641,6 @@ async fn websocket_receives_live_store_updated_from_external_disk_write() {
     svc.init_workspace(false).unwrap();
     let _watcher = svc.start_watcher().unwrap();
 
-    // Give watcher thread time to register OS watch handle.
     tokio::time::sleep(Duration::from_millis(80)).await;
 
     let (conn_tx, shutdown_tx, server_task) = spawn_in_memory_server(router);
@@ -649,28 +655,20 @@ async fn websocket_receives_live_store_updated_from_external_disk_write() {
     .unwrap();
     assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
 
-    // Another DiskFeedbackStore writes directly to disk (simulating CLI or MCP process).
     let external_store = DiskFeedbackStore::new(svc.workspace_root());
     let ext_item = FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: Author::agent("codex"),
-            body: "External CLI thread".to_string(),
-            severity: None,
-            tags: BTreeSet::new(),
-            anchor: ArtifactAnchor {
-                target: ArtifactTarget::WorkspaceFile {
-                    path: SafeRelativePath::new("notes.md").unwrap(),
-                    media_type: MediaType::Markdown,
-                    sha256: None,
-                    git_head_oid: None,
-                },
-                selector: AnchorSelector::WholeArtifact,
+        ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("notes.md").unwrap(),
+                media_type: MediaType::Markdown,
+                sha256: None,
+                git_head_oid: None,
             },
-            source_hints: Vec::new(),
-            initial_status: None,
+            selector: AnchorSelector::WholeArtifact,
         },
+        "External CLI thread".to_string(),
+        AuthorKind::Agent,
+        Vec::new(),
         Utc::now(),
     )
     .unwrap();

@@ -1,19 +1,20 @@
-use std::collections::BTreeSet;
 use std::fs::OpenOptions;
+use std::io::Cursor;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
 
 use chrono::Utc;
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, Author, CreateFeedbackInput, DomainError,
-    FeedbackCommand, FeedbackItem, FeedbackStatus, LineSpan, MediaType, ResolutionDisposition,
-    SafeRelativePath, StateMachineConfig, TextQuote, ThreadId, CURRENT_SCHEMA_VERSION,
+    AnchorSelector, ArtifactAnchor, ArtifactTarget, AuthorKind, DomainError, FeedbackItem,
+    FeedbackStatus, Geometry2D, LineSpan, MediaType, MessageId, SafeRelativePath, Sha256Hex,
+    TextQuote, ThreadId, ViewportInfo, CURRENT_SCHEMA_VERSION,
 };
 use feedback_store::{
-    BulkMutationDecision, DiskFeedbackStore, FeedbackStore, StoreError,
+    BlobStore, DiskFeedbackStore, FeedbackStore, StoreError, MAX_BLOB_BYTES,
     STORE_GITATTRIBUTES_CONTENT, STORE_GITIGNORE_CONTENT,
 };
+use image::{ImageBuffer, ImageFormat, Rgba};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -37,21 +38,24 @@ fn sample_item(id: Option<ThreadId>, body: &str) -> FeedbackItem {
         },
     };
 
-    FeedbackItem::create(
-        CreateFeedbackInput {
-            id,
-            message_id: None,
-            author: Author::human("Alice"),
-            body: body.to_string(),
-            severity: None,
-            tags: BTreeSet::new(),
-            anchor,
-            source_hints: Vec::new(),
-            initial_status: None,
-        },
+    FeedbackItem::create_with_ids(
+        id.unwrap_or_default(),
+        MessageId::new(),
+        anchor,
+        body.to_string(),
+        AuthorKind::User,
+        Vec::new(),
         Utc::now(),
     )
     .unwrap()
+}
+
+fn encode_png(width: u32, height: u32) -> Vec<u8> {
+    let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_pixel(width, height, Rgba([20, 120, 220, 255]));
+    let mut buf = Cursor::new(Vec::new());
+    img.write_to(&mut buf, ImageFormat::Png).unwrap();
+    buf.into_inner()
 }
 
 #[test]
@@ -104,15 +108,7 @@ fn concurrent_mutations_on_same_thread_preserve_all_updates() {
             store
                 .mutate_thread(id, None, &mut |item| {
                     let now = Utc::now().max(item.updated_at);
-                    item.apply(
-                        FeedbackCommand::Reply {
-                            message_id: None,
-                            author: Author::human(format!("User-{idx}")),
-                            body: format!("Reply {idx}"),
-                        },
-                        now,
-                        StateMachineConfig::default(),
-                    )?;
+                    item.reply(format!("Reply {idx}"), AuthorKind::User, now)?;
                     Ok(())
                 })
                 .unwrap();
@@ -124,7 +120,7 @@ fn concurrent_mutations_on_same_thread_preserve_all_updates() {
     }
 
     let latest = store.get(id).unwrap();
-    assert_eq!(latest.item.messages.len(), 1 + workers);
+    assert_eq!(latest.item.comments.len(), 1 + workers);
 }
 
 #[test]
@@ -137,31 +133,16 @@ fn etag_cas_rejects_stale_etag_with_latest_item() {
     let updated = store
         .mutate_thread(created.item.id, Some(&stale_etag), &mut |item| {
             let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Reply {
-                    message_id: None,
-                    author: Author::human("Bob"),
-                    body: "Second".to_string(),
-                },
-                now,
-                StateMachineConfig::default(),
-            )?;
+            item.resolve(Some("Fixed".to_string()), AuthorKind::Agent, now)?;
             Ok(())
         })
         .unwrap();
+    assert_eq!(updated.item.status, FeedbackStatus::Resolved);
 
     let err = store
         .mutate_thread(created.item.id, Some(&stale_etag), &mut |item| {
             let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Reply {
-                    message_id: None,
-                    author: Author::human("Carol"),
-                    body: "Should conflict".to_string(),
-                },
-                now,
-                StateMachineConfig::default(),
-            )?;
+            item.reply("Should conflict".to_string(), AuthorKind::User, now)?;
             Ok(())
         })
         .unwrap_err();
@@ -174,7 +155,7 @@ fn etag_cas_rejects_stale_etag_with_latest_item() {
             ..
         } => {
             assert_eq!(actual_etag, updated.etag);
-            assert_eq!(current_item.messages.len(), 2);
+            assert_eq!(current_item.comments.len(), 2);
         }
         other => panic!("expected EtagConflict, got {other:?}"),
     }
@@ -185,8 +166,10 @@ fn short_id_lookup_handles_unique_short_and_ambiguous_prefixes() {
     let dir = TempDir::new().unwrap();
     let store = DiskFeedbackStore::new(dir.path());
 
-    let id_a = ThreadId::from_uuid(Uuid::parse_str("a3f91c00-1111-4111-8111-111111111111").unwrap());
-    let id_b = ThreadId::from_uuid(Uuid::parse_str("a3f91c99-2222-4222-8222-222222222222").unwrap());
+    let id_a =
+        ThreadId::from_uuid(Uuid::parse_str("a3f91c00-1111-4111-8111-111111111111").unwrap());
+    let id_b =
+        ThreadId::from_uuid(Uuid::parse_str("a3f91c99-2222-4222-8222-222222222222").unwrap());
     store.create(sample_item(Some(id_a), "A")).unwrap();
     store.create(sample_item(Some(id_b), "B")).unwrap();
 
@@ -207,21 +190,24 @@ fn short_id_lookup_handles_unique_short_and_ambiguous_prefixes() {
 }
 
 #[test]
-fn soft_delete_preserves_tombstone_and_filters_reads() {
+fn delete_physically_removes_thread_file_and_checks_etag() {
     let dir = TempDir::new().unwrap();
     let store = DiskFeedbackStore::new(dir.path());
     let created = store.create(sample_item(None, "To delete")).unwrap();
     let id = created.item.id;
+    let thread_path = store.layout().thread_path(id);
+    assert!(thread_path.exists());
 
-    let deleted = store
-        .soft_delete(id, Some(&created.etag), Utc::now().max(created.item.updated_at))
-        .unwrap();
-    assert!(deleted.item.deleted_at.is_some());
-    assert!(store.layout().thread_path(id).exists());
+    // Wrong etag -> conflict, file still present
+    let wrong_etag = Sha256Hex::hash_bytes(b"wrong");
+    let conflict = store.delete(id, Some(&wrong_etag)).unwrap_err();
+    assert_eq!(conflict.exit_code(), 4);
+    assert!(thread_path.exists());
 
+    // Matching etag -> physical deletion from disk
+    store.delete(id, Some(&created.etag)).unwrap();
+    assert!(!thread_path.exists());
     assert!(store.list().unwrap().is_empty());
-    assert_eq!(store.list_all_including_tombstones().unwrap().len(), 1);
-    assert!(store.get_including_tombstone(id).unwrap().is_some());
 
     let get_err = store.get(id).unwrap_err();
     assert!(matches!(
@@ -262,90 +248,95 @@ fn lock_timeout_maps_to_exit_code_6() {
 }
 
 #[test]
-fn bulk_mutate_acquires_locks_in_ascending_order_without_deadlock() {
+fn png_blob_store_validates_deduplicates_reads_and_gcs_unreferenced() {
     let dir = TempDir::new().unwrap();
-    let store = Arc::new(DiskFeedbackStore::new(dir.path()));
+    let store = DiskFeedbackStore::new(dir.path());
 
-    let id1 = ThreadId::from_uuid(Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap());
-    let id2 = ThreadId::from_uuid(Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap());
-    let id3 = ThreadId::from_uuid(Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap());
-    for id in [id1, id2, id3] {
-        let created = store.create(sample_item(Some(id), "Item")).unwrap();
-        store
-            .mutate_thread(id, Some(&created.etag), &mut |item| {
-                let now = Utc::now().max(item.updated_at);
-                item.apply(
-                    FeedbackCommand::Address {
-                        message_id: None,
-                        author: Author::agent("codex"),
-                        summary: "Fixed".to_string(),
-                        commit_oid: None,
-                        artifact_sha256: None,
-                        files_touched: Vec::new(),
-                    },
-                    now,
-                    StateMachineConfig::default(),
-                )?;
-                Ok(())
-            })
-            .unwrap();
-    }
+    // Reject empty, non-PNG, corrupt PNG, oversized bytes, and >2048px dimensions
+    assert_eq!(store.write_png_blob(&[]).unwrap_err().exit_code(), 2);
+    assert_eq!(store.write_png_blob(b"not a png").unwrap_err().exit_code(), 2);
 
-    let store_a = Arc::clone(&store);
-    let store_b = Arc::clone(&store);
-    let barrier = Arc::new(Barrier::new(2));
-    let bar_a = Arc::clone(&barrier);
-    let bar_b = Arc::clone(&barrier);
+    let mut corrupt = encode_png(16, 16);
+    corrupt.truncate(16);
+    assert_eq!(store.write_png_blob(&corrupt).unwrap_err().exit_code(), 2);
 
-    let t1 = thread::spawn(move || {
-        bar_a.wait();
-        store_a
-            .bulk_mutate(&[id3, id1, id2], &mut |item| {
-                if item.status == FeedbackStatus::Addressed {
-                    let now = Utc::now().max(item.updated_at);
-                    item.apply(
-                        FeedbackCommand::Resolve {
-                            message_id: None,
-                            author: Author::human("Alice"),
-                            disposition: ResolutionDisposition::Fixed,
-                            note: None,
-                        },
-                        now,
-                        StateMachineConfig::default(),
-                    )?;
-                    Ok(BulkMutationDecision::Persist)
-                } else {
-                    Ok(BulkMutationDecision::Skip)
-                }
-            })
-            .unwrap()
-    });
+    let too_big_bytes = vec![0u8; MAX_BLOB_BYTES + 1];
+    assert_eq!(
+        store.write_png_blob(&too_big_bytes).unwrap_err().exit_code(),
+        2
+    );
 
-    let t2 = thread::spawn(move || {
-        bar_b.wait();
-        store_b
-            .bulk_mutate(&[id2, id3, id1], &mut |item| {
-                if item.status == FeedbackStatus::Addressed {
-                    let now = Utc::now().max(item.updated_at);
-                    item.apply(
-                        FeedbackCommand::Resolve {
-                            message_id: None,
-                            author: Author::human("Bob"),
-                            disposition: ResolutionDisposition::Fixed,
-                            note: None,
-                        },
-                        now,
-                        StateMachineConfig::default(),
-                    )?;
-                    Ok(BulkMutationDecision::Persist)
-                } else {
-                    Ok(BulkMutationDecision::Skip)
-                }
-            })
-            .unwrap()
-    });
+    let too_wide = encode_png(2049, 4);
+    assert_eq!(store.write_png_blob(&too_wide).unwrap_err().exit_code(), 2);
 
-    let r1 = t1.join().unwrap();
-    let r2 = t2.join().unwrap();
-    assert_eq!(r1.updated.len() + r2.updated.len(), 3);
+    // Valid PNG uploads
+    let snap_bytes = encode_png(32, 24);
+    let ctx_bytes = encode_png(64, 48);
+    let orphan_bytes = encode_png(12, 12);
+
+    let snap_ref = store.write_png_blob(&snap_bytes).unwrap();
+    assert_eq!(snap_ref.media_type, "image/png");
+    assert_eq!(snap_ref.width, 32);
+    assert_eq!(snap_ref.height, 24);
+    assert_eq!(snap_ref.byte_size, snap_bytes.len() as u64);
+    assert_eq!(snap_ref.sha256, Sha256Hex::hash_bytes(&snap_bytes));
+
+    // Idempotent re-upload returns identical BlobRef
+    let snap_ref_dup = store.write_png_blob(&snap_bytes).unwrap();
+    assert_eq!(snap_ref_dup, snap_ref);
+    assert_eq!(store.get_blob(&snap_ref.sha256).unwrap(), snap_bytes);
+
+    let ctx_ref = store.write_png_blob(&ctx_bytes).unwrap();
+    let orphan_ref = store.write_png_blob(&orphan_bytes).unwrap();
+
+    // Missing blob -> NotFound (exit 3)
+    let missing = store
+        .get_blob(&Sha256Hex::hash_bytes(b"missing"))
+        .unwrap_err();
+    assert_eq!(missing.exit_code(), 3);
+
+    // Attach snap_ref + ctx_ref to a thread; leave orphan_ref unreferenced
+    let item = FeedbackItem::create(
+        ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("plot.png").unwrap(),
+                media_type: MediaType::RasterImage,
+                sha256: None,
+                git_head_oid: None,
+            },
+            selector: AnchorSelector::SpatialRegion {
+                page: None,
+                diff_side: None,
+                geometry: Geometry2D::Rect {
+                    x: 0.1,
+                    y: 0.2,
+                    w: 0.3,
+                    h: 0.4,
+                },
+                viewport: ViewportInfo {
+                    width: 800.0,
+                    height: 600.0,
+                    rotation_deg: 0,
+                    view_box: None,
+                },
+                snapshot: Some(snap_ref.clone()),
+                context_snapshot: Some(ctx_ref.clone()),
+                nearby_text: None,
+                outline_path: Vec::new(),
+            },
+        },
+        "Check axis ticks".to_string(),
+        AuthorKind::User,
+        Vec::new(),
+        Utc::now(),
+    )
+    .unwrap();
+    store.create(item).unwrap();
+
+    let removed = store.gc_unreferenced_blobs().unwrap();
+    assert_eq!(removed, 1);
+    assert!(store.blob_path(&snap_ref.sha256).exists());
+    assert!(store.blob_path(&ctx_ref.sha256).exists());
+    assert!(!store.blob_path(&orphan_ref.sha256).exists());
+    assert_eq!(store.gc_unreferenced_blobs().unwrap(), 0);
 }

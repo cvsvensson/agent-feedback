@@ -921,6 +921,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "feedback-app",
  "feedback-domain",
@@ -949,19 +950,15 @@ dependencies = [
 name = "feedback-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "chrono",
  "fd-lock",
  "feedback-domain",
- "flate2",
- "hex",
  "image",
  "pretty_assertions",
  "rand 0.10.4",
  "resvg",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "uuid",

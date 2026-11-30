@@ -7,4 +7,4 @@ import type { SafeRelativePath } from "./SafeRelativePath.js";
 /**
  * Changed file entry returned when listing local Git diffs.
  */
-export type GitDiffFileSummary = { new_path: SafeRelativePath, old_path?: SafeRelativePath | null, change_kind: DiffChangeKind, media_type: MediaType, basis: DiffBasis, additions: number, deletions: number, is_binary: boolean, open_count: number, addressed_count: number, total_count: number, };
+export type GitDiffFileSummary = { new_path: SafeRelativePath, old_path?: SafeRelativePath | null, change_kind: DiffChangeKind, media_type: MediaType, basis: DiffBasis, additions: number, deletions: number, is_binary: boolean, open_count: number, resolved_count: number, total_count: number, };

@@ -7,17 +7,15 @@ use std::time::Duration;
 
 use chrono::Utc;
 use feedback_domain::{
-    extract_text_quote, AnchorSelector, ArtifactContent, ArtifactTarget, BulkResolveRequest,
-    BulkResolveResponse, CreateFeedbackInput, CreateFeedbackRequest, DeleteFeedbackRequest,
-    DomainError, FeedbackCommand, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
-    HostEvent, ListFeedbackQuery, ListFeedbackResponse, MediaType, MessageKind,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolutionDisposition, ResolveFeedbackRequest,
-    SafeRelativePath, Sha256Hex, StateMachineConfig, StatusCounts, ThreadId, WorkspaceFileEntry,
-    AddressFeedbackRequest, DEFAULT_QUOTE_CONTEXT_CHARS,
+    extract_text_quote, AnchorSelector, ArtifactContent, ArtifactTarget, BlobRef,
+    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DomainError, FeedbackDetail,
+    FeedbackItem, FeedbackStatus, FeedbackSummary, GitDiffFileSummary, HostEvent,
+    ListFeedbackQuery, ListFeedbackResponse, MediaType, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, StatusCounts,
+    ThreadId, WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_store::{
-    BulkMutationDecision, DiskFeedbackStore, FeedbackStore, StoreConfig, DEFAULT_LOCK_TIMEOUT,
-    STORE_DIR_NAME,
+    BlobStore, DiskFeedbackStore, FeedbackStore, StoreConfig, DEFAULT_LOCK_TIMEOUT, STORE_DIR_NAME,
 };
 use ignore::WalkBuilder;
 use parking_lot::Mutex;
@@ -29,6 +27,7 @@ use crate::paths::{
     classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
     resolve_untrusted_workspace_path, url_encode,
 };
+use crate::providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
 use crate::reanchor::{AnchorReconciler, BaselineAnchorReconciler, CachedArtifactFile};
 use crate::watcher::{start_workspace_watcher, RecentWriteTracker, WatcherHandle};
 
@@ -40,7 +39,6 @@ const EVENT_BUS_CAPACITY: usize = 256;
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
     pub workspace_root: PathBuf,
-    pub allow_agent_resolve: bool,
     pub lock_timeout: Duration,
     pub watch_debounce: Duration,
 }
@@ -49,7 +47,6 @@ impl ServiceConfig {
     pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
         Self {
             workspace_root: workspace_root.into(),
-            allow_agent_resolve: false,
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
             watch_debounce: DEFAULT_WATCH_DEBOUNCE,
         }
@@ -73,20 +70,22 @@ pub struct DoctorReport {
     pub gitignore_present: bool,
     pub gitattributes_present: bool,
     pub active_threads: usize,
-    pub tombstones: usize,
     pub detached_threads: usize,
+    pub blob_count: usize,
     pub corrupt_files: Vec<String>,
     pub stale_tmp_files: Vec<String>,
     pub warnings: Vec<String>,
 }
 
-/// Layer 2 application facade coordinating persistence, path jailing, file discovery,
-/// live drift resolution, and event broadcasting.
+/// Layer 2 application facade coordinating persistence, blobs, path jailing, file discovery,
+/// Git diff / source-resolver providers, live drift resolution, and event broadcasting.
 pub struct FeedbackService {
     canonical_workspace_root: PathBuf,
     store: Arc<dyn FeedbackStore>,
+    blobs: Arc<dyn BlobStore>,
     reconciler: Arc<dyn AnchorReconciler>,
-    state_machine_config: StateMachineConfig,
+    git_provider: Arc<dyn GitProvider>,
+    source_resolver: Arc<dyn SourceResolver>,
     watch_debounce: Duration,
     events_tx: broadcast::Sender<HostEvent>,
     recent_writes: Arc<Mutex<RecentWriteTracker>>,
@@ -101,18 +100,18 @@ impl FeedbackService {
             ))
         })?;
 
-        let store: Arc<dyn FeedbackStore> = Arc::new(DiskFeedbackStore::with_lock_timeout(
+        let disk = Arc::new(DiskFeedbackStore::with_lock_timeout(
             &canonical_workspace_root,
             config.lock_timeout,
         ));
+        let store: Arc<dyn FeedbackStore> = disk.clone();
+        let blobs: Arc<dyn BlobStore> = disk;
 
         Ok(Self::with_components(
             canonical_workspace_root,
             store,
+            blobs,
             Arc::new(BaselineAnchorReconciler),
-            StateMachineConfig {
-                allow_agent_resolve: config.allow_agent_resolve,
-            },
             config.watch_debounce,
         ))
     }
@@ -120,16 +119,18 @@ impl FeedbackService {
     pub fn with_components(
         canonical_workspace_root: PathBuf,
         store: Arc<dyn FeedbackStore>,
+        blobs: Arc<dyn BlobStore>,
         reconciler: Arc<dyn AnchorReconciler>,
-        state_machine_config: StateMachineConfig,
         watch_debounce: Duration,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(EVENT_BUS_CAPACITY);
         Self {
             canonical_workspace_root,
             store,
+            blobs,
             reconciler,
-            state_machine_config,
+            git_provider: Arc::new(NoopGitProvider),
+            source_resolver: Arc::new(NoopSourceResolver),
             watch_debounce,
             events_tx,
             recent_writes: Arc::new(Mutex::new(RecentWriteTracker::default())),
@@ -139,6 +140,33 @@ impl FeedbackService {
     pub fn with_reconciler(mut self, reconciler: Arc<dyn AnchorReconciler>) -> Self {
         self.reconciler = reconciler;
         self
+    }
+
+    pub fn with_git_provider(mut self, git_provider: Arc<dyn GitProvider>) -> Self {
+        self.git_provider = git_provider;
+        self
+    }
+
+    pub fn with_source_resolver(mut self, source_resolver: Arc<dyn SourceResolver>) -> Self {
+        self.source_resolver = source_resolver;
+        self
+    }
+
+    pub fn with_blob_store(mut self, blobs: Arc<dyn BlobStore>) -> Self {
+        self.blobs = blobs;
+        self
+    }
+
+    pub fn set_reconciler(&mut self, reconciler: Arc<dyn AnchorReconciler>) {
+        self.reconciler = reconciler;
+    }
+
+    pub fn set_git_provider(&mut self, git_provider: Arc<dyn GitProvider>) {
+        self.git_provider = git_provider;
+    }
+
+    pub fn set_source_resolver(&mut self, source_resolver: Arc<dyn SourceResolver>) {
+        self.source_resolver = source_resolver;
     }
 
     pub fn workspace_root(&self) -> &Path {
@@ -158,8 +186,8 @@ impl FeedbackService {
         &self.store
     }
 
-    pub fn state_machine_config(&self) -> StateMachineConfig {
-        self.state_machine_config
+    pub fn supports_git_diff(&self) -> bool {
+        self.git_provider.is_enabled()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
@@ -206,8 +234,7 @@ impl FeedbackService {
                     .or_default();
                 match stored.item.status {
                     FeedbackStatus::Open => entry.0 += 1,
-                    FeedbackStatus::Addressed => entry.1 += 1,
-                    FeedbackStatus::NeedsClarification | FeedbackStatus::Resolved => {}
+                    FeedbackStatus::Resolved => entry.1 += 1,
                 }
                 entry.2 += 1;
             }
@@ -272,7 +299,7 @@ impl FeedbackService {
                 AppError::Internal(format!("failed to stat `{}`: {err}", safe_rel))
             })?;
 
-            let (open_count, addressed_count, total_count) = counts_by_path
+            let (open_count, resolved_count, total_count) = counts_by_path
                 .get(safe_rel.as_str())
                 .copied()
                 .unwrap_or((0, 0, 0));
@@ -282,7 +309,7 @@ impl FeedbackService {
                 media_type,
                 size_bytes: meta.len(),
                 open_count,
-                addressed_count,
+                resolved_count,
                 total_count,
             });
         }
@@ -291,7 +318,51 @@ impl FeedbackService {
         Ok(entries)
     }
 
-    /// Reads an artifact payload (`ArtifactContent::Text` or `ArtifactContent::Binary`).
+    /// Lists local Git diffs via the installed [`GitProvider`], annotated with thread counts.
+    pub fn list_diffs(
+        &self,
+        basis: Option<&DiffBasis>,
+    ) -> Result<Vec<GitDiffFileSummary>, AppError> {
+        let mut diffs = self
+            .git_provider
+            .list_diffs(&self.canonical_workspace_root, basis)?;
+        if diffs.is_empty() {
+            return Ok(diffs);
+        }
+
+        let threads = self.store.list()?;
+        let mut counts: HashMap<(String, DiffBasis), (u32, u32, u32)> = HashMap::new();
+        for stored in &threads {
+            if let ArtifactTarget::GitDiffEntry {
+                new_path, basis, ..
+            } = &stored.item.anchor.target
+            {
+                let entry = counts
+                    .entry((new_path.as_str().to_string(), basis.clone()))
+                    .or_default();
+                match stored.item.status {
+                    FeedbackStatus::Open => entry.0 += 1,
+                    FeedbackStatus::Resolved => entry.1 += 1,
+                }
+                entry.2 += 1;
+            }
+        }
+
+        for diff in &mut diffs {
+            if let Some((open, resolved, total)) = counts
+                .get(&(diff.new_path.as_str().to_string(), diff.basis.clone()))
+                .copied()
+            {
+                diff.open_count = open;
+                diff.resolved_count = resolved;
+                diff.total_count = total;
+            }
+        }
+
+        Ok(diffs)
+    }
+
+    /// Reads an artifact payload (`ArtifactContent::Text`, `Binary`, or `Diff`).
     pub fn read_artifact(&self, target: &ArtifactTarget) -> Result<ArtifactContent, AppError> {
         match target {
             ArtifactTarget::WorkspaceFile {
@@ -301,6 +372,9 @@ impl FeedbackService {
                 let bytes = read_workspace_bytes(&abs_path, path.as_str())?;
                 let sha256 = Sha256Hex::hash_bytes(&bytes);
                 let size_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                let git_head_oid = self
+                    .git_provider
+                    .head_oid(&self.canonical_workspace_root);
 
                 match media_type {
                     MediaType::Text | MediaType::Markdown => {
@@ -316,7 +390,7 @@ impl FeedbackService {
                             sha256,
                             size_bytes,
                             content,
-                            git_head_oid: None,
+                            git_head_oid,
                         })
                     }
                     MediaType::Pdf | MediaType::RasterImage | MediaType::Svg => {
@@ -327,7 +401,7 @@ impl FeedbackService {
                                 path: path.clone(),
                                 media_type: *media_type,
                                 sha256: Some(sha256.clone()),
-                                git_head_oid: None,
+                                git_head_oid,
                             },
                             media_type: *media_type,
                             sha256,
@@ -338,11 +412,12 @@ impl FeedbackService {
                     }
                 }
             }
-            ArtifactTarget::GitDiffEntry { .. } | ArtifactTarget::ExternalArtifact { .. } => {
-                Err(AppError::Unsupported(
-                    "GitDiffEntry and ExternalArtifact reading are not yet implemented".to_string(),
-                ))
-            }
+            ArtifactTarget::GitDiffEntry { .. } => self
+                .git_provider
+                .read_diff(&self.canonical_workspace_root, target),
+            ArtifactTarget::ExternalArtifact { .. } => Err(AppError::Unsupported(
+                "ExternalArtifact raw content cannot be read from workspace disk".to_string(),
+            )),
         }
     }
 
@@ -388,20 +463,42 @@ impl FeedbackService {
         self.read_raw_workspace_file(&safe_rel)
     }
 
-    /// Creates a new feedback thread, auto-populating `WorkspaceFile.sha256` and empty
-    /// `TextQuote`s for `TextRange` / `MarkdownBlock` selectors before domain validation.
+    /// Validates and stores a content-addressed PNG blob (`.agent-feedback/blobs/<sha256>.png`).
+    pub fn upload_blob(&self, png_bytes: &[u8]) -> Result<BlobRef, AppError> {
+        self.blobs.write_png_blob(png_bytes).map_err(AppError::from)
+    }
+
+    /// Reads raw PNG bytes for a stored content-addressed blob.
+    pub fn get_blob(&self, sha256: &Sha256Hex) -> Result<Vec<u8>, AppError> {
+        self.blobs.get_blob(sha256).map_err(AppError::from)
+    }
+
+    /// Prunes unreferenced PNG blobs from `.agent-feedback/blobs/`.
+    pub fn gc_blobs(&self) -> Result<u32, AppError> {
+        self.blobs
+            .gc_unreferenced_blobs()
+            .map_err(AppError::from)
+    }
+
+    /// Creates a new `open` feedback thread, auto-populating `WorkspaceFile.sha256`,
+    /// empty `TextQuote`s, and `SourceHint`s before domain validation.
     pub fn create_feedback(&self, mut req: CreateFeedbackRequest) -> Result<FeedbackDetail, AppError> {
         if let ArtifactTarget::WorkspaceFile {
             path,
             media_type,
             sha256,
-            ..
+            git_head_oid,
         } = &mut req.anchor.target
         {
             let abs_path = self.resolve_jailed_path(path)?;
             let bytes = read_workspace_bytes(&abs_path, path.as_str())?;
             if sha256.is_none() {
                 *sha256 = Some(Sha256Hex::hash_bytes(&bytes));
+            }
+            if git_head_oid.is_none() {
+                *git_head_oid = self
+                    .git_provider
+                    .head_oid(&self.canonical_workspace_root);
             }
 
             let needs_quote = match &req.anchor.selector {
@@ -439,18 +536,17 @@ impl FeedbackService {
 
         req.anchor.validate()?;
 
+        if req.source_hints.is_empty() {
+            req.source_hints = self
+                .source_resolver
+                .resolve_hints(&self.canonical_workspace_root, &req.anchor);
+        }
+
         let item = FeedbackItem::create(
-            CreateFeedbackInput {
-                id: None,
-                message_id: None,
-                author: req.author,
-                body: req.body,
-                severity: req.severity,
-                tags: req.tags,
-                anchor: req.anchor,
-                source_hints: req.source_hints,
-                initial_status: req.initial_status,
-            },
+            req.anchor,
+            req.body,
+            req.author,
+            req.source_hints,
             Utc::now(),
         )?;
 
@@ -459,7 +555,7 @@ impl FeedbackService {
         Ok(self.build_detail(saved.item, saved.etag))
     }
 
-    /// Queries non-deleted feedback threads, returning status counts (scoped by `query.path`
+    /// Queries persisted feedback threads, returning status counts (scoped by `query.path`
     /// before status filtering), sorted by `(updated_at DESC, id ASC)`.
     pub fn list_feedback(&self, query: &ListFeedbackQuery) -> Result<ListFeedbackResponse, AppError> {
         let all = self.store.list()?;
@@ -495,16 +591,6 @@ impl FeedbackService {
                 }
                 if let Some(kind) = query.kind {
                     if item.anchor.selector.kind() != kind {
-                        return false;
-                    }
-                }
-                if let Some(sev) = query.severity {
-                    if item.severity != Some(sev) {
-                        return false;
-                    }
-                }
-                if let Some(tag) = query.tag.as_deref().filter(|t| !t.is_empty()) {
-                    if !item.tags.contains(tag) {
                         return false;
                     }
                 }
@@ -562,60 +648,14 @@ impl FeedbackService {
     ) -> Result<FeedbackDetail, AppError> {
         let id = self.store.resolve_id(id_or_prefix)?;
         let expected_etag = req.expected_etag.clone();
-        let command = if req.needs_clarification {
-            FeedbackCommand::RequestClarification {
-                message_id: None,
-                author: req.author,
-                question: req.body,
-            }
-        } else {
-            FeedbackCommand::Reply {
-                message_id: None,
-                author: req.author,
-                body: req.body,
-            }
-        };
 
         let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
             let now = Utc::now().max(item.updated_at);
-            item.apply(command.clone(), now, self.state_machine_config)?;
+            item.reply(req.body.clone(), req.author, now)?;
             Ok(())
         })?;
 
         self.record_and_broadcast(id, Some(saved.etag.clone()), "replied");
-        Ok(self.build_detail(saved.item, saved.etag))
-    }
-
-    pub fn address_feedback(
-        &self,
-        id_or_prefix: &str,
-        req: AddressFeedbackRequest,
-    ) -> Result<FeedbackDetail, AppError> {
-        let id = self.store.resolve_id(id_or_prefix)?;
-        let expected_etag = req.expected_etag.clone();
-
-        let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
-            let artifact_sha256 = match &req.artifact_sha256 {
-                Some(sha) => Some(sha.clone()),
-                None => self.current_workspace_target_sha256(&item.anchor.target),
-            };
-            let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Address {
-                    message_id: None,
-                    author: req.author.clone(),
-                    summary: req.summary.clone(),
-                    commit_oid: req.commit_oid.clone(),
-                    artifact_sha256,
-                    files_touched: req.files_touched.clone(),
-                },
-                now,
-                self.state_machine_config,
-            )?;
-            Ok(())
-        })?;
-
-        self.record_and_broadcast(id, Some(saved.etag.clone()), "addressed");
         Ok(self.build_detail(saved.item, saved.etag))
     }
 
@@ -629,90 +669,12 @@ impl FeedbackService {
 
         let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
             let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Resolve {
-                    message_id: None,
-                    author: req.author.clone(),
-                    disposition: req.disposition,
-                    note: req.note.clone(),
-                },
-                now,
-                self.state_machine_config,
-            )?;
+            item.resolve(req.reply.clone(), req.author, now)?;
             Ok(())
         })?;
 
         self.record_and_broadcast(id, Some(saved.etag.clone()), "resolved");
         Ok(self.build_detail(saved.item, saved.etag))
-    }
-
-    pub fn bulk_resolve_feedback(
-        &self,
-        req: BulkResolveRequest,
-    ) -> Result<BulkResolveResponse, AppError> {
-        req.author.validate()?;
-        if req.author.is_agent() && !self.state_machine_config.allow_agent_resolve {
-            return Err(DomainError::UnauthorizedActor {
-                action: "resolve".to_string(),
-                actor: req.author.actor_label(),
-                reason: "agents cannot resolve feedback unless --allow-agent-resolve is enabled"
-                    .to_string(),
-            }
-            .into());
-        }
-
-        let target_status = req.status.unwrap_or(FeedbackStatus::Addressed);
-        let disposition = req.disposition.unwrap_or(ResolutionDisposition::Fixed);
-
-        let candidate_ids: Vec<ThreadId> = match req.thread_ids {
-            Some(ids) => ids,
-            None => self
-                .store
-                .list()?
-                .into_iter()
-                .filter(|stored| stored.item.status == target_status)
-                .map(|stored| stored.item.id)
-                .collect(),
-        };
-
-        let outcome = self.store.bulk_mutate(&candidate_ids, &mut |item| {
-            if item.deleted_at.is_some() || item.status != target_status {
-                return Ok(BulkMutationDecision::Skip);
-            }
-            let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Resolve {
-                    message_id: None,
-                    author: req.author.clone(),
-                    disposition,
-                    note: req.note.clone(),
-                },
-                now,
-                self.state_machine_config,
-            )?;
-            Ok(BulkMutationDecision::Persist)
-        })?;
-
-        let mut resolved_ids = Vec::with_capacity(outcome.updated.len());
-        {
-            let mut tracker = self.recent_writes.lock();
-            for saved in &outcome.updated {
-                tracker.record(saved.item.id, saved.etag.clone());
-                resolved_ids.push(saved.item.id);
-            }
-        }
-        if !resolved_ids.is_empty() {
-            let _ = self.events_tx.send(HostEvent::StoreUpdated {
-                thread_id: None,
-                etag: None,
-                action: Some("bulk_resolved".to_string()),
-            });
-        }
-
-        Ok(BulkResolveResponse {
-            resolved_count: u32::try_from(resolved_ids.len()).unwrap_or(u32::MAX),
-            resolved_ids,
-        })
     }
 
     pub fn reopen_feedback(
@@ -725,15 +687,7 @@ impl FeedbackService {
 
         let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
             let now = Utc::now().max(item.updated_at);
-            item.apply(
-                FeedbackCommand::Reopen {
-                    message_id: None,
-                    author: req.author.clone(),
-                    reason: req.reason.clone(),
-                },
-                now,
-                self.state_machine_config,
-            )?;
+            item.reopen(req.reply.clone(), req.author, now)?;
             Ok(())
         })?;
 
@@ -747,16 +701,18 @@ impl FeedbackService {
         req: DeleteFeedbackRequest,
     ) -> Result<(), AppError> {
         let id = self.store.resolve_id(id_or_prefix)?;
-        let stored = self.store.get(id)?;
-        let now = Utc::now().max(stored.item.updated_at);
-        let deleted = self
-            .store
-            .soft_delete(id, req.expected_etag.as_ref(), now)
+        self.store
+            .delete(id, req.expected_etag.as_ref())
             .map_err(|err| {
                 AppError::from_store(err, |item, etag| self.build_detail(item, etag))
             })?;
 
-        self.record_and_broadcast(id, Some(deleted.etag), "deleted");
+        self.recent_writes.lock().record_delete(id);
+        let _ = self.events_tx.send(HostEvent::StoreUpdated {
+            thread_id: Some(id),
+            etag: None,
+            action: Some("deleted".to_string()),
+        });
         Ok(())
     }
 
@@ -841,7 +797,6 @@ impl FeedbackService {
         let gitattributes_present = layout.gitattributes_path().is_file();
 
         let mut active_threads = 0usize;
-        let mut tombstones = 0usize;
         let mut detached_threads = 0usize;
         let mut corrupt_files = Vec::new();
         let mut stale_tmp_files = Vec::new();
@@ -871,21 +826,17 @@ impl FeedbackService {
                     .filter(|item| item.validate().is_ok())
                 {
                     Some(item) => {
-                        if item.deleted_at.is_some() {
-                            tombstones += 1;
-                        } else {
-                            active_threads += 1;
-                            if let Some(res) = self.reconciler.resolve(
-                                &self.canonical_workspace_root,
-                                &item,
-                                &mut file_cache,
+                        active_threads += 1;
+                        if let Some(res) = self.reconciler.resolve(
+                            &self.canonical_workspace_root,
+                            &item,
+                            &mut file_cache,
+                        ) {
+                            if matches!(
+                                res.status,
+                                feedback_domain::AnchorDriftStatus::Detached
                             ) {
-                                if matches!(
-                                    res.status,
-                                    feedback_domain::AnchorDriftStatus::Detached
-                                ) {
-                                    detached_threads += 1;
-                                }
+                                detached_threads += 1;
                             }
                         }
                     }
@@ -894,8 +845,23 @@ impl FeedbackService {
             }
         }
 
+        let blob_count = fs::read_dir(layout.blobs_dir())
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(".png") && !name.starts_with('.'))
+            })
+            .count();
+
         if store_initialized && (!gitignore_present || !gitattributes_present) {
-            warnings.push("store metadata files (.gitignore/.gitattributes) are incomplete".to_string());
+            warnings.push(
+                "store metadata files (.gitignore/.gitattributes) are incomplete".to_string(),
+            );
         }
         if !corrupt_files.is_empty() {
             warnings.push(format!(
@@ -917,8 +883,8 @@ impl FeedbackService {
             gitignore_present,
             gitattributes_present,
             active_threads,
-            tombstones,
             detached_threads,
+            blob_count,
             corrupt_files,
             stale_tmp_files,
             warnings,
@@ -946,15 +912,6 @@ impl FeedbackService {
             etag,
             resolution,
         }
-    }
-
-    fn current_workspace_target_sha256(&self, target: &ArtifactTarget) -> Option<Sha256Hex> {
-        let ArtifactTarget::WorkspaceFile { path, .. } = target else {
-            return None;
-        };
-        let abs = self.resolve_jailed_path(path).ok()?;
-        let bytes = fs::read(abs).ok()?;
-        Some(Sha256Hex::hash_bytes(&bytes))
     }
 
     fn record_and_broadcast(&self, thread_id: ThreadId, etag: Option<Sha256Hex>, action: &str) {
@@ -1026,28 +983,9 @@ fn thread_matches_search(item: &FeedbackItem, needle_lower: &str) -> bool {
         }
     }
 
-    if item
-        .tags
+    item.comments
         .iter()
-        .any(|tag| tag.to_lowercase().contains(needle_lower))
-    {
-        return true;
-    }
-
-    item.messages.iter().any(|msg| match &msg.kind {
-        MessageKind::Comment { body } => body.to_lowercase().contains(needle_lower),
-        MessageKind::ClarificationRequested { question } => {
-            question.to_lowercase().contains(needle_lower)
-        }
-        MessageKind::Addressed { info } => info.summary.to_lowercase().contains(needle_lower),
-        MessageKind::Resolved { info } => info
-            .note
-            .as_deref()
-            .is_some_and(|note| note.to_lowercase().contains(needle_lower)),
-        MessageKind::Reopened { reason } => reason
-            .as_deref()
-            .is_some_and(|r| r.to_lowercase().contains(needle_lower)),
-    })
+        .any(|msg| msg.body.to_lowercase().contains(needle_lower))
 }
 
 fn path_to_posix(rel: &Path) -> Option<String> {

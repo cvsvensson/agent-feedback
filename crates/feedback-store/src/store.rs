@@ -4,7 +4,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use feedback_domain::{
     resolve_short_id, DomainError, FeedbackItem, Sha256Hex, ThreadId, CURRENT_SCHEMA_VERSION,
 };
@@ -25,22 +24,7 @@ pub struct StoredThread {
     pub etag: Sha256Hex,
 }
 
-/// Control decision returned by [`FeedbackStore::bulk_mutate`] callbacks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BulkMutationDecision {
-    /// Persist the mutated `FeedbackItem` back to disk atomically.
-    Persist,
-    /// Leave the thread untouched on disk.
-    Skip,
-}
-
-/// Summary of threads modified during a [`FeedbackStore::bulk_mutate`] call.
-#[derive(Debug, Clone, Default)]
-pub struct BulkMutationOutcome {
-    pub updated: Vec<StoredThread>,
-}
-
-/// Layer 1 abstraction over per-thread feedback persistence (`DESIGN.md §4.1–4.2`).
+/// Layer 1 abstraction over per-thread feedback persistence (`DESIGN.md §4.1`).
 pub trait FeedbackStore: Send + Sync {
     fn layout(&self) -> &StoreLayout;
     fn ensure_initialized(&self) -> Result<StoreConfig, StoreError>;
@@ -50,17 +34,11 @@ pub trait FeedbackStore: Send + Sync {
     /// Resolves a full UUID or unambiguous `>= 6`-character hex prefix against active threads.
     fn resolve_id(&self, id_or_prefix: &str) -> Result<ThreadId, StoreError>;
 
-    /// Reads an active (non-deleted) thread by exact ID.
+    /// Reads a thread by exact ID.
     fn get(&self, id: ThreadId) -> Result<StoredThread, StoreError>;
 
-    /// Reads a thread by exact ID even if soft-deleted (`deleted_at.is_some()`).
-    fn get_including_tombstone(&self, id: ThreadId) -> Result<Option<StoredThread>, StoreError>;
-
-    /// Lists all active (non-deleted) threads on disk.
+    /// Lists all persisted threads on disk.
     fn list(&self) -> Result<Vec<StoredThread>, StoreError>;
-
-    /// Lists all persisted threads including soft-deleted tombstones (for `import` & `doctor`).
-    fn list_all_including_tombstones(&self) -> Result<Vec<StoredThread>, StoreError>;
 
     /// Validates and persists a brand-new thread file under its exclusive advisory lock.
     fn create(&self, item: FeedbackItem) -> Result<StoredThread, StoreError>;
@@ -73,22 +51,10 @@ pub trait FeedbackStore: Send + Sync {
         mutate: &mut dyn FnMut(&mut FeedbackItem) -> Result<(), StoreError>,
     ) -> Result<StoredThread, StoreError>;
 
-    /// Soft-deletes a thread (`deleted_at = Some(now)`), preserving its tombstone on disk.
-    fn soft_delete(
-        &self,
-        id: ThreadId,
-        expected_etag: Option<&Sha256Hex>,
-        now: DateTime<Utc>,
-    ) -> Result<StoredThread, StoreError>;
+    /// Physically deletes `<uuid>.json` from disk under exclusive lock with optional `expected_etag` check.
+    fn delete(&self, id: ThreadId, expected_etag: Option<&Sha256Hex>) -> Result<(), StoreError>;
 
-    /// Acquires locks in ascending `ThreadId` order and mutates matching threads atomically per file.
-    fn bulk_mutate(
-        &self,
-        ids: &[ThreadId],
-        mutate: &mut dyn FnMut(&mut FeedbackItem) -> Result<BulkMutationDecision, StoreError>,
-    ) -> Result<BulkMutationOutcome, StoreError>;
-
-    /// Resolves `id_or_prefix` and loads the active thread.
+    /// Resolves `id_or_prefix` and loads the thread.
     fn get_by_ref(&self, id_or_prefix: &str) -> Result<StoredThread, StoreError> {
         let id = self.resolve_id(id_or_prefix)?;
         self.get(id)
@@ -157,7 +123,7 @@ impl DiskFeedbackStore {
         fs::create_dir_all(&threads_dir)
             .map_err(|err| StoreError::io("create directory", &threads_dir, err))?;
 
-        let (tmp_path, mut tmp_file) = create_unique_temp_file(&threads_dir, item.id)?;
+        let (tmp_path, mut tmp_file) = create_unique_temp_file(&threads_dir, &item.id.to_string())?;
         if let Err(err) = tmp_file.write_all(json.as_bytes()) {
             drop(tmp_file);
             let _ = fs::remove_file(&tmp_path);
@@ -237,24 +203,11 @@ impl DiskFeedbackStore {
         Ok(locks)
     }
 
-    fn with_thread_lock<F, R>(&self, id: ThreadId, f: F) -> Result<R, StoreError>
+    pub(crate) fn with_thread_lock<F, R>(&self, id: ThreadId, f: F) -> Result<R, StoreError>
     where
         F: FnOnce() -> Result<R, StoreError>,
     {
         let mut locks = self.open_sorted_locks(&[id])?;
-        let deadline = Instant::now() + self.lock_timeout;
-        let mut callback = Some(f);
-        with_sorted_locks_rec(&mut locks, self.lock_timeout, deadline, &mut callback)
-    }
-
-    fn with_sorted_thread_locks<F, R>(&self, ids: &[ThreadId], f: F) -> Result<R, StoreError>
-    where
-        F: FnOnce() -> Result<R, StoreError>,
-    {
-        if ids.is_empty() {
-            return f();
-        }
-        let mut locks = self.open_sorted_locks(ids)?;
         let deadline = Instant::now() + self.lock_timeout;
         let mut callback = Some(f);
         with_sorted_locks_rec(&mut locks, self.lock_timeout, deadline, &mut callback)
@@ -280,16 +233,16 @@ impl FeedbackStore for DiskFeedbackStore {
 
     fn resolve_id(&self, id_or_prefix: &str) -> Result<ThreadId, StoreError> {
         let trimmed = id_or_prefix.trim();
-        let active_threads = self.list()?;
-        let ids = active_threads.into_iter().map(|t| t.item.id);
+        let threads = self.list()?;
+        let ids = threads.into_iter().map(|t| t.item.id);
         Ok(resolve_short_id(trimmed, ids)?)
     }
 
     fn get(&self, id: ThreadId) -> Result<StoredThread, StoreError> {
         let path = self.layout.thread_path(id);
         match self.read_thread_file(&path)? {
-            Some(stored) if stored.item.deleted_at.is_none() => Ok(stored),
-            _ => Err(DomainError::NotFound {
+            Some(stored) => Ok(stored),
+            None => Err(DomainError::NotFound {
                 entity: "thread".to_string(),
                 id: id.to_string(),
             }
@@ -297,20 +250,7 @@ impl FeedbackStore for DiskFeedbackStore {
         }
     }
 
-    fn get_including_tombstone(&self, id: ThreadId) -> Result<Option<StoredThread>, StoreError> {
-        let path = self.layout.thread_path(id);
-        self.read_thread_file(&path)
-    }
-
     fn list(&self) -> Result<Vec<StoredThread>, StoreError> {
-        let all = self.list_all_including_tombstones()?;
-        Ok(all
-            .into_iter()
-            .filter(|t| t.item.deleted_at.is_none())
-            .collect())
-    }
-
-    fn list_all_including_tombstones(&self) -> Result<Vec<StoredThread>, StoreError> {
         let paths = self.scan_thread_paths()?;
         let mut out = Vec::with_capacity(paths.len());
         for (_, path) in paths {
@@ -357,14 +297,6 @@ impl FeedbackStore for DiskFeedbackStore {
                 .into());
             };
 
-            if stored.item.deleted_at.is_some() {
-                return Err(DomainError::NotFound {
-                    entity: "thread".to_string(),
-                    id: id.to_string(),
-                }
-                .into());
-            }
-
             if let Some(expected) = expected_etag {
                 if &stored.etag != expected {
                     return Err(StoreError::EtagConflict {
@@ -381,51 +313,31 @@ impl FeedbackStore for DiskFeedbackStore {
         })
     }
 
-    fn soft_delete(
-        &self,
-        id: ThreadId,
-        expected_etag: Option<&Sha256Hex>,
-        now: DateTime<Utc>,
-    ) -> Result<StoredThread, StoreError> {
-        self.mutate_thread(id, expected_etag, &mut |item| {
-            item.soft_delete(now)?;
-            Ok(())
-        })
-    }
-
-    fn bulk_mutate(
-        &self,
-        ids: &[ThreadId],
-        mutate: &mut dyn FnMut(&mut FeedbackItem) -> Result<BulkMutationDecision, StoreError>,
-    ) -> Result<BulkMutationOutcome, StoreError> {
-        if ids.is_empty() {
-            return Ok(BulkMutationOutcome::default());
-        }
+    fn delete(&self, id: ThreadId, expected_etag: Option<&Sha256Hex>) -> Result<(), StoreError> {
         self.ensure_initialized()?;
+        let path = self.layout.thread_path(id);
 
-        let sorted_ids: Vec<ThreadId> = ids
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-
-        self.with_sorted_thread_locks(&sorted_ids, || {
-            let mut outcome = BulkMutationOutcome::default();
-            for id in &sorted_ids {
-                let path = self.layout.thread_path(*id);
-                let Some(mut stored) = self.read_thread_file(&path)? else {
-                    continue;
-                };
-                if stored.item.deleted_at.is_some() {
-                    continue;
+        self.with_thread_lock(id, || {
+            let Some(stored) = self.read_thread_file(&path)? else {
+                return Err(DomainError::NotFound {
+                    entity: "thread".to_string(),
+                    id: id.to_string(),
                 }
-                if mutate(&mut stored.item)? == BulkMutationDecision::Persist {
-                    let saved = self.write_thread_atomic(&stored.item)?;
-                    outcome.updated.push(saved);
+                .into());
+            };
+
+            if let Some(expected) = expected_etag {
+                if &stored.etag != expected {
+                    return Err(StoreError::EtagConflict {
+                        thread_id: id,
+                        expected_etag: expected.clone(),
+                        actual_etag: stored.etag,
+                        current_item: Box::new(stored.item),
+                    });
                 }
             }
-            Ok(outcome)
+
+            remove_with_retry(&path)
         })
     }
 }
@@ -449,7 +361,7 @@ where
     let Some(((_id, lock_path, rw_lock), rest)) = locks.split_first_mut() else {
         let f = callback
             .take()
-            .expect("bulk lock continuation invoked exactly once");
+            .expect("lock continuation invoked exactly once");
         return f();
     };
 
@@ -480,11 +392,14 @@ where
     }
 }
 
-fn create_unique_temp_file(threads_dir: &Path, id: ThreadId) -> Result<(PathBuf, File), StoreError> {
+pub(crate) fn create_unique_temp_file(
+    dir: &Path,
+    stem: &str,
+) -> Result<(PathBuf, File), StoreError> {
     for _ in 0..32 {
         let suffix: u64 = rand::random();
-        let tmp_name = format!(".{id}.json.{suffix:016x}.tmp");
-        let tmp_path = threads_dir.join(tmp_name);
+        let tmp_name = format!(".{stem}.{suffix:016x}.tmp");
+        let tmp_path = dir.join(tmp_name);
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -497,7 +412,7 @@ fn create_unique_temp_file(threads_dir: &Path, id: ThreadId) -> Result<(PathBuf,
     }
     Err(StoreError::io(
         "create temp file",
-        threads_dir,
+        dir,
         io::Error::new(
             io::ErrorKind::AlreadyExists,
             "exhausted temp file suffix attempts",
@@ -505,11 +420,11 @@ fn create_unique_temp_file(threads_dir: &Path, id: ThreadId) -> Result<(PathBuf,
     ))
 }
 
-fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), StoreError> {
+pub(crate) fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), StoreError> {
     for (attempt, base_ms) in RENAME_BASE_DELAYS_MS.iter().enumerate() {
         match fs::rename(src, dst) {
             Ok(()) => return Ok(()),
-            Err(err) if attempt + 1 < RENAME_MAX_ATTEMPTS && is_transient_rename_error(&err) => {
+            Err(err) if attempt + 1 < RENAME_MAX_ATTEMPTS && is_transient_fs_error(&err) => {
                 let jitter_ms = rand::random_range(0..=10);
                 let delay_ms = (*base_ms + jitter_ms).min(80);
                 std::thread::sleep(Duration::from_millis(delay_ms));
@@ -520,7 +435,23 @@ fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), StoreError> {
     unreachable!("loop returns on final attempt")
 }
 
-fn is_transient_rename_error(err: &io::Error) -> bool {
+fn remove_with_retry(path: &Path) -> Result<(), StoreError> {
+    for (attempt, base_ms) in RENAME_BASE_DELAYS_MS.iter().enumerate() {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if attempt + 1 < RENAME_MAX_ATTEMPTS && is_transient_fs_error(&err) => {
+                let jitter_ms = rand::random_range(0..=10);
+                let delay_ms = (*base_ms + jitter_ms).min(80);
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+            Err(err) => return Err(StoreError::io("remove", path, err)),
+        }
+    }
+    unreachable!("loop returns on final attempt")
+}
+
+fn is_transient_fs_error(err: &io::Error) -> bool {
     if err.kind() == io::ErrorKind::PermissionDenied {
         return true;
     }

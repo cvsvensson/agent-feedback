@@ -1,4 +1,3 @@
-use crate::item::FeedbackStatus;
 use crate::primitives::{Sha256Hex, ThreadId};
 use thiserror::Error;
 
@@ -53,21 +52,6 @@ pub enum DomainError {
         expected: Sha256Hex,
         actual: Sha256Hex,
     },
-
-    #[error("invalid state transition from `{from:?}` via `{action}` by {actor}: {reason}")]
-    InvalidStateTransition {
-        from: FeedbackStatus,
-        action: String,
-        actor: String,
-        reason: String,
-    },
-
-    #[error("unauthorized actor {actor} for `{action}`: {reason}")]
-    UnauthorizedActor {
-        action: String,
-        actor: String,
-        reason: String,
-    },
 }
 
 impl DomainError {
@@ -83,13 +67,11 @@ impl DomainError {
     /// - `2`: Validation / usage error
     /// - `3`: Not found / ambiguous short ID
     /// - `4`: ETag optimistic concurrency conflict
-    /// - `5`: Invalid state transition / unauthorized actor
     pub const fn exit_code(&self) -> u8 {
         match self {
             Self::Validation(_) | Self::ShortIdTooShort { .. } => 2,
             Self::NotFound { .. } | Self::ShortIdAmbiguous { .. } => 3,
             Self::EtagConflict { .. } => 4,
-            Self::InvalidStateTransition { .. } | Self::UnauthorizedActor { .. } => 5,
         }
     }
 
@@ -100,8 +82,6 @@ impl DomainError {
             Self::NotFound { .. } => "not_found",
             Self::ShortIdAmbiguous { .. } => "short_id_ambiguous",
             Self::EtagConflict { .. } => "etag_conflict",
-            Self::InvalidStateTransition { .. } => "invalid_state_transition",
-            Self::UnauthorizedActor { .. } => "unauthorized_actor",
         }
     }
 }

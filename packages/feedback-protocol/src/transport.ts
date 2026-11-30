@@ -1,15 +1,11 @@
 import type {
-  AddressFeedbackRequest,
   ArtifactContent,
   ArtifactTarget,
   BlobRef,
-  BulkResolveRequest,
-  BulkResolveResponse,
   CreateFeedbackRequest,
   DeleteFeedbackRequest,
   DiffBasis,
   FeedbackDetail,
-  FeedbackPatchBundle,
   GitDiffFileSummary,
   HostEvent,
   ListFeedbackQuery,
@@ -29,7 +25,6 @@ export type TransportErrorCode =
   | "not_found"
   | "short_id_ambiguous"
   | "etag_conflict"
-  | "invalid_state_transition"
   | "unauthorized_actor"
   | "lock_timeout"
   | "network_error"
@@ -57,7 +52,6 @@ export class TransportError extends Error {
 export interface TransportCapabilities {
   supportsGitDiff: boolean;
   supportsBlobUpload: boolean;
-  supportsOfflinePatchExport: boolean;
   supportsResolve: boolean;
   supportsRefresh: boolean;
   isReadOnly: boolean;
@@ -77,9 +71,14 @@ export interface ReadArtifactOptions {
   diffView?: "unified" | "split";
 }
 
+export interface ArtifactBytes {
+  bytes: Uint8Array;
+  mimeType: string;
+}
+
 export interface UploadBlobMeta {
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
   mediaType?: string;
 }
 
@@ -90,13 +89,12 @@ export interface RefreshFeedbackInput {
 
 /**
  * Host-agnostic communication contract implemented by:
- * - `HttpWsTransport` (`agent-feedback open`)
- * - `VsCodeWebviewTransport` (`vscode-extension`)
- * - `BundleOfflineTransport` (portable standalone `.html` bundle)
+ * - `HttpWsTransport` (`agent-feedback open` / `serve --http`)
+ * - `VsCodeWebviewTransport` (`vscode-extension` via `--stdio-rpc`)
  * - `MockMemoryTransport` (in-memory test harness)
  */
 export interface FeedbackTransport {
-  readonly kind: "http" | "vscode" | "bundle" | "mock" | string;
+  readonly kind: "http" | "vscode" | "mock" | string;
   readonly capabilities: TransportCapabilities;
 
   // Artifact discovery & reading
@@ -108,12 +106,14 @@ export interface FeedbackTransport {
     target: ArtifactTarget,
     options?: ReadArtifactOptions
   ): Promise<ArtifactContent>;
+  readArtifactBytes?(target: ArtifactTarget): Promise<ArtifactBytes>;
 
   // Content-addressed visual crops & asset blobs
   blobUrl(sha256: Sha256Hex): string;
-  uploadBlob?(pngBytes: Uint8Array, meta: UploadBlobMeta): Promise<BlobRef>;
+  uploadBlob(pngBytes: Uint8Array, meta?: UploadBlobMeta): Promise<BlobRef>;
+  readBlobBytes?(sha256: Sha256Hex): Promise<Uint8Array>;
 
-  // Feedback queries & mutations (optimistic concurrency via `expected_etag`)
+  // Feedback queries & mutations (2-state open | resolved, optimistic concurrency via `expected_etag`)
   listFeedback(query?: ListFeedbackQuery): Promise<ListFeedbackResponse>;
   getFeedback(id: ThreadId | string): Promise<FeedbackDetail>;
   createFeedback(input: CreateFeedbackRequest): Promise<FeedbackDetail>;
@@ -121,18 +121,13 @@ export interface FeedbackTransport {
     id: ThreadId,
     input: ReplyFeedbackRequest
   ): Promise<FeedbackDetail>;
-  addressFeedback(
-    id: ThreadId,
-    input: AddressFeedbackRequest
-  ): Promise<FeedbackDetail>;
   resolveFeedback(
     id: ThreadId,
-    input: ResolveFeedbackRequest
+    input?: ResolveFeedbackRequest
   ): Promise<FeedbackDetail>;
-  bulkResolveFeedback(input: BulkResolveRequest): Promise<BulkResolveResponse>;
   reopenFeedback(
     id: ThreadId,
-    input: ReopenFeedbackRequest
+    input?: ReopenFeedbackRequest
   ): Promise<FeedbackDetail>;
   deleteFeedback(
     id: ThreadId,
@@ -142,7 +137,4 @@ export interface FeedbackTransport {
 
   // Live host synchronization
   subscribe(listener: (event: HostEvent) => void): Unsubscribe;
-
-  // Offline collaborator delta export (standalone `.html` bundles)
-  exportPatchBundle?(): Promise<FeedbackPatchBundle>;
 }

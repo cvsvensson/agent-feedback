@@ -3,6 +3,6 @@ import type { MediaType } from "./MediaType.js";
 import type { SafeRelativePath } from "./SafeRelativePath.js";
 
 /**
- * Workspace file tree entry returned to Browser Studio and VS Code sidebar.
+ * Workspace file entry returned to single-file viewer / editor integrations.
  */
-export type WorkspaceFileEntry = { path: SafeRelativePath, media_type: MediaType, size_bytes: number, open_count: number, addressed_count: number, total_count: number, };
+export type WorkspaceFileEntry = { path: SafeRelativePath, media_type: MediaType, size_bytes: number, open_count: number, resolved_count: number, total_count: number, };

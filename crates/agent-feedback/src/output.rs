@@ -3,8 +3,8 @@ use std::path::Path;
 
 use feedback_app::{DoctorReport, InitReport};
 use feedback_domain::{
-    AnchorDriftStatus, AnchorSelector, BulkResolveResponse, FeedbackDetail, FeedbackStatus,
-    ListFeedbackResponse, MessageKind, ResolutionDisposition, SelectorKind, Severity,
+    AnchorDriftStatus, AnchorSelector, FeedbackDetail, FeedbackStatus, ListFeedbackResponse,
+    SelectorKind,
 };
 use serde::Serialize;
 
@@ -36,6 +36,11 @@ pub struct RefreshOutput<'a> {
     pub path: Option<&'a str>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct GcOutput {
+    pub removed_blobs: u32,
+}
+
 pub fn print_json<T: Serialize>(value: &T) -> Result<(), CliError> {
     let stdout = io::stdout();
     let mut handle = stdout.lock();
@@ -61,7 +66,7 @@ pub fn print_server_start(
     if quiet {
         writeln!(handle, "{}", info.url)
     } else {
-        writeln!(handle, "Studio URL: {}", info.url)
+        writeln!(handle, "Viewer URL: {}", info.url)
             .and_then(|()| writeln!(handle, "Workspace:  {}", info.workspace_root.display()))
             .and_then(|()| {
                 if let Some(target) = info.initial_target {
@@ -84,11 +89,9 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
     }
 
     println!(
-        "Threads: {} total (open: {}, needs_clarification: {}, addressed: {}, resolved: {}) — showing {} of {}",
+        "Threads: {} total (open: {}, resolved: {}) — showing {} of {}",
         resp.counts.total,
         resp.counts.open,
-        resp.counts.needs_clarification,
-        resp.counts.addressed,
         resp.counts.resolved,
         resp.items.len(),
         resp.total_matched
@@ -101,18 +104,14 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
 
     for item in &resp.items {
         let status = status_label(item.status);
-        let sev = item.severity.map(severity_label).unwrap_or("-");
-        let quote_suffix = item
-            .quote_excerpt
-            .as_deref()
-            .map(single_line_excerpt)
-            .filter(|q| !q.is_empty())
-            .map(|q| format!(" — {q}"))
-            .unwrap_or_default();
-
+        let comment = single_line_excerpt(&item.first_comment);
         println!(
-            "[{}] [{status:<19}] [{sev:<8}] {}{}",
-            item.short_id, item.target_summary, quote_suffix
+            "[{}] [{status:<8}] {} ({} comment{}) — {}",
+            item.short_id,
+            item.target_summary,
+            item.comment_count,
+            if item.comment_count == 1 { "" } else { "s" },
+            comment
         );
     }
     Ok(())
@@ -130,19 +129,13 @@ pub fn print_detail(
     let item = &detail.item;
     println!("Thread {} ({})", item.id.short_id(), item.id);
     println!(
-        "Status: {} | Severity: {} | ETag: {}",
+        "Status: {} | ETag: {}",
         status_label(item.status),
-        item.severity.map(severity_label).unwrap_or("none"),
         detail.etag
     );
-    if !item.tags.is_empty() {
-        let tags: Vec<&str> = item.tags.iter().map(String::as_str).collect();
-        println!("Tags: {}", tags.join(", "));
-    }
     println!(
-        "Created: {} by {} | Updated: {}",
+        "Created: {} | Updated: {}",
         item.created_at.to_rfc3339(),
-        item.created_by.actor_label(),
         item.updated_at.to_rfc3339()
     );
     println!(
@@ -176,76 +169,15 @@ pub fn print_detail(
         );
     }
 
-    if let Some(addr) = &item.addressed {
+    println!("Comments ({}):", item.comments.len());
+    for (idx, msg) in item.comments.iter().enumerate() {
         println!(
-            "Addressed: {} by {} at {}",
-            addr.summary,
-            addr.addressed_by.actor_label(),
-            addr.addressed_at.to_rfc3339()
-        );
-        if !addr.files_touched.is_empty() {
-            let files: Vec<&str> = addr.files_touched.iter().map(|p| p.as_str()).collect();
-            println!("  Files touched: {}", files.join(", "));
-        }
-        if let Some(commit) = &addr.commit_oid {
-            println!("  Commit: {commit}");
-        }
-        if let Some(sha) = &addr.artifact_sha256 {
-            println!("  Artifact SHA-256: {sha}");
-        }
-    }
-
-    if let Some(res) = &item.resolved {
-        let note_part = res
-            .note
-            .as_deref()
-            .map(|n| format!(" — {n}"))
-            .unwrap_or_default();
-        println!(
-            "Resolved: {} by {} at {}{note_part}",
-            disposition_label(res.disposition),
-            res.resolved_by.actor_label(),
-            res.resolved_at.to_rfc3339()
-        );
-    }
-
-    println!("Messages ({}):", item.messages.len());
-    for (idx, msg) in item.messages.iter().enumerate() {
-        let header = format!(
-            "  {}. [{}] {}",
+            "  {}. [{}] {}: {}",
             idx + 1,
             msg.created_at.to_rfc3339(),
-            msg.author.actor_label()
+            msg.author,
+            msg.body
         );
-        match &msg.kind {
-            MessageKind::Comment { body } => {
-                println!("{header} (comment): {body}");
-            }
-            MessageKind::ClarificationRequested { question } => {
-                println!("{header} (clarification_requested): {question}");
-            }
-            MessageKind::Addressed { info } => {
-                println!("{header} (addressed): {}", info.summary);
-            }
-            MessageKind::Resolved { info } => {
-                let note = info
-                    .note
-                    .as_deref()
-                    .map(|n| format!(" — {n}"))
-                    .unwrap_or_default();
-                println!(
-                    "{header} (resolved: {}){note}",
-                    disposition_label(info.disposition)
-                );
-            }
-            MessageKind::Reopened { reason } => {
-                let reason_text = reason
-                    .as_deref()
-                    .map(|r| format!(": {r}"))
-                    .unwrap_or_default();
-                println!("{header} (reopened){reason_text}");
-            }
-        }
     }
 
     Ok(())
@@ -268,29 +200,6 @@ pub fn print_mutation_detail(
             detail.item.anchor.target.summary_label(),
             detail.etag
         );
-    }
-    Ok(())
-}
-
-pub fn print_bulk_resolve(
-    resp: &BulkResolveResponse,
-    json: bool,
-    quiet: bool,
-) -> Result<(), CliError> {
-    if json {
-        return print_json(resp);
-    }
-    if !quiet {
-        if resp.resolved_ids.is_empty() {
-            println!("Resolved 0 threads.");
-        } else {
-            let short_ids: Vec<String> = resp.resolved_ids.iter().map(|id| id.short_id()).collect();
-            println!(
-                "Resolved {} thread(s): {}",
-                resp.resolved_count,
-                short_ids.join(", ")
-            );
-        }
     }
     Ok(())
 }
@@ -320,6 +229,16 @@ pub fn print_refresh(
     }
     if !quiet {
         println!("Refreshed feedback anchor resolutions.");
+    }
+    Ok(())
+}
+
+pub fn print_gc(removed_blobs: u32, json: bool, quiet: bool) -> Result<(), CliError> {
+    if json {
+        return print_json(&GcOutput { removed_blobs });
+    }
+    if !quiet {
+        println!("Pruned {removed_blobs} unreferenced blob(s).");
     }
     Ok(())
 }
@@ -355,8 +274,8 @@ pub fn print_doctor(report: &DoctorReport, json: bool) -> Result<(), CliError> {
         yes_no(report.gitattributes_present)
     );
     println!(
-        "Threads:       {} active, {} tombstones, {} detached",
-        report.active_threads, report.tombstones, report.detached_threads
+        "Threads:       {} active, {} detached | Blobs: {}",
+        report.active_threads, report.detached_threads, report.blob_count
     );
     if !report.corrupt_files.is_empty() {
         println!("Corrupt files: {}", report.corrupt_files.join(", "));
@@ -474,19 +393,7 @@ fn single_line_excerpt(raw: &str) -> String {
 const fn status_label(status: FeedbackStatus) -> &'static str {
     match status {
         FeedbackStatus::Open => "open",
-        FeedbackStatus::NeedsClarification => "needs_clarification",
-        FeedbackStatus::Addressed => "addressed",
         FeedbackStatus::Resolved => "resolved",
-    }
-}
-
-const fn severity_label(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Blocking => "blocking",
-        Severity::Major => "major",
-        Severity::Minor => "minor",
-        Severity::Nit => "nit",
-        Severity::Question => "question",
     }
 }
 
@@ -498,15 +405,6 @@ const fn selector_kind_label(kind: SelectorKind) -> &'static str {
         SelectorKind::MarkdownBlock => "markdown_block",
         SelectorKind::PdfText => "pdf_text",
         SelectorKind::SpatialRegion => "spatial_region",
-    }
-}
-
-const fn disposition_label(disposition: ResolutionDisposition) -> &'static str {
-    match disposition {
-        ResolutionDisposition::Fixed => "fixed",
-        ResolutionDisposition::WontFix => "wont_fix",
-        ResolutionDisposition::Obsolete => "obsolete",
-        ResolutionDisposition::Duplicate => "duplicate",
     }
 }
 

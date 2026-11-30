@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use feedback_domain::*;
 use pretty_assertions::assert_eq;
@@ -8,22 +6,6 @@ use uuid::Uuid;
 
 fn t0() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 27, 12, 0, 0).unwrap()
-}
-
-fn human() -> Author {
-    Author::Human {
-        name: "Alice".to_string(),
-        email: Some("alice@example.com".to_string()),
-        role: Some(HumanRole::Author),
-    }
-}
-
-fn agent() -> Author {
-    Author::Agent {
-        name: "claude-code".to_string(),
-        model: Some("claude-sonnet".to_string()),
-        session_id: Some("sess-1".to_string()),
-    }
 }
 
 fn text_anchor() -> ArtifactAnchor {
@@ -46,537 +28,149 @@ fn text_anchor() -> ArtifactAnchor {
     }
 }
 
-fn create_human_thread(now: DateTime<Utc>) -> FeedbackItem {
+fn create_user_thread(now: DateTime<Utc>) -> FeedbackItem {
     FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: human(),
-            body: "Please handle empty input.".to_string(),
-            severity: Some(Severity::Major),
-            tags: BTreeSet::from(["bug".to_string()]),
-            anchor: text_anchor(),
-            source_hints: vec![],
-            initial_status: None,
-        },
+        text_anchor(),
+        "Please handle empty input.".to_string(),
+        AuthorKind::User,
+        vec![],
         now,
     )
-    .expect("human thread creation should succeed")
+    .expect("user thread creation should succeed")
 }
 
 #[test]
-fn state_machine_full_table_and_two_step_verification() {
+fn state_machine_two_state_lifecycle_transitions() {
     let base = t0();
-    let cfg = StateMachineConfig::default();
 
-    // Row 1: Human Create -> Open
-    let mut item = create_human_thread(base);
+    // 1. User create -> Open, 1 comment
+    let mut item = create_user_thread(base);
     assert_eq!(item.status, FeedbackStatus::Open);
-    assert!(item.addressed.is_none());
-    assert!(item.resolved.is_none());
-    assert_eq!(item.messages.len(), 1);
-    assert!(matches!(item.messages[0].kind, MessageKind::Comment { .. }));
+    assert_eq!(item.comments.len(), 1);
+    assert_eq!(item.comments[0].author, AuthorKind::User);
+    assert_eq!(item.comments[0].body, "Please handle empty input.");
 
-    // Row 1b: Human Create cannot start in NeedsClarification/Addressed/Resolved
-    for bad_status in [
-        FeedbackStatus::NeedsClarification,
-        FeedbackStatus::Addressed,
-        FeedbackStatus::Resolved,
-    ] {
-        let err = FeedbackItem::create(
-            CreateFeedbackInput {
-                id: None,
-                message_id: None,
-                author: human(),
-                body: "Bad initial status".to_string(),
-                severity: None,
-                tags: BTreeSet::new(),
-                anchor: text_anchor(),
-                source_hints: vec![],
-                initial_status: Some(bad_status),
-            },
-            base,
-        )
-        .unwrap_err();
-        assert!(matches!(err, DomainError::InvalidStateTransition { .. }));
-        assert_eq!(err.exit_code(), 5);
-    }
-
-    // Row 2: Agent Create defaults to NeedsClarification, or explicit Open
-    let agent_default = FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: agent(),
-            body: "Should I also update tests?".to_string(),
-            severity: Some(Severity::Question),
-            tags: BTreeSet::new(),
-            anchor: text_anchor(),
-            source_hints: vec![],
-            initial_status: None,
-        },
+    // Agent create also starts in Open
+    let agent_item = FeedbackItem::create(
+        text_anchor(),
+        "Potential nil deref".to_string(),
+        AuthorKind::Agent,
+        vec![],
         base,
     )
     .unwrap();
-    assert_eq!(agent_default.status, FeedbackStatus::NeedsClarification);
+    assert_eq!(agent_item.status, FeedbackStatus::Open);
+    assert_eq!(agent_item.comments[0].author, AuthorKind::Agent);
 
-    let agent_open = FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: agent(),
-            body: "Self-review issue".to_string(),
-            severity: None,
-            tags: BTreeSet::new(),
-            anchor: text_anchor(),
-            source_hints: vec![],
-            initial_status: Some(FeedbackStatus::Open),
-        },
-        base,
+    // 2. Reply on Open (both User & Agent) stays Open
+    item.reply(
+        "Specifically empty whitespace strings.".to_string(),
+        AuthorKind::User,
+        base + Duration::seconds(1),
     )
     .unwrap();
-    assert_eq!(agent_open.status, FeedbackStatus::Open);
+    assert_eq!(item.status, FeedbackStatus::Open);
 
-    let agent_bad = FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: agent(),
-            body: "Cannot start addressed".to_string(),
-            severity: None,
-            tags: BTreeSet::new(),
-            anchor: text_anchor(),
-            source_hints: vec![],
-            initial_status: Some(FeedbackStatus::Addressed),
-        },
+    item.reply(
+        "Working on a fix now.".to_string(),
+        AuthorKind::Agent,
+        base + Duration::seconds(2),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert_eq!(item.comments.len(), 3);
+
+    // 3. Agent resolves with a short reply note -> appends comment & sets Resolved
+    item.resolve(
+        Some("Added str::trim().is_empty() check.".to_string()),
+        AuthorKind::Agent,
+        base + Duration::seconds(3),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Resolved);
+    assert_eq!(item.comments.len(), 4);
+    assert_eq!(item.comments[3].author, AuthorKind::Agent);
+    assert_eq!(item.comments[3].body, "Added str::trim().is_empty() check.");
+
+    // Agent reply on Resolved appends comment without reopening
+    item.reply(
+        "Also checked callers.".to_string(),
+        AuthorKind::Agent,
+        base + Duration::seconds(4),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Resolved);
+    assert_eq!(item.comments.len(), 5);
+
+    // 4. User reply on Resolved automatically reopens to Open!
+    item.reply(
+        "Please also return a structured error.".to_string(),
+        AuthorKind::User,
+        base + Duration::seconds(5),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert_eq!(item.comments.len(), 6);
+    assert_eq!(item.comments[5].author, AuthorKind::User);
+
+    // 5. User resolves directly without reply (None or whitespace-only) -> no new comment appended
+    item.resolve(
+        Some("   ".to_string()),
+        AuthorKind::User,
+        base + Duration::seconds(6),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Resolved);
+    assert_eq!(item.comments.len(), 6);
+
+    // 6. Explicit reopen with optional reply
+    item.reopen(
+        Some("Found one edge case.".to_string()),
+        AuthorKind::User,
+        base + Duration::seconds(7),
+    )
+    .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert_eq!(item.comments.len(), 7);
+    assert_eq!(item.comments[6].body, "Found one edge case.");
+
+    // Reopen without reply
+    item.resolve(None, AuthorKind::Agent, base + Duration::seconds(8))
+        .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Resolved);
+    item.reopen(None, AuthorKind::Agent, base + Duration::seconds(9))
+        .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert_eq!(item.comments.len(), 7);
+
+    // Reject empty create/reply bodies and backdated timestamps
+    let empty_create = FeedbackItem::create(
+        text_anchor(),
+        "   ".to_string(),
+        AuthorKind::User,
+        vec![],
         base,
     )
     .unwrap_err();
-    assert!(matches!(
-        agent_bad,
-        DomainError::InvalidStateTransition { .. }
-    ));
+    assert_eq!(empty_create.exit_code(), 2);
 
-    // Row 3: Open + Human/Agent Reply -> Open
-    item.apply(
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: human(),
-            body: "Added detail".to_string(),
-        },
-        base + Duration::seconds(1),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
+    let empty_reply = item
+        .reply("".to_string(), AuthorKind::User, base + Duration::seconds(10))
+        .unwrap_err();
+    assert_eq!(empty_reply.exit_code(), 2);
 
-    item.apply(
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: agent(),
-            body: "Looking into it".to_string(),
-        },
-        base + Duration::seconds(2),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
+    let backdated = item
+        .resolve(None, AuthorKind::User, base)
+        .unwrap_err();
+    assert_eq!(backdated.exit_code(), 2);
 
-    // Row 4: Open + Agent RequestClarification -> NeedsClarification
-    item.apply(
-        FeedbackCommand::RequestClarification {
-            message_id: None,
-            author: agent(),
-            question: "Should empty input return Ok or Err?".to_string(),
-        },
-        base + Duration::seconds(3),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::NeedsClarification);
-    assert!(matches!(
-        item.messages.last().unwrap().kind,
-        MessageKind::ClarificationRequested { .. }
-    ));
-
-    // Row 6: NeedsClarification + Human Reply -> automatically re-enters Open
-    item.apply(
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: human(),
-            body: "Return Err(InvalidInput).".to_string(),
-        },
-        base + Duration::seconds(4),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
-
-    // Row 5: Open + Agent Address -> Addressed
-    item.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Added empty check".to_string(),
-            commit_oid: Some("abc1234".to_string()),
-            artifact_sha256: Some(Sha256Hex::hash_bytes(b"v2")),
-            files_touched: vec![SafeRelativePath::new("src/main.rs").unwrap()],
-        },
-        base + Duration::seconds(5),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Addressed);
-    assert_eq!(
-        item.addressed.as_ref().unwrap().summary,
-        "Added empty check"
-    );
-
-    // Row 10: Addressed + Agent Address -> updates AddressedInfo
-    item.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Added empty check + unit test".to_string(),
-            commit_oid: Some("def5678".to_string()),
-            artifact_sha256: None,
-            files_touched: vec![SafeRelativePath::new("src/main.rs").unwrap()],
-        },
-        base + Duration::seconds(6),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Addressed);
-    assert_eq!(
-        item.addressed.as_ref().unwrap().summary,
-        "Added empty check + unit test"
-    );
-
-    // Row 9a: Addressed + Human Reply -> clears addressed and returns to Open
-    item.apply(
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: human(),
-            body: "Still missing whitespace-only check.".to_string(),
-        },
-        base + Duration::seconds(7),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
-    assert!(item.addressed.is_none());
-
-    // Row 7: NeedsClarification + Agent Address -> Addressed
-    item.apply(
-        FeedbackCommand::RequestClarification {
-            message_id: None,
-            author: agent(),
-            question: "Should tabs count as whitespace?".to_string(),
-        },
-        base + Duration::seconds(8),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::NeedsClarification);
-
-    item.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Used str::trim().is_empty()".to_string(),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: vec![],
-        },
-        base + Duration::seconds(9),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Addressed);
-
-    // Row 9b: Addressed + Human Reopen -> clears addressed and returns to Open
-    item.apply(
-        FeedbackCommand::Reopen {
-            message_id: None,
-            author: human(),
-            reason: Some("Need one more test".to_string()),
-        },
-        base + Duration::seconds(10),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
-    assert!(item.addressed.is_none());
-
-    // Address again then Row 8: Addressed + Human Resolve -> Resolved
-    item.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Added test".to_string(),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: vec![],
-        },
-        base + Duration::seconds(11),
-        cfg,
-    )
-    .unwrap();
-
-    item.apply(
-        FeedbackCommand::Resolve {
-            message_id: None,
-            author: human(),
-            disposition: ResolutionDisposition::Fixed,
-            note: Some("Verified!".to_string()),
-        },
-        base + Duration::seconds(12),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Resolved);
-    assert!(item.addressed.is_none()); // Preserved in `messages`, cleared from active `addressed`
-    assert_eq!(
-        item.resolved.as_ref().unwrap().disposition,
-        ResolutionDisposition::Fixed
-    );
-
-    // Row 11a: Resolved + Human Reopen -> clears resolved & addressed, returns to Open
-    item.apply(
-        FeedbackCommand::Reopen {
-            message_id: None,
-            author: human(),
-            reason: Some("Regression noticed".to_string()),
-        },
-        base + Duration::seconds(13),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
-    assert!(item.addressed.is_none());
-    assert!(item.resolved.is_none());
-
-    // Re-resolve then Row 11b: Resolved + Human Reply -> clears resolved & addressed, returns to Open
-    item.apply(
-        FeedbackCommand::Resolve {
-            message_id: None,
-            author: human(),
-            disposition: ResolutionDisposition::WontFix,
-            note: None,
-        },
-        base + Duration::seconds(14),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Resolved);
-
-    item.apply(
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: human(),
-            body: "Actually let's revisit this.".to_string(),
-        },
-        base + Duration::seconds(15),
-        cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Open);
-    assert!(item.addressed.is_none());
-    assert!(item.resolved.is_none());
     item.validate().unwrap();
-}
-
-#[test]
-fn state_machine_agent_resolve_and_resolved_mutation_guards() {
-    let base = t0();
-    let default_cfg = StateMachineConfig {
-        allow_agent_resolve: false,
-    };
-    let allow_cfg = StateMachineConfig {
-        allow_agent_resolve: true,
-    };
-
-    // Row 12: Agent Resolve rejected with UnauthorizedActor in Open, NeedsClarification, Addressed, Resolved
-    for initial_status in [
-        FeedbackStatus::Open,
-        FeedbackStatus::NeedsClarification,
-        FeedbackStatus::Addressed,
-        FeedbackStatus::Resolved,
-    ] {
-        let mut item = create_human_thread(base);
-        match initial_status {
-            FeedbackStatus::Open => {}
-            FeedbackStatus::NeedsClarification => item
-                .apply(
-                    FeedbackCommand::RequestClarification {
-                        message_id: None,
-                        author: agent(),
-                        question: "Q?".to_string(),
-                    },
-                    base + Duration::seconds(1),
-                    default_cfg,
-                )
-                .unwrap(),
-            FeedbackStatus::Addressed => item
-                .apply(
-                    FeedbackCommand::Address {
-                        message_id: None,
-                        author: agent(),
-                        summary: "Done".to_string(),
-                        commit_oid: None,
-                        artifact_sha256: None,
-                        files_touched: vec![],
-                    },
-                    base + Duration::seconds(1),
-                    default_cfg,
-                )
-                .unwrap(),
-            FeedbackStatus::Resolved => item
-                .apply(
-                    FeedbackCommand::Resolve {
-                        message_id: None,
-                        author: human(),
-                        disposition: ResolutionDisposition::Fixed,
-                        note: None,
-                    },
-                    base + Duration::seconds(1),
-                    default_cfg,
-                )
-                .unwrap(),
-        }
-
-        let err = item
-            .apply(
-                FeedbackCommand::Resolve {
-                    message_id: None,
-                    author: agent(),
-                    disposition: ResolutionDisposition::Fixed,
-                    note: None,
-                },
-                base + Duration::seconds(2),
-                default_cfg,
-            )
-            .unwrap_err();
-        assert!(
-            matches!(err, DomainError::UnauthorizedActor { .. }),
-            "expected UnauthorizedActor for status {initial_status:?}, got {err:?}"
-        );
-        assert_eq!(err.exit_code(), 5);
-    }
-
-    // With allow_agent_resolve=true, agent CAN resolve Open/NeedsClarification/Addressed
-    let mut item = create_human_thread(base);
-    item.apply(
-        FeedbackCommand::Resolve {
-            message_id: None,
-            author: agent(),
-            disposition: ResolutionDisposition::Obsolete,
-            note: Some("Allowed by config".to_string()),
-        },
-        base + Duration::seconds(1),
-        allow_cfg,
-    )
-    .unwrap();
-    assert_eq!(item.status, FeedbackStatus::Resolved);
-
-    // Row 13: Once Resolved, Agent cannot perform ANY mutation (even with allow_agent_resolve=true!)
-    let agent_mutations = vec![
-        FeedbackCommand::Reply {
-            message_id: None,
-            author: agent(),
-            body: "Reply".to_string(),
-        },
-        FeedbackCommand::RequestClarification {
-            message_id: None,
-            author: agent(),
-            question: "Q?".to_string(),
-        },
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Fix".to_string(),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: vec![],
-        },
-        FeedbackCommand::Reopen {
-            message_id: None,
-            author: agent(),
-            reason: Some("Try resurrect".to_string()),
-        },
-        FeedbackCommand::Resolve {
-            message_id: None,
-            author: agent(),
-            disposition: ResolutionDisposition::Fixed,
-            note: None,
-        },
-    ];
-    for cmd in agent_mutations {
-        let err = item
-            .apply(cmd, base + Duration::seconds(2), allow_cfg)
-            .unwrap_err();
-        assert!(
-            matches!(err, DomainError::InvalidStateTransition { .. }),
-            "expected InvalidStateTransition on Resolved item, got {err:?}"
-        );
-        assert_eq!(err.exit_code(), 5);
-    }
-
-    // MCP `reopen_feedback` allows Agent to reopen NeedsClarification & Addressed
-    let mut clar = create_human_thread(base);
-    clar.apply(
-        FeedbackCommand::RequestClarification {
-            message_id: None,
-            author: agent(),
-            question: "Q?".to_string(),
-        },
-        base + Duration::seconds(1),
-        default_cfg,
-    )
-    .unwrap();
-    clar.apply(
-        FeedbackCommand::Reopen {
-            message_id: None,
-            author: agent(),
-            reason: Some("Figured it out".to_string()),
-        },
-        base + Duration::seconds(2),
-        default_cfg,
-    )
-    .unwrap();
-    assert_eq!(clar.status, FeedbackStatus::Open);
-
-    clar.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Fixed".to_string(),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: vec![],
-        },
-        base + Duration::seconds(3),
-        default_cfg,
-    )
-    .unwrap();
-    clar.apply(
-        FeedbackCommand::Reopen {
-            message_id: None,
-            author: agent(),
-            reason: Some("Need to revise fix".to_string()),
-        },
-        base + Duration::seconds(4),
-        default_cfg,
-    )
-    .unwrap();
-    assert_eq!(clar.status, FeedbackStatus::Open);
-    assert!(clar.addressed.is_none());
 }
 
 #[test]
 fn feedback_item_validation_invariants() {
     let base = t0();
-    let valid = create_human_thread(base);
+    let valid = create_user_thread(base);
     assert!(valid.validate().is_ok());
 
     // Wrong schema_version
@@ -584,52 +178,37 @@ fn feedback_item_validation_invariants() {
     bad_ver.schema_version = 99;
     assert!(bad_ver.validate().is_err());
 
-    // Empty messages
+    // Empty comments
     let mut empty_msgs = valid.clone();
-    empty_msgs.messages.clear();
+    empty_msgs.comments.clear();
     assert!(empty_msgs.validate().is_err());
 
-    // Out-of-order messages
+    // Out-of-order comments
     let mut unordered = valid.clone();
-    unordered.messages.push(ThreadMessage {
+    unordered.comments.push(CommentMessage {
         id: MessageId::new(),
-        author: human(),
+        author: AuthorKind::User,
+        body: "Backdated".to_string(),
         created_at: base - Duration::seconds(10),
-        kind: MessageKind::Comment {
-            body: "Backdated".to_string(),
-        },
     });
     assert!(unordered.validate().is_err());
 
-    // addressed.is_some() != (status == Addressed)
-    let mut stray_addressed = valid.clone();
-    stray_addressed.addressed = Some(AddressedInfo {
-        summary: "Stray".to_string(),
-        commit_oid: None,
-        artifact_sha256: None,
-        files_touched: vec![],
-        addressed_by: agent(),
-        addressed_at: base,
+    // Duplicate message IDs
+    let mut dup_id = valid.clone();
+    let first_id = dup_id.comments[0].id;
+    dup_id.comments.push(CommentMessage {
+        id: first_id,
+        author: AuthorKind::Agent,
+        body: "Dup".to_string(),
+        created_at: base + Duration::seconds(1),
     });
-    assert!(stray_addressed.validate().is_err());
+    dup_id.updated_at = base + Duration::seconds(1);
+    assert!(dup_id.validate().is_err());
 
-    let mut missing_addressed = valid.clone();
-    missing_addressed.status = FeedbackStatus::Addressed;
-    assert!(missing_addressed.validate().is_err());
-
-    // resolved.is_some() != (status == Resolved)
-    let mut stray_resolved = valid.clone();
-    stray_resolved.resolved = Some(ResolvedInfo {
-        disposition: ResolutionDisposition::Fixed,
-        note: None,
-        resolved_by: human(),
-        resolved_at: base,
-    });
-    assert!(stray_resolved.validate().is_err());
-
-    let mut missing_resolved = valid.clone();
-    missing_resolved.status = FeedbackStatus::Resolved;
-    assert!(missing_resolved.validate().is_err());
+    // Blank comment body
+    let mut blank_body = valid;
+    blank_body.comments[0].body = "   ".to_string();
+    assert!(blank_body.validate().is_err());
 }
 
 #[test]
@@ -1058,80 +637,87 @@ fn short_id_formatting_and_prefix_resolution() {
 }
 
 #[test]
-fn summary_projection_and_host_event_wire_format() {
+fn summary_projection_status_counts_and_host_event_wire_format() {
     let base = t0();
     let long_quote = "x".repeat(250);
     let mut item = FeedbackItem::create(
-        CreateFeedbackInput {
-            id: None,
-            message_id: None,
-            author: human(),
-            body: "Check long quote".to_string(),
-            severity: Some(Severity::Blocking),
-            tags: BTreeSet::from(["perf".to_string()]),
-            anchor: ArtifactAnchor {
-                target: ArtifactTarget::WorkspaceFile {
-                    path: SafeRelativePath::new("src/big.rs").unwrap(),
-                    media_type: MediaType::Text,
-                    sha256: None,
-                    git_head_oid: None,
-                },
-                selector: AnchorSelector::TextRange {
-                    lines: LineSpan::new(1, 1),
-                    quote: TextQuote {
-                        exact: long_quote,
-                        prefix: String::new(),
-                        suffix: String::new(),
-                    },
-                    heading_or_symbol_path: vec![],
-                },
+        ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("src/big.rs").unwrap(),
+                media_type: MediaType::Text,
+                sha256: None,
+                git_head_oid: None,
             },
-            source_hints: vec![
-                SourceHint {
-                    path: SafeRelativePath::new("src/a.tex").unwrap(),
-                    lines: LineSpan::new(4, 4),
-                    confidence: SourceConfidence::Heuristic,
-                    resolver: "heuristic".to_string(),
-                    note: None,
+            selector: AnchorSelector::TextRange {
+                lines: LineSpan::new(1, 1),
+                quote: TextQuote {
+                    exact: long_quote,
+                    prefix: String::new(),
+                    suffix: String::new(),
                 },
-                SourceHint {
-                    path: SafeRelativePath::new("src/b.tex").unwrap(),
-                    lines: LineSpan::new(9, 10),
-                    confidence: SourceConfidence::Deterministic,
-                    resolver: "synctex".to_string(),
-                    note: None,
-                },
-            ],
-            initial_status: None,
+                heading_or_symbol_path: vec![],
+            },
         },
+        "Check long quote".to_string(),
+        AuthorKind::User,
+        vec![
+            SourceHint {
+                path: SafeRelativePath::new("src/a.tex").unwrap(),
+                lines: LineSpan::new(4, 4),
+                confidence: SourceConfidence::Heuristic,
+                resolver: "heuristic".to_string(),
+                note: None,
+            },
+            SourceHint {
+                path: SafeRelativePath::new("src/b.tex").unwrap(),
+                lines: LineSpan::new(9, 10),
+                confidence: SourceConfidence::Deterministic,
+                resolver: "synctex".to_string(),
+                note: None,
+            },
+        ],
         base,
     )
     .unwrap();
 
     let etag1 = item.compute_etag().unwrap();
-    let summary = FeedbackSummary::from_item(&item, etag1.clone(), None);
-    assert_eq!(summary.quote_excerpt.as_ref().unwrap().chars().count(), 200);
-    assert!(summary.quote_excerpt.as_ref().unwrap().ends_with("..."));
+    let summary1 = FeedbackSummary::from_item(&item, etag1.clone(), None);
+    assert_eq!(summary1.quote_excerpt.as_ref().unwrap().chars().count(), 200);
+    assert!(summary1.quote_excerpt.as_ref().unwrap().ends_with("..."));
     assert_eq!(
-        summary.best_source_hint.as_ref().unwrap().resolver,
+        summary1.best_source_hint.as_ref().unwrap().resolver,
         "synctex"
     );
+    assert_eq!(summary1.first_comment, "Check long quote");
+    assert_eq!(summary1.last_comment, None);
+    assert_eq!(summary1.comment_count, 1);
 
-    item.apply(
-        FeedbackCommand::Address {
-            message_id: None,
-            author: agent(),
-            summary: "Fixed".to_string(),
-            commit_oid: None,
-            artifact_sha256: None,
-            files_touched: vec![],
-        },
+    item.resolve(
+        Some("Fixed quote handling".to_string()),
+        AuthorKind::Agent,
         base + Duration::seconds(1),
-        StateMachineConfig::default(),
     )
     .unwrap();
     let etag2 = item.compute_etag().unwrap();
     assert_ne!(etag1, etag2);
+
+    let summary2 = FeedbackSummary::from_item(&item, etag2.clone(), None);
+    assert_eq!(summary2.first_comment, "Check long quote");
+    assert_eq!(summary2.last_comment.as_deref(), Some("Fixed quote handling"));
+    assert_eq!(summary2.comment_count, 2);
+    assert_eq!(summary2.status, FeedbackStatus::Resolved);
+
+    let mut counts = StatusCounts::default();
+    counts.increment(FeedbackStatus::Open);
+    counts.increment(FeedbackStatus::Resolved);
+    assert_eq!(
+        counts,
+        StatusCounts {
+            open: 1,
+            resolved: 1,
+            total: 2,
+        }
+    );
 
     let event = HostEvent::StoreUpdated {
         thread_id: Some(item.id),
@@ -1145,8 +731,7 @@ fn summary_projection_and_host_event_wire_format() {
 }
 
 #[test]
-fn sha256_validation_soft_delete_and_patch_bundle_roundtrip() {
-    let base = t0();
+fn sha256_validation_diff_hunk_and_external_artifact() {
     let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
     let digest = Sha256Hex::hash_bytes(b"hello");
     assert_eq!(digest.as_str(), expected);
@@ -1157,23 +742,7 @@ fn sha256_validation_soft_delete_and_patch_bundle_roundtrip() {
     let bad_json = format!("\"{}\"", expected.to_uppercase());
     assert!(serde_json::from_str::<Sha256Hex>(&bad_json).is_err());
 
-    let mut item = create_human_thread(base);
-    item.soft_delete(base + Duration::seconds(1)).unwrap();
-    let err = item
-        .apply(
-            FeedbackCommand::Reply {
-                message_id: None,
-                author: human(),
-                body: "After delete".to_string(),
-            },
-            base + Duration::seconds(2),
-            StateMachineConfig::default(),
-        )
-        .unwrap_err();
-    assert!(matches!(err, DomainError::NotFound { .. }));
-    assert_eq!(err.exit_code(), 3);
-
-    // DiffSide::Hunk & ExternalArtifact validation + FeedbackPatchBundle roundtrip
+    // DiffSide::Hunk & ExternalArtifact validation
     let hunk_anchor = ArtifactAnchor {
         target: ArtifactTarget::GitDiffEntry {
             new_path: SafeRelativePath::new("src/new.rs").unwrap(),
@@ -1209,34 +778,11 @@ fn sha256_validation_soft_delete_and_patch_bundle_roundtrip() {
             display_name: "reference.pdf".to_string(),
             original_path_hint: Some("/tmp/reference.pdf".to_string()),
             media_type: MediaType::Pdf,
-            sha256: digest.clone(),
+            sha256: digest,
         },
         selector: AnchorSelector::WholeArtifact,
     };
     assert!(ext_anchor.validate().is_ok());
-
-    let new_item = create_human_thread(base);
-    let mut tips = std::collections::BTreeMap::new();
-    tips.insert(new_item.id, new_item.messages[0].id);
-    let mut blobs = std::collections::BTreeMap::new();
-    blobs.insert(digest, "iVBORw0KGgo=".to_string());
-
-    let bundle = FeedbackPatchBundle {
-        schema_version: CURRENT_SCHEMA_VERSION,
-        bundle_id: Uuid::new_v4(),
-        exported_at: base,
-        base_thread_tips: tips,
-        new_threads: vec![new_item],
-        thread_patches: vec![ThreadPatch {
-            thread_id: ThreadId::new(),
-            appended_messages: vec![],
-            added_tags: BTreeSet::from(["external".to_string()]),
-        }],
-        blobs,
-    };
-    let bundle_json = serde_json::to_string_pretty(&bundle).unwrap();
-    let bundle_roundtrip: FeedbackPatchBundle = serde_json::from_str(&bundle_json).unwrap();
-    assert_eq!(bundle_roundtrip, bundle);
 }
 
 proptest! {

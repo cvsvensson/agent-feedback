@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use feedback_app::{AppError, FeedbackService};
-use feedback_domain::{Author, DomainError, LineSpan, SafeRelativePath};
+use feedback_domain::{DomainError, LineSpan, SafeRelativePath};
 
 use crate::error::CliError;
 
@@ -206,40 +206,4 @@ pub fn parse_line_span(raw: &str) -> Result<LineSpan, CliError> {
 
     span.validate().map_err(DomainError::from)?;
     Ok(span)
-}
-
-pub fn build_human_author(name: Option<String>) -> Result<Author, CliError> {
-    let resolved = match name {
-        Some(explicit) => explicit,
-        None => std::env::var("AGENT_FEEDBACK_AUTHOR")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                std::env::var("USER")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-            })
-            .or_else(|| {
-                std::env::var("USERNAME")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-            })
-            .unwrap_or_else(|| "Human".to_string()),
-    };
-    let author = Author::human(resolved);
-    author.validate().map_err(DomainError::from)?;
-    Ok(author)
-}
-
-pub fn build_agent_author(name: Option<String>) -> Result<Author, CliError> {
-    let resolved = match name {
-        Some(explicit) => explicit,
-        None => std::env::var("AGENT_FEEDBACK_AGENT")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "agent".to_string()),
-    };
-    let author = Author::agent(resolved);
-    author.validate().map_err(DomainError::from)?;
-    Ok(author)
 }

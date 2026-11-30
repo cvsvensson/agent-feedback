@@ -4,70 +4,27 @@
   "description": "Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.",
   "type": "object",
   "properties": {
-    "addressed": {
-      "description": "Present iff status == Addressed (full history preserved in `messages`).",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/AddressedInfo"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "anchor": {
       "$ref": "#/$defs/ArtifactAnchor"
+    },
+    "comments": {
+      "description": "Non-empty, ordered chronologically.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CommentMessage"
+      }
     },
     "created_at": {
       "type": "string",
       "format": "date-time"
     },
-    "created_by": {
-      "$ref": "#/$defs/Author"
-    },
-    "deleted_at": {
-      "description": "Soft-delete tombstone so offline `import` bundles never resurrect deleted items.",
-      "type": [
-        "string",
-        "null"
-      ],
-      "format": "date-time"
-    },
     "id": {
       "$ref": "#/$defs/ThreadId"
-    },
-    "messages": {
-      "description": "Non-empty, ordered chronologically.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ThreadMessage"
-      }
-    },
-    "resolved": {
-      "description": "Present iff status == Resolved (full history preserved in `messages`).",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ResolvedInfo"
-        },
-        {
-          "type": "null"
-        }
-      ]
     },
     "schema_version": {
       "type": "integer",
       "format": "uint32",
       "minimum": 0
-    },
-    "severity": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Severity"
-        },
-        {
-          "type": "null"
-        }
-      ]
     },
     "source_hints": {
       "type": "array",
@@ -77,13 +34,6 @@
     },
     "status": {
       "$ref": "#/$defs/FeedbackStatus"
-    },
-    "tags": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "uniqueItems": true
     },
     "updated_at": {
       "type": "string",
@@ -95,55 +45,11 @@
     "id",
     "status",
     "anchor",
-    "created_by",
     "created_at",
     "updated_at",
-    "messages"
+    "comments"
   ],
   "$defs": {
-    "AddressedInfo": {
-      "description": "Metadata recorded when an actor marks a thread as `Addressed`.",
-      "type": "object",
-      "properties": {
-        "addressed_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "addressed_by": {
-          "$ref": "#/$defs/Author"
-        },
-        "artifact_sha256": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sha256Hex"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "commit_oid": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "files_touched": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SafeRelativePath"
-          }
-        },
-        "summary": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "summary",
-        "addressed_by",
-        "addressed_at"
-      ]
-    },
     "AnchorSelector": {
       "description": "Where inside an artifact a feedback thread is anchored (`DESIGN.md §3.3`).",
       "oneOf": [
@@ -531,69 +437,12 @@
         }
       ]
     },
-    "Author": {
-      "description": "Thread/message actor (`Human` vs `Agent`).",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "email": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "const": "human"
-            },
-            "name": {
-              "type": "string"
-            },
-            "role": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/HumanRole"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "name"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "agent"
-            },
-            "model": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": {
-              "type": "string"
-            },
-            "session_id": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "name"
-          ]
-        }
+    "AuthorKind": {
+      "description": "Comment author kind (`user` vs `agent`).",
+      "type": "string",
+      "enum": [
+        "user",
+        "agent"
       ]
     },
     "BlobRef": {
@@ -628,6 +477,31 @@
         "width",
         "height",
         "byte_size"
+      ]
+    },
+    "CommentMessage": {
+      "description": "Chronological entry in a feedback thread's comment log.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/AuthorKind"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "body",
+        "created_at"
       ]
     },
     "DiffBasis": {
@@ -733,12 +607,10 @@
       ]
     },
     "FeedbackStatus": {
-      "description": "4-state verification lifecycle (`DESIGN.md §3.2, §3.4`).",
+      "description": "Minimal 2-state feedback lifecycle (`DESIGN.md §3.2`).",
       "type": "string",
       "enum": [
         "open",
-        "needs_clarification",
-        "addressed",
         "resolved"
       ]
     },
@@ -799,14 +671,6 @@
             "h"
           ]
         }
-      ]
-    },
-    "HumanRole": {
-      "description": "Role of a human participant in a collaborative review.",
-      "type": "string",
-      "enum": [
-        "author",
-        "collaborator"
       ]
     },
     "LineSpan": {
@@ -876,93 +740,6 @@
       "type": "string",
       "format": "uuid"
     },
-    "MessageKind": {
-      "description": "Event kind carried inside a `ThreadMessage`.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "body": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "comment"
-            }
-          },
-          "required": [
-            "kind",
-            "body"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "clarification_requested"
-            },
-            "question": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "question"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "info": {
-              "$ref": "#/$defs/AddressedInfo"
-            },
-            "kind": {
-              "type": "string",
-              "const": "addressed"
-            }
-          },
-          "required": [
-            "kind",
-            "info"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "info": {
-              "$ref": "#/$defs/ResolvedInfo"
-            },
-            "kind": {
-              "type": "string",
-              "const": "resolved"
-            }
-          },
-          "required": [
-            "kind",
-            "info"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "reopened"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind"
-          ]
-        }
-      ]
-    },
     "NormRect": {
       "description": "Normalized rectangle in `[0.0, 1.0]` visual top-left coordinates.",
       "type": "object",
@@ -1016,57 +793,9 @@
         "rects"
       ]
     },
-    "ResolutionDisposition": {
-      "description": "Disposition chosen when resolving a feedback thread.",
-      "type": "string",
-      "enum": [
-        "fixed",
-        "wont_fix",
-        "obsolete",
-        "duplicate"
-      ]
-    },
-    "ResolvedInfo": {
-      "description": "Metadata recorded when a human (or explicitly permitted agent) resolves a thread.",
-      "type": "object",
-      "properties": {
-        "disposition": {
-          "$ref": "#/$defs/ResolutionDisposition"
-        },
-        "note": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "resolved_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "resolved_by": {
-          "$ref": "#/$defs/Author"
-        }
-      },
-      "required": [
-        "disposition",
-        "resolved_by",
-        "resolved_at"
-      ]
-    },
     "SafeRelativePath": {
       "description": "Strictly validated lexical workspace-relative POSIX path (`/` separators, no traversal).\n\nFilesystem symlink canonicalization lives in Layer 2 (`feedback-app`); Layer 0 remains pure.",
       "type": "string"
-    },
-    "Severity": {
-      "description": "Optional review severity tag.",
-      "type": "string",
-      "enum": [
-        "blocking",
-        "major",
-        "minor",
-        "nit",
-        "question"
-      ]
     },
     "Sha256Hex": {
       "description": "Validated 64-character lowercase hexadecimal SHA-256 digest.",
@@ -1135,31 +864,6 @@
       "description": "Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).",
       "type": "string",
       "format": "uuid"
-    },
-    "ThreadMessage": {
-      "description": "Immutable chronological entry in a feedback thread's message log.",
-      "type": "object",
-      "properties": {
-        "author": {
-          "$ref": "#/$defs/Author"
-        },
-        "created_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "id": {
-          "$ref": "#/$defs/MessageId"
-        },
-        "kind": {
-          "$ref": "#/$defs/MessageKind"
-        }
-      },
-      "required": [
-        "id",
-        "author",
-        "created_at",
-        "kind"
-      ]
     },
     "ViewportInfo": {
       "description": "Rendered page/canvas viewport metadata (points for PDFs, pixels for raster/SVG images).",

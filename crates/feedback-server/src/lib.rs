@@ -1,4 +1,4 @@
-//! Axum HTTP+WS Browser Studio server and NDJSON stdio JSON-RPC bridge for VS Code.
+//! Axum HTTP+WS single-file viewer server and NDJSON stdio JSON-RPC 2.0 bridge.
 
 pub mod auth;
 pub mod error;
@@ -11,3 +11,4 @@ pub use auth::generate_session_token;
 pub use error::{ApiError, ApiErrorBody, ApiErrorEnvelope};
 pub use routes::{build_router, ApiCapabilities, ApiInfoResponse, AppState};
 pub use server::{build_server_router, FeedbackServer, RunningServer, ServerConfig};
+pub use stdio_rpc::{run_stdio_rpc, run_stdio_rpc_on, StdioRpcConfig};

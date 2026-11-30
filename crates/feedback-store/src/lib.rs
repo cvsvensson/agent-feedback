@@ -1,20 +1,15 @@
-//! Per-thread disk store, advisory locks, etag CAS, blob storage, and bundle export/import.
+//! Per-thread disk store, advisory locks, etag CAS, and content-addressed PNG blob storage.
 
 pub mod blobs;
 pub mod error;
-pub mod export;
-pub mod import;
 pub mod layout;
 pub mod store;
 
-pub use blobs::BlobStore;
+pub use blobs::{blob_file_path, BlobStore, MAX_BLOB_BYTES, MAX_BLOB_DIMENSION};
 pub use error::StoreError;
-pub use export::{BundleExporter, ExportOptions};
-pub use import::PatchImporter;
 pub use layout::{
     StoreConfig, StoreLayout, STORE_DIR_NAME, STORE_GITATTRIBUTES_CONTENT, STORE_GITIGNORE_CONTENT,
 };
 pub use store::{
-    serialize_thread_pretty, BulkMutationDecision, BulkMutationOutcome, DiskFeedbackStore,
-    FeedbackStore, StoredThread, DEFAULT_LOCK_TIMEOUT,
+    serialize_thread_pretty, DiskFeedbackStore, FeedbackStore, StoredThread, DEFAULT_LOCK_TIMEOUT,
 };

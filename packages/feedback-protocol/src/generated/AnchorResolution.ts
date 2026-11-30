@@ -4,6 +4,6 @@ import type { AnchorSelector } from "./AnchorSelector.js";
 import type { SourceConfidence } from "./SourceConfidence.js";
 
 /**
- * Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.4`).
+ * Ephemeral live re-anchoring result paired with persisted threads on read (`DESIGN.md §4.2`).
  */
 export type AnchorResolution = { status: AnchorDriftStatus, confidence: SourceConfidence, resolved_selector?: AnchorSelector | null, note?: string | null, };

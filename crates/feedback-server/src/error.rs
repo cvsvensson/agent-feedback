@@ -82,7 +82,9 @@ impl From<DomainError> for ApiError {
     fn from(err: DomainError) -> Self {
         let message = err.to_string();
         match &err {
-            DomainError::Validation(_) => Self::new(StatusCode::BAD_REQUEST, "validation_error", message),
+            DomainError::Validation(_) => {
+                Self::new(StatusCode::BAD_REQUEST, "validation_error", message)
+            }
             DomainError::ShortIdTooShort { .. } => {
                 Self::new(StatusCode::BAD_REQUEST, "short_id_too_short", message)
             }
@@ -93,12 +95,6 @@ impl From<DomainError> for ApiError {
             }
             DomainError::EtagConflict { .. } => {
                 Self::new(StatusCode::CONFLICT, "etag_conflict", message)
-            }
-            DomainError::InvalidStateTransition { .. } => {
-                Self::new(StatusCode::CONFLICT, "invalid_state_transition", message)
-            }
-            DomainError::UnauthorizedActor { .. } => {
-                Self::new(StatusCode::FORBIDDEN, "unauthorized_actor", message)
             }
         }
     }
