@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -72,10 +72,27 @@
         "category": "AgentFeedback"
       },
       {
+        "command": "agentFeedback.openPdfAnnotator",
+        "title": "Annotate PDF in AgentFeedback",
+        "category": "AgentFeedback",
+        "icon": "$(comment-discussion)"
+      },
+      {
         "command": "agentFeedback.refresh",
         "title": "Refresh Feedback Comments",
         "category": "AgentFeedback",
         "icon": "$(sync)"
+      },
+      {
+        "command": "agentFeedback.sendOpenToAgent",
+        "title": "Send Open Feedback to Agent",
+        "category": "AgentFeedback",
+        "icon": "$(send)"
+      },
+      {
+        "command": "agentFeedback.openThread",
+        "title": "Open Feedback Comment",
+        "category": "AgentFeedback"
       },
       {
         "command": "agentFeedback.copyOpenForAgent",
@@ -84,6 +101,23 @@
         "icon": "$(clippy)"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentFeedback",
+          "title": "Feedback",
+          "icon": "$(comment-discussion)"
+        }
+      ]
+    },
+    "views": {
+      "agentFeedback": [
+        {
+          "id": "agentFeedback.threadsView",
+          "name": "Feedback Comments"
+        }
+      ]
+    },
     "menus": {
       "editor/context": [
         {
@@ -94,6 +128,11 @@
         {
           "command": "agentFeedback.openImageAnnotator",
           "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
+          "group": "navigation@99"
+        },
+        {
+          "command": "agentFeedback.openPdfAnnotator",
+          "when": "resourceExtname == .pdf",
           "group": "navigation@99"
         }
       ],
@@ -107,6 +146,11 @@
           "command": "agentFeedback.openImageAnnotator",
           "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
           "group": "navigation"
+        },
+        {
+          "command": "agentFeedback.openPdfAnnotator",
+          "when": "resourceExtname == .pdf",
+          "group": "navigation"
         }
       ],
       "explorer/context": [
@@ -116,9 +160,43 @@
           "group": "navigation@99"
         },
         {
+          "command": "agentFeedback.openPdfAnnotator",
+          "when": "resourceExtname == .pdf",
+          "group": "navigation@99"
+        },
+        {
           "command": "agentFeedback.openMarkdownPreview",
           "when": "resourceExtname =~ /\\.(md|qmd|mdx)$/i",
           "group": "navigation@99"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "agentFeedback.sendOpenToAgent",
+          "when": "view == agentFeedback.threadsView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentFeedback.refresh",
+          "when": "view == agentFeedback.threadsView",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agentFeedback.resolveThread",
+          "when": "view == agentFeedback.threadsView && viewItem == openThread",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.reopenThread",
+          "when": "view == agentFeedback.threadsView && viewItem == resolvedThread",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.deleteThread",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == resolvedThread)",
+          "group": "inline@2"
         }
       ],
       "comments/commentThread/context": [
@@ -170,6 +248,10 @@
         {
           "command": "agentFeedback.deleteThread",
           "when": "false"
+        },
+        {
+          "command": "agentFeedback.openThread",
+          "when": "false"
         }
       ]
     },
@@ -190,7 +272,7 @@
             "filenamePattern": "*.pdf"
           }
         ],
-        "priority": "default"
+        "priority": "option"
       },
       {
         "viewType": "agentFeedback.imageViewer",

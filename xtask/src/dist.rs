@@ -12,7 +12,6 @@ use crate::build::{build_ui, npm_binary, workspace_root};
 
 const EXTENSION_ID: &str = "agent-feedback-vscode";
 const EXTENSION_PUBLISHER: &str = "agent-feedback";
-const EXTENSION_VERSION: &str = "0.1.0";
 const EXTENSION_DISPLAY_NAME: &str = "AgentFeedback";
 const EXTENSION_DESCRIPTION: &str =
     "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.";
@@ -70,9 +69,10 @@ pub fn run() -> Result<()> {
         );
     }
 
-    // 5. Package pure-Rust .vsix archive at dist/agent-feedback-vscode-0.1.0.vsix.
-    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}-{EXTENSION_VERSION}.vsix"));
-    package_vsix(&ext_dir, &vsix_path)?;
+    // 5. Package pure-Rust .vsix archive matching packages/vscode-extension/package.json version.
+    let ext_version = read_extension_version(&ext_dir)?;
+    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}-{ext_version}.vsix"));
+    package_vsix(&ext_dir, &vsix_path, &ext_version)?;
 
     let vsix_bytes = fs::metadata(&vsix_path)?.len();
     let bin_bytes = fs::metadata(&dist_bin)?.len();
@@ -180,7 +180,22 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn package_vsix(ext_dir: &Path, vsix_path: &Path) -> Result<()> {
+fn read_extension_version(ext_dir: &Path) -> Result<String> {
+    let pkg_path = ext_dir.join("package.json");
+    let raw = fs::read_to_string(&pkg_path)
+        .with_context(|| format!("reading `{}`", pkg_path.display()))?;
+    let pkg: serde_json::Value = serde_json::from_str(&raw)
+        .with_context(|| format!("parsing `{}`", pkg_path.display()))?;
+    let version = pkg
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .with_context(|| format!("missing string `version` in `{}`", pkg_path.display()))?;
+    Ok(version.to_string())
+}
+
+fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str) -> Result<()> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
     for required_file in ["package.json", "README.md"] {
@@ -202,7 +217,7 @@ fn package_vsix(ext_dir: &Path, vsix_path: &Path) -> Result<()> {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let content_types = render_content_types_xml(&entries);
-    let manifest = render_vsix_manifest();
+    let manifest = render_vsix_manifest(ext_version);
 
     let tmp_path = vsix_path.with_extension("vsix.tmp");
     {
@@ -290,12 +305,12 @@ fn render_content_types_xml(entries: &[(String, PathBuf)]) -> String {
     xml
 }
 
-fn render_vsix_manifest() -> String {
+fn render_vsix_manifest(ext_version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Language="en-US" Id="{EXTENSION_ID}" Version="{EXTENSION_VERSION}" Publisher="{EXTENSION_PUBLISHER}" />
+    <Identity Language="en-US" Id="{EXTENSION_ID}" Version="{ext_version}" Publisher="{EXTENSION_PUBLISHER}" />
     <DisplayName>{EXTENSION_DISPLAY_NAME}</DisplayName>
     <Description xml:space="preserve">{EXTENSION_DESCRIPTION}</Description>
     <Categories>Other</Categories>

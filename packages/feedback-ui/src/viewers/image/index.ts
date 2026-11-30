@@ -21,9 +21,13 @@ import {
   rectFromDragPoints,
 } from "../../core/spatial.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el, svgEl } from "../../ui/dom.js";
+import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
-import { positionFloatingPopover } from "../../ui/popover.js";
+import {
+  openContextMenu,
+  type PopoverAnchorCoords,
+  positionFloatingPopover,
+} from "../../ui/popover.js";
 import {
   getEffectiveSelector,
   renderCommentComposer,
@@ -112,13 +116,16 @@ export const imageViewerFactory: ViewerFactory = {
     let panOriginY = 0;
 
     let isDrawingBox = false;
+    let boxSelectMode = false;
     let drawStartClientX = 0;
     let drawStartClientY = 0;
     let drawStartNorm = { x: 0, y: 0 };
     let drawCurrentNorm = { x: 0, y: 0 };
 
     let activeDraft: DraftAnchorInput | null = null;
+    let activeDraftClickCoords: PopoverAnchorCoords | null = null;
     let draftBody = "";
+    let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
     const replyDrafts = new Map<ThreadId, string>();
     let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
 
@@ -141,6 +148,22 @@ export const imageViewerFactory: ViewerFactory = {
     const popoverHost = el("div", { className: "af-popover-host" });
 
     const zoomReadout = el("span", { className: "af-zoom-readout af-mono" }, "100%");
+    const boxBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "af-btn af-btn-ghost af-btn-xs",
+        title: "Toggle box-select mode (or hold Shift + drag anytime)",
+        onClick: () => {
+          boxSelectMode = !boxSelectMode;
+          boxBtn.classList.toggle("is-active", boxSelectMode);
+          root.classList.toggle("af-image-box-mode", boxSelectMode);
+        },
+      },
+      createIcon("boxSelect", 13),
+      "Draw Box"
+    ) as HTMLButtonElement;
+
     const miniControls = el(
       "div",
       {
@@ -187,16 +210,17 @@ export const imageViewerFactory: ViewerFactory = {
           onClick: () => setZoomAndCenter(1),
         },
         "100%"
-      )
+      ),
+      !props.readonly ? boxBtn : null
     );
 
     frame.appendChild(imgEl);
     frame.appendChild(overlaySvg);
     transformLayer.appendChild(frame);
     stage.appendChild(transformLayer);
-    stage.appendChild(popoverHost);
     stage.appendChild(miniControls);
     root.appendChild(stage);
+    root.appendChild(popoverHost);
 
     clearChildren(container);
     container.appendChild(root);
@@ -215,7 +239,8 @@ export const imageViewerFactory: ViewerFactory = {
       frame.style.height = `${natH}px`;
       transformLayer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
       zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
-      renderPopover();
+      activeDraftClickCoords = null;
+      repositionPopover();
     }
 
     function fitToStage(): void {
@@ -313,7 +338,13 @@ export const imageViewerFactory: ViewerFactory = {
             natW = imgEl.naturalWidth || svgViewBox?.[2] || 800;
             natH = imgEl.naturalHeight || svgViewBox?.[3] || 600;
             fitToStage();
+            if (pendingScrollThreadId) {
+              const targetId = pendingScrollThreadId;
+              pendingScrollThreadId = null;
+              centerOnThread(targetId);
+            }
             renderOverlay();
+            renderPopover();
           };
           imgEl.src = srcUrl;
         }
@@ -417,27 +448,70 @@ export const imageViewerFactory: ViewerFactory = {
       }
     }
 
-    function geometryToStageBox(geom: Geometry2D): {
-      left: number;
-      top: number;
-      width: number;
-      height: number;
-    } {
+    function geometryToViewportBox(geom: Geometry2D): PopoverAnchorCoords {
+      const rect = frame.getBoundingClientRect();
+      const fw = rect.width || natW * zoom;
+      const fh = rect.height || natH * zoom;
+      const baseLeft = rect.left || panX;
+      const baseTop = rect.top || panY;
       if (geom.kind === "rect") {
         return {
-          left: panX + geom.x * natW * zoom,
-          top: panY + geom.y * natH * zoom,
-          width: geom.w * natW * zoom,
-          height: geom.h * natH * zoom,
+          left: baseLeft + geom.x * fw,
+          top: baseTop + geom.y * fh,
+          width: geom.w * fw,
+          height: geom.h * fh,
         };
       }
       const pt = geometryAnchorPoint(geom);
       return {
-        left: panX + pt.x * natW * zoom,
-        top: panY + pt.y * natH * zoom,
+        left: baseLeft + pt.x * fw,
+        top: baseTop + pt.y * fh,
         width: 14,
         height: 14,
       };
+    }
+
+    function currentPopoverAnchor(): PopoverAnchorCoords {
+      if (activeDraft && activeDraft.selector.kind === "spatial_region") {
+        return (
+          activeDraftClickCoords ??
+          geometryToViewportBox(activeDraft.selector.geometry)
+        );
+      }
+      if (props.selectedThreadId) {
+        const detail = props.threads.find(
+          (t) => t.item.id === props.selectedThreadId
+        );
+        if (detail) {
+          const sel = getEffectiveSelector(detail);
+          if (sel.kind === "spatial_region") {
+            return geometryToViewportBox(sel.geometry);
+          }
+        }
+      }
+      return { left: 24, top: 24, width: 0, height: 0 };
+    }
+
+    function repositionPopover(): void {
+      const card = popoverHost.querySelector(
+        ".af-popover-card"
+      ) as HTMLElement | null;
+      if (!card) return;
+      positionFloatingPopover(card, currentPopoverAnchor());
+    }
+
+    function centerOnThread(id: ThreadId): void {
+      const detail = props.threads.find((t) => t.item.id === id);
+      if (!detail) return;
+      const sel = getEffectiveSelector(detail);
+      if (sel.kind === "spatial_region") {
+        const sw = stage.clientWidth || 900;
+        const sh = stage.clientHeight || 650;
+        const pt = geometryAnchorPoint(sel.geometry);
+        panX = sw / 2 - pt.x * natW * zoom;
+        panY = sh / 2 - pt.y * natH * zoom;
+        applyTransform();
+      }
     }
 
     function renderPopover(): void {
@@ -467,6 +541,7 @@ export const imageViewerFactory: ViewerFactory = {
           },
           onCancel: () => {
             activeDraft = null;
+            activeDraftClickCoords = null;
             draftBody = "";
             renderOverlay();
             renderPopover();
@@ -475,13 +550,11 @@ export const imageViewerFactory: ViewerFactory = {
           floating: true,
         });
         popoverHost.appendChild(card);
-        positionFloatingPopover(
-          card,
-          stage,
-          geometryToStageBox(activeDraft.selector.geometry)
-        );
+        positionFloatingPopover(card, currentPopoverAnchor());
         if (hadDraftFocus) {
-          (card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null)?.focus();
+          focusNoScroll(
+            card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null
+          );
         }
         return;
       }
@@ -491,7 +564,6 @@ export const imageViewerFactory: ViewerFactory = {
           (t) => t.item.id === props.selectedThreadId
         );
         if (detail) {
-          const sel = getEffectiveSelector(detail);
           const card = renderThreadCard({
             detail,
             expanded: true,
@@ -504,23 +576,22 @@ export const imageViewerFactory: ViewerFactory = {
             callbacks: props.callbacks,
           });
           popoverHost.appendChild(card);
-          const anchor =
-            sel.kind === "spatial_region"
-              ? geometryToStageBox(sel.geometry)
-              : { left: 24, top: 24 };
-          positionFloatingPopover(card, stage, anchor);
+          positionFloatingPopover(card, currentPopoverAnchor());
           if (replyThreadId === detail.item.id) {
-            (
+            focusNoScroll(
               card.querySelector(
                 ".af-inline-reply-input"
               ) as HTMLTextAreaElement | null
-            )?.focus();
+            );
           }
         }
       }
     }
 
-    async function createSpatialDraft(geometry: Geometry2D): Promise<void> {
+    async function createSpatialDraft(
+      geometry: Geometry2D,
+      clickCoords?: PopoverAnchorCoords
+    ): Promise<void> {
       if (props.readonly) return;
       const clamped = clampGeometry2D(geometry);
       const viewport = currentViewport();
@@ -555,6 +626,7 @@ export const imageViewerFactory: ViewerFactory = {
           : undefined,
       };
       activeDraft = draft;
+      activeDraftClickCoords = clickCoords ?? null;
       draftBody = "";
       props.callbacks.onStartDraftAnchor(draft);
       renderOverlay();
@@ -562,28 +634,35 @@ export const imageViewerFactory: ViewerFactory = {
     }
 
     const onFrameMouseDown = (e: MouseEvent) => {
-      if (e.button === 1 || (e.button === 0 && (spacePressed || e.altKey))) {
+      if ((e.target as HTMLElement).closest(".af-spatial-box, .af-spatial-pin-group")) {
+        return;
+      }
+
+      if (
+        !props.readonly &&
+        e.button === 0 &&
+        (boxSelectMode || e.shiftKey) &&
+        !(spacePressed || e.altKey)
+      ) {
+        e.preventDefault();
+        const bounds = frame.getBoundingClientRect();
+        drawStartClientX = e.clientX;
+        drawStartClientY = e.clientY;
+        drawStartNorm = pointFromClientCoords(e.clientX, e.clientY, bounds);
+        drawCurrentNorm = { ...drawStartNorm };
+        isDrawingBox = true;
+        renderOverlay();
+        return;
+      }
+
+      if (e.button === 1 || e.button === 0) {
         e.preventDefault();
         isPanning = true;
         panStartClientX = e.clientX;
         panStartClientY = e.clientY;
         panOriginX = panX;
         panOriginY = panY;
-        return;
       }
-
-      if (e.button !== 0 || props.readonly) return;
-      if ((e.target as HTMLElement).closest(".af-spatial-box, .af-spatial-pin-group")) {
-        return;
-      }
-      e.preventDefault();
-      const bounds = frame.getBoundingClientRect();
-      drawStartClientX = e.clientX;
-      drawStartClientY = e.clientY;
-      drawStartNorm = pointFromClientCoords(e.clientX, e.clientY, bounds);
-      drawCurrentNorm = { ...drawStartNorm };
-      isDrawingBox = true;
-      renderOverlay();
     };
 
     const onStageContextMenu = (e: MouseEvent) => {
@@ -594,7 +673,23 @@ export const imageViewerFactory: ViewerFactory = {
       e.preventDefault();
       const bounds = frame.getBoundingClientRect();
       const pt = pointFromClientCoords(e.clientX, e.clientY, bounds);
-      void createSpatialDraft({ kind: "point", x: pt.x, y: pt.y });
+      const clickCoords: PopoverAnchorCoords = {
+        left: e.clientX,
+        top: e.clientY,
+        width: 0,
+        height: 0,
+      };
+      openContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Add Feedback Comment Here",
+          onSelect: () => {
+            void createSpatialDraft(
+              { kind: "point", x: pt.x, y: pt.y },
+              clickCoords
+            );
+          },
+        },
+      ]);
     };
 
     const onStageWheel = (e: WheelEvent) => {
@@ -674,6 +769,9 @@ export const imageViewerFactory: ViewerFactory = {
     const onWindowKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") spacePressed = false;
     };
+    const onWindowResize = () => {
+      repositionPopover();
+    };
 
     frame.addEventListener("mousedown", onFrameMouseDown);
     stage.addEventListener("contextmenu", onStageContextMenu);
@@ -683,16 +781,19 @@ export const imageViewerFactory: ViewerFactory = {
       window.addEventListener("mouseup", onWindowMouseUp);
       window.addEventListener("keydown", onWindowKeyDown);
       window.addEventListener("keyup", onWindowKeyUp);
+      window.addEventListener("resize", onWindowResize);
     }
 
     const onComposerSubmit = () => {
       activeDraft = null;
+      activeDraftClickCoords = null;
       draftBody = "";
       renderOverlay();
       renderPopover();
     };
     const onClearDraft = () => {
       activeDraft = null;
+      activeDraftClickCoords = null;
       draftBody = "";
       renderOverlay();
       renderPopover();
@@ -715,6 +816,7 @@ export const imageViewerFactory: ViewerFactory = {
           nextProps.threads.length > prevThreadCount
         ) {
           activeDraft = null;
+          activeDraftClickCoords = null;
           draftBody = "";
         }
         lastSelectedThreadId = nextProps.selectedThreadId;
@@ -728,7 +830,9 @@ export const imageViewerFactory: ViewerFactory = {
 
         if (nextPath !== loadedTargetPath) {
           activeDraft = null;
+          activeDraftClickCoords = null;
           draftBody = "";
+          pendingScrollThreadId = nextProps.selectedThreadId;
           void loadImageArtifact();
         }
         renderOverlay();
@@ -736,17 +840,8 @@ export const imageViewerFactory: ViewerFactory = {
       },
 
       scrollToThread(id: ThreadId): void {
-        const detail = props.threads.find((t) => t.item.id === id);
-        if (!detail) return;
-        const sel = getEffectiveSelector(detail);
-        if (sel.kind === "spatial_region") {
-          const sw = stage.clientWidth || 900;
-          const sh = stage.clientHeight || 650;
-          const pt = geometryAnchorPoint(sel.geometry);
-          panX = sw / 2 - pt.x * natW * zoom;
-          panY = sh / 2 - pt.y * natH * zoom;
-          applyTransform();
-        }
+        pendingScrollThreadId = id;
+        centerOnThread(id);
         renderOverlay();
         renderPopover();
       },
@@ -762,6 +857,7 @@ export const imageViewerFactory: ViewerFactory = {
           window.removeEventListener("mouseup", onWindowMouseUp);
           window.removeEventListener("keydown", onWindowKeyDown);
           window.removeEventListener("keyup", onWindowKeyUp);
+          window.removeEventListener("resize", onWindowResize);
         }
         root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", onClearDraft);

@@ -19,9 +19,9 @@ import {
 } from "../../core/selection.js";
 import { inferCodeLang, tokenizeCodeLines } from "../../core/tokenizer.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el } from "../../ui/dom.js";
+import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
-import { openContextMenu } from "../../ui/popover.js";
+import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
   getEffectiveSelector,
   highestPriorityStatus,
@@ -343,15 +343,47 @@ export const codeViewerFactory: ViewerFactory = {
             onContextMenu: (e: MouseEvent) => {
               if (props.readonly) return;
               e.preventDefault();
-              const textSel = extractSelectionLineSpanFromTable(tbody, lines);
+              const sel =
+                typeof window !== "undefined" ? window.getSelection() : null;
+              const rawSelected = sel && !sel.isCollapsed ? sel.toString() : "";
+              const textSel =
+                rawSelected.trim().length > 0
+                  ? extractSelectionLineSpanFromTable(tbody, lines)
+                  : null;
+              const hasSelectedText =
+                rawSelected.trim().length > 0 &&
+                sel !== null &&
+                sel.rangeCount > 0 &&
+                tbody.contains(sel.getRangeAt(0).commonAncestorContainer);
+
+              if (textSel || hasSelectedText) {
+                const span: LineSpan =
+                  textSel ?? { start_line: lineNum, end_line: lineNum };
+                openContextMenu(e.clientX, e.clientY, [
+                  {
+                    label: "Add Feedback Comment",
+                    onSelect: () => {
+                      anchorLine = span.start_line;
+                      openDraftForSpan(span);
+                    },
+                  },
+                  {
+                    label: "Copy",
+                    onSelect: () => {
+                      void copyTextToClipboard(rawSelected);
+                    },
+                  },
+                ]);
+                return;
+              }
+
               const span: LineSpan =
-                textSel ??
-                (selectedSpan && lineInSpan(lineNum, selectedSpan)
+                selectedSpan && lineInSpan(lineNum, selectedSpan)
                   ? selectedSpan
-                  : { start_line: lineNum, end_line: lineNum });
+                  : { start_line: lineNum, end_line: lineNum };
               openContextMenu(e.clientX, e.clientY, [
                 {
-                  label: "Add Comment",
+                  label: "Add Feedback Comment Here",
                   onSelect: () => {
                     anchorLine = span.start_line;
                     openDraftForSpan(span);
@@ -562,12 +594,12 @@ export const codeViewerFactory: ViewerFactory = {
         const ta = scrollHost.querySelector(
           ".af-inline-textarea"
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       } else if (activeReplyThreadId) {
         const ta = scrollHost.querySelector(
           `[data-thread-id="${activeReplyThreadId}"] .af-inline-reply-input`
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       }
     }
 

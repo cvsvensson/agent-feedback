@@ -25,9 +25,9 @@ import {
 } from "../../core/selection.js";
 import { tokenizeCodeLines } from "../../core/tokenizer.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el } from "../../ui/dom.js";
+import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
-import { openContextMenu } from "../../ui/popover.js";
+import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import { codeViewerFactory } from "../code/index.js";
 import {
   getEffectiveSelector,
@@ -164,22 +164,12 @@ export const markdownViewerFactory: ViewerFactory = {
     const replyDrafts = new Map<ThreadId, string>();
     let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
 
-    let pendingSelection: {
-      startBlock: ParsedMarkdownBlock;
-      endBlock: ParsedMarkdownBlock;
-      selectedText: string;
-    } | null = null;
-
     const root = el("div", { className: "af-viewer-shell af-md-viewer" });
     const subBar = el("div", { className: "af-viewer-subbar" });
     const stage = el("div", { className: "af-md-stage" });
-    const selectionActionBar = el("div", {
-      className: "af-md-selection-pill hidden",
-    });
 
     root.appendChild(subBar);
     root.appendChild(stage);
-    root.appendChild(selectionActionBar);
 
     clearChildren(container);
     container.appendChild(root);
@@ -331,7 +321,6 @@ export const markdownViewerFactory: ViewerFactory = {
       activeDraft = draft;
       activeDraftTargetOrdinal = block.blockOrdinal;
       props.callbacks.onStartDraftAnchor(draft);
-      hideSelectionPill();
       renderPreviewBlocks();
     }
 
@@ -342,10 +331,51 @@ export const markdownViewerFactory: ViewerFactory = {
       renderPreviewBlocks();
     }
 
-    function hideSelectionPill(): void {
-      pendingSelection = null;
-      selectionActionBar.classList.add("hidden");
-      clearChildren(selectionActionBar);
+    function getCurrentMarkdownSelection(): {
+      startBlock: ParsedMarkdownBlock;
+      endBlock: ParsedMarkdownBlock;
+      selectedText: string;
+      rawSelected: string;
+    } | null {
+      if (typeof window === "undefined") return null;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return null;
+      const rawSelected = sel.toString();
+      const selectedText = rawSelected.trim();
+      if (!selectedText) return null;
+
+      if (sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        if (!stage.contains(range.commonAncestorContainer)) return null;
+      }
+
+      const anchorBlockEl = (
+        sel.anchorNode instanceof HTMLElement
+          ? sel.anchorNode
+          : sel.anchorNode?.parentElement
+      )?.closest("[data-block-ordinal]") as HTMLElement | null;
+      const focusBlockEl = (
+        sel.focusNode instanceof HTMLElement
+          ? sel.focusNode
+          : sel.focusNode?.parentElement
+      )?.closest("[data-block-ordinal]") as HTMLElement | null;
+
+      if (!anchorBlockEl || !focusBlockEl) return null;
+      if (!stage.contains(anchorBlockEl) || !stage.contains(focusBlockEl)) {
+        return null;
+      }
+
+      const ordA = Number.parseInt(anchorBlockEl.dataset.blockOrdinal ?? "", 10);
+      const ordB = Number.parseInt(focusBlockEl.dataset.blockOrdinal ?? "", 10);
+      if (Number.isNaN(ordA) || Number.isNaN(ordB)) return null;
+
+      const startOrd = Math.min(ordA, ordB);
+      const endOrd = Math.max(ordA, ordB);
+      const startBlock = parsedDoc.blocks.find((b) => b.blockOrdinal === startOrd);
+      const endBlock = parsedDoc.blocks.find((b) => b.blockOrdinal === endOrd);
+      if (!startBlock || !endBlock) return null;
+
+      return { startBlock, endBlock, selectedText, rawSelected };
     }
 
     function resolveThreadBlockOrdinal(detail: FeedbackDetail): number | "whole" {
@@ -640,12 +670,12 @@ export const markdownViewerFactory: ViewerFactory = {
         const ta = stage.querySelector(
           ".af-inline-textarea"
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       } else if (activeReplyThreadId) {
         const ta = stage.querySelector(
           `[data-thread-id="${activeReplyThreadId}"] .af-inline-reply-input`
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       }
     }
 
@@ -750,12 +780,12 @@ export const markdownViewerFactory: ViewerFactory = {
             if (props.readonly) return;
             e.preventDefault();
             e.stopPropagation();
-            const selSnap = pendingSelection;
-            openContextMenu(e.clientX, e.clientY, [
-              {
-                label: "Add Comment",
-                onSelect: () => {
-                  if (selSnap) {
+            const selSnap = getCurrentMarkdownSelection();
+            if (selSnap) {
+              openContextMenu(e.clientX, e.clientY, [
+                {
+                  label: "Add Feedback Comment",
+                  onSelect: () => {
                     const info = getMarkdownContent(props);
                     const quote = buildQuoteForSelection(
                       info.text,
@@ -768,9 +798,23 @@ export const markdownViewerFactory: ViewerFactory = {
                       quote,
                       selSnap.endBlock.endLine
                     );
-                  } else {
-                    startBlockDraft(block);
-                  }
+                  },
+                },
+                {
+                  label: "Copy",
+                  onSelect: () => {
+                    void copyTextToClipboard(selSnap.rawSelected);
+                  },
+                },
+              ]);
+              return;
+            }
+
+            openContextMenu(e.clientX, e.clientY, [
+              {
+                label: "Add Feedback Comment Here",
+                onSelect: () => {
+                  startBlockDraft(block);
                 },
               },
             ]);
@@ -787,7 +831,6 @@ export const markdownViewerFactory: ViewerFactory = {
 
     function renderModeContent(): void {
       if (viewMode === "raw") {
-        hideSelectionPill();
         clearChildren(stage);
         stage.className = "af-md-stage af-md-raw-host";
         rawInstance = codeViewerFactory.mount(stage, props);
@@ -799,90 +842,6 @@ export const markdownViewerFactory: ViewerFactory = {
         renderPreviewBlocks();
       }
     }
-
-    const onStageMouseUp = () => {
-      if (
-        viewMode !== "preview" ||
-        props.readonly ||
-        typeof window === "undefined"
-      ) {
-        return;
-      }
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed) {
-        hideSelectionPill();
-        return;
-      }
-      const selectedText = sel.toString().trim();
-      if (!selectedText) {
-        hideSelectionPill();
-        return;
-      }
-
-      const anchorBlockEl = (
-        sel.anchorNode instanceof HTMLElement
-          ? sel.anchorNode
-          : sel.anchorNode?.parentElement
-      )?.closest("[data-block-ordinal]") as HTMLElement | null;
-      const focusBlockEl = (
-        sel.focusNode instanceof HTMLElement
-          ? sel.focusNode
-          : sel.focusNode?.parentElement
-      )?.closest("[data-block-ordinal]") as HTMLElement | null;
-
-      if (!anchorBlockEl || !focusBlockEl) {
-        hideSelectionPill();
-        return;
-      }
-
-      const ordA = Number.parseInt(anchorBlockEl.dataset.blockOrdinal ?? "", 10);
-      const ordB = Number.parseInt(focusBlockEl.dataset.blockOrdinal ?? "", 10);
-      if (Number.isNaN(ordA) || Number.isNaN(ordB)) return;
-
-      const startOrd = Math.min(ordA, ordB);
-      const endOrd = Math.max(ordA, ordB);
-      const startBlock = parsedDoc.blocks.find((b) => b.blockOrdinal === startOrd);
-      const endBlock = parsedDoc.blocks.find((b) => b.blockOrdinal === endOrd);
-      if (!startBlock || !endBlock) return;
-
-      pendingSelection = { startBlock, endBlock, selectedText };
-      clearChildren(selectionActionBar);
-      selectionActionBar.classList.remove("hidden");
-      selectionActionBar.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-primary af-btn-sm",
-            onMouseDown: (e: MouseEvent) => {
-              e.preventDefault();
-            },
-            onClick: () => {
-              if (!pendingSelection) return;
-              const info = getMarkdownContent(props);
-              const quote = buildQuoteForSelection(
-                info.text,
-                pendingSelection.selectedText,
-                pendingSelection.startBlock.startLine,
-                pendingSelection.endBlock.endLine
-              );
-              startBlockDraft(
-                pendingSelection.startBlock,
-                quote,
-                pendingSelection.endBlock.endLine
-              );
-            },
-          },
-          createIcon("messageSquare", 13),
-          `Add Comment (${formatLineSpan({
-            start_line: startBlock.startLine,
-            end_line: endBlock.endLine,
-          })})`
-        )
-      );
-    };
-
-    stage.addEventListener("mouseup", onStageMouseUp);
 
     const onComposerSubmit = () => {
       activeDraft = null;
@@ -925,7 +884,6 @@ export const markdownViewerFactory: ViewerFactory = {
           activeDraft = null;
           activeDraftTargetOrdinal = null;
           draftBody = "";
-          hideSelectionPill();
         } else if (
           nextProps.viewMode &&
           (nextProps.viewMode === "preview" || nextProps.viewMode === "raw") &&
@@ -984,7 +942,6 @@ export const markdownViewerFactory: ViewerFactory = {
       },
 
       destroy(): void {
-        stage.removeEventListener("mouseup", onStageMouseUp);
         root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", clearDraft);
         if (rawInstance) {

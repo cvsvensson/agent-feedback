@@ -112,6 +112,7 @@ class MiniElement extends MiniNode {
   checked = false;
   src = "";
   onload: (() => void) | null = null;
+  focusCalls: Array<FocusOptions | undefined> = [];
 
   constructor(tag: string) {
     super(1);
@@ -234,7 +235,9 @@ class MiniElement extends MiniNode {
     }
     return out;
   }
-  focus(): void {}
+  focus(opts?: FocusOptions): void {
+    this.focusCalls.push(opts);
+  }
   scrollIntoView(): void {}
 }
 
@@ -259,13 +262,22 @@ function matchesSelector(el: MiniElement, selector: string): boolean {
   return false;
 }
 
-function installMiniDom(): { restore: () => void; body: MiniElement } {
+function installMiniDom(): {
+  restore: () => void;
+  body: MiniElement;
+  win: Record<string, unknown>;
+  copiedTexts: string[];
+  windowListeners: Map<string, Set<(ev: unknown) => void>>;
+} {
   const g = globalThis as Record<string, unknown>;
   const prevDoc = g["document"];
   const prevCustomEvent = g["CustomEvent"];
   const prevHtmlEl = g["HTMLElement"];
   const prevWindow = g["window"];
   const prevDomMatrix = g["DOMMatrix"];
+  const prevNavigator = g["navigator"];
+  const windowListeners = new Map<string, Set<(ev: unknown) => void>>();
+  const copiedTexts: string[] = [];
 
   class MiniDOMMatrix {
     a = 1;
@@ -310,15 +322,35 @@ function installMiniDom(): { restore: () => void; body: MiniElement } {
       this.bubbles = Boolean(init?.bubbles);
     }
   };
-  g["window"] = {
+  const win: Record<string, unknown> = {
     devicePixelRatio: 1,
     innerWidth: 1280,
     innerHeight: 800,
     location: { protocol: "http:" },
     getSelection: () => null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      let set = windowListeners.get(type);
+      if (!set) {
+        set = new Set();
+        windowListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+      windowListeners.get(type)?.delete(fn);
+    },
   };
+  g["window"] = win;
+  Object.defineProperty(g, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (text: string) => {
+          copiedTexts.push(text);
+        },
+      },
+    },
+  });
   g["document"] = {
     body,
     activeElement: null,
@@ -331,18 +363,29 @@ function installMiniDom(): { restore: () => void; body: MiniElement } {
 
   return {
     body,
+    win,
+    copiedTexts,
+    windowListeners,
     restore: () => {
       g["document"] = prevDoc;
       g["CustomEvent"] = prevCustomEvent;
       g["HTMLElement"] = prevHtmlEl;
       g["window"] = prevWindow;
       g["DOMMatrix"] = prevDomMatrix;
+      if (prevNavigator === undefined) {
+        delete g["navigator"];
+      } else {
+        Object.defineProperty(g, "navigator", {
+          configurable: true,
+          value: prevNavigator,
+        });
+      }
     },
   };
 }
 
-test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on gutter + or right-click Add Comment", () => {
-  const { body, restore } = installMiniDom();
+test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on gutter + or right-click Add Feedback Comment", async () => {
+  const { body, win, copiedTexts, restore } = installMiniDom();
   try {
     const sampleRs = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.rs"),
@@ -391,19 +434,52 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
     const composer = miniContainer.querySelector(".af-inline-composer")!;
     assert.ok(composer);
     assert.equal(composer.querySelectorAll("select").length, 0);
+    await new Promise((r) => setTimeout(r, 5));
+    const ta = composer.querySelector(".af-inline-textarea")!;
+    assert.deepEqual(ta.focusCalls[0], { preventScroll: true });
 
-    // Right-click on line 20 opens context menu with "Add Comment"
+    // Right-click on line 20 without text selection opens context menu with "Add Feedback Comment Here"
     const line20Row = miniContainer.querySelector('[data-line="20"]')!;
     for (const fn of line20Row.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 50, clientY: 60, preventDefault: () => {} });
     }
-    const menuItem = body.querySelector(".af-context-menu-item");
-    assert.ok(menuItem);
-    assert.equal(menuItem.textContent, "Add Comment");
-    for (const fn of menuItem.listeners.get("click") ?? []) {
+    const menuItems = body.querySelectorAll(".af-context-menu-item");
+    assert.equal(menuItems.length, 1);
+    assert.equal(menuItems[0]!.textContent, "Add Feedback Comment Here");
+    for (const fn of menuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 2);
+
+    // Right-click with selected text opens "Add Feedback Comment" + "Copy"
+    const line20Cell = line20Row.querySelector(".af-code-cell")!;
+    const textNode = line20Cell.firstChild!;
+    win.getSelection = () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "clamp",
+      getRangeAt: () => ({
+        commonAncestorContainer: line20Cell,
+        startContainer: textNode,
+        endContainer: textNode,
+        startOffset: 0,
+        endOffset: 5,
+      }),
+    });
+    for (const fn of line20Row.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 80, clientY: 90, preventDefault: () => {} });
+    }
+    const selMenuItems = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      selMenuItems.map((m) => m.textContent),
+      ["Add Feedback Comment", "Copy"]
+    );
+    for (const fn of selMenuItems[1]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(copiedTexts, ["clamp"]);
+    win.getSelection = () => null;
 
     // Update preserves scroll
     instance.update({
@@ -431,8 +507,8 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
   }
 });
 
-test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & markdown_block, and toggles Raw", () => {
-  const { restore } = installMiniDom();
+test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & markdown_block, uses right-click menu, and toggles Raw", async () => {
+  const { body, win, copiedTexts, restore } = installMiniDom();
   try {
     const sampleMd = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.md"),
@@ -440,6 +516,7 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
     );
     const maliciousMd = `${sampleMd}\n\n<script>alert(1)</script> [xss](javascript:alert(1))\n`;
     const container = new MiniElement("div") as unknown as HTMLElement;
+    const drafts: unknown[] = [];
 
     const target = {
       kind: "workspace_file" as const,
@@ -530,7 +607,7 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       selectedThreadId: mdThread.item.id,
       callbacks: {
         onSelectThread: () => {},
-        onStartDraftAnchor: () => {},
+        onStartDraftAnchor: (d) => drafts.push(d),
         onReplyThread: async () => {},
         onResolveThread: async (id) => {
           resolvedIds.push(id);
@@ -576,6 +653,46 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       assert.equal(href.startsWith("javascript:"), false);
     }
 
+    // Right-click on block without text selection shows "Add Feedback Comment Here"
+    for (const fn of paraBlock.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 40, clientY: 60, preventDefault: () => {}, stopPropagation: () => {} });
+    }
+    const blockMenu = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      blockMenu.map((m) => m.textContent),
+      ["Add Feedback Comment Here"]
+    );
+    for (const fn of blockMenu[0]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(drafts.length, 1);
+
+    // Re-query paraBlock after re-render and right-click WITH text selection -> "Add Feedback Comment" + "Copy"
+    const paraBlock2 = miniContainer.querySelector('[data-block-ordinal="3"]')!;
+    const paraBody = paraBlock2.querySelector(".af-md-p")!;
+    win.getSelection = () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "overview quote",
+      anchorNode: paraBody,
+      focusNode: paraBody,
+      getRangeAt: () => ({ commonAncestorContainer: paraBody }),
+    });
+    for (const fn of paraBlock2.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 45, clientY: 65, preventDefault: () => {}, stopPropagation: () => {} });
+    }
+    const selMenu = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      selMenu.map((m) => m.textContent),
+      ["Add Feedback Comment", "Copy"]
+    );
+    for (const fn of selMenu[1]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(copiedTexts, ["overview quote"]);
+    win.getSelection = () => null;
+
     // Switch to Raw mode
     instance.update({
       target,
@@ -603,8 +720,8 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
   }
 });
 
-test("DiffViewer renders unified & split diff hunks and emits valid DiffRange drafts", () => {
-  const { restore } = installMiniDom();
+test("DiffViewer renders unified & split diff hunks, uses right-click menu, and emits valid DiffRange drafts", async () => {
+  const { body, win, copiedTexts, restore } = installMiniDom();
   try {
     const container = new MiniElement("div") as unknown as HTMLElement;
     const drafts: Array<{ selector: Record<string, unknown> }> = [];
@@ -666,6 +783,47 @@ test("DiffViewer renders unified & split diff hunks and emits valid DiffRange dr
     assert.equal(drafts[0]!.selector.side, "new");
     assert.deepEqual(drafts[0]!.selector.new_lines, { start_line: 11, end_line: 11 });
 
+    // Right-click row without selection -> "Add Feedback Comment Here"
+    for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 60, clientY: 80, preventDefault: () => {} });
+    }
+    const diffMenu = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      diffMenu.map((m) => m.textContent),
+      ["Add Feedback Comment Here"]
+    );
+    for (const fn of diffMenu[0]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(drafts.length, 2);
+
+    // Right-click row WITH selection -> "Add Feedback Comment" + "Copy"
+    const codeCell = addedRow.querySelector(".af-code-cell")!;
+    win.getSelection = () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "let y = new();",
+      getRangeAt: () => ({
+        commonAncestorContainer: codeCell,
+        startContainer: codeCell,
+        endContainer: codeCell,
+      }),
+    });
+    for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
+      fn({ clientX: 65, clientY: 85, preventDefault: () => {} });
+    }
+    const diffSelMenu = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      diffSelMenu.map((m) => m.textContent),
+      ["Add Feedback Comment", "Copy"]
+    );
+    for (const fn of diffSelMenu[1]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(copiedTexts, ["let y = new();"]);
+    win.getSelection = () => null;
+
     // Switch to Split view
     const splitBtn = miniContainer
       .querySelectorAll(".af-seg-btn")
@@ -681,11 +839,11 @@ test("DiffViewer renders unified & split diff hunks and emits valid DiffRange dr
   }
 });
 
-test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-click pin & source hint chips", async () => {
-  const { restore } = installMiniDom();
+test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-click menu pin, Draw Box, and fixed popover", async () => {
+  const { body, windowListeners, restore } = installMiniDom();
   try {
     const container = new MiniElement("div") as unknown as HTMLElement;
-    const drafts: unknown[] = [];
+    const drafts: Array<{ selector: Record<string, unknown> }> = [];
     const navigatedHints: SourceHint[] = [];
     const svgBytes = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.svg")
@@ -747,7 +905,8 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
       selectedThreadId: thread.item.id,
       callbacks: {
         onSelectThread: () => {},
-        onStartDraftAnchor: (d) => drafts.push(d),
+        onStartDraftAnchor: (d) =>
+          drafts.push(d as unknown as { selector: Record<string, unknown> }),
         onNavigateSourceHint: (h) => navigatedHints.push(h),
         resolveBlobUrl: (s) => `/api/blobs/${s}`,
         readArtifactBytes: async () => ({
@@ -764,6 +923,14 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
     assert.ok(miniContainer.querySelector(".af-image-el"));
     assert.equal(miniContainer.querySelectorAll("script").length, 0);
 
+    // Popover host sits on viewer root (not inside stage), fixed & zIndex 1000
+    const stage = miniContainer.querySelector(".af-image-stage")!;
+    assert.equal(stage.querySelector(".af-popover-host"), null);
+    const popoverCard = miniContainer.querySelector(".af-popover-card")!;
+    assert.ok(popoverCard);
+    assert.equal(popoverCard.style.position, "fixed");
+    assert.equal(popoverCard.style.zIndex, "1000");
+
     // Popover shows clickable source_hint chip -> triggers onNavigateSourceHint
     const hintChip = miniContainer.querySelector(".af-source-hint-chip")!;
     assert.ok(hintChip);
@@ -774,8 +941,42 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
     assert.equal(navigatedHints.length, 1);
     assert.equal(navigatedHints[0]!.path, "diagram.d2");
 
-    // Right-click on stage creates SpatialRegion point draft
-    const stage = miniContainer.querySelector(".af-image-stage")!;
+    // Plain left drag without Draw Box or Shift pans instead of drawing a box
+    const frame = miniContainer.querySelector(".af-image-frame")!;
+    for (const fn of frame.listeners.get("mousedown") ?? []) {
+      fn({
+        button: 0,
+        shiftKey: false,
+        clientX: 100,
+        clientY: 100,
+        target: miniContainer.querySelector(".af-image-el"),
+        preventDefault: () => {},
+      });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0, clientX: 250, clientY: 220 });
+    }
+    assert.equal(drafts.length, 0);
+
+    // Shift + drag draws rectangle & opens spatial rect draft
+    for (const fn of frame.listeners.get("mousedown") ?? []) {
+      fn({
+        button: 0,
+        shiftKey: true,
+        clientX: 100,
+        clientY: 100,
+        target: miniContainer.querySelector(".af-image-el"),
+        preventDefault: () => {},
+      });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0, clientX: 260, clientY: 220 });
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(drafts.length, 1);
+    assert.equal((drafts[0]!.selector.geometry as { kind: string }).kind, "rect");
+
+    // Right-click on stage opens context menu with "Add Feedback Comment Here"
     for (const fn of stage.listeners.get("contextmenu") ?? []) {
       fn({
         clientX: 200,
@@ -784,8 +985,15 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
         preventDefault: () => {},
       });
     }
+    const ctxItem = body.querySelector(".af-context-menu-item")!;
+    assert.ok(ctxItem);
+    assert.equal(ctxItem.textContent, "Add Feedback Comment Here");
+    for (const fn of ctxItem.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
     await new Promise((r) => setTimeout(r, 15));
-    assert.equal(drafts.length, 1);
+    assert.equal(drafts.length, 2);
+    assert.equal((drafts[1]!.selector.geometry as { kind: string }).kind, "point");
 
     instance.destroy();
   } finally {
@@ -793,8 +1001,8 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
   }
 });
 
-test("PdfViewer mounts sample.pdf cleanly using pdfjs-dist worker fallback in Node and supports right-click pin", async () => {
-  const { restore } = installMiniDom();
+test("PdfViewer does not auto-open composer on plain selection mouseup, uses right-click menu + Draw Box, and positions fixed popover", async () => {
+  const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const pdfBytes = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.pdf")
@@ -837,8 +1045,97 @@ test("PdfViewer mounts sample.pdf cleanly using pdfjs-dist worker fallback in No
     const pages = miniContainer.querySelectorAll(".af-pdf-page");
     assert.ok(pages.length >= 1);
 
-    // Right-click pin on page 1 emits SpatialRegion point draft
+    // Popover host must NOT be inside .af-pdf-scroll below PDF pages
+    const pdfScroll = miniContainer.querySelector(".af-pdf-scroll")!;
+    assert.equal(pdfScroll.querySelector(".af-popover-host"), null);
+    assert.ok(miniContainer.querySelector(".af-popover-host"));
+
     const page1 = pages[0]!;
+    const textLayer1 = page1.querySelector(".af-pdf-text-layer")!;
+    const mockRange = {
+      commonAncestorContainer: textLayer1,
+      getClientRects: () => [
+        { left: 40, top: 60, right: 180, bottom: 80, width: 140, height: 20 },
+      ],
+      getBoundingClientRect: () => ({
+        left: 40,
+        top: 60,
+        right: 180,
+        bottom: 80,
+        width: 140,
+        height: 20,
+      }),
+    };
+    win.getSelection = () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "Sample PDF Heading",
+      getRangeAt: () => mockRange,
+    });
+
+    // Bug A check: Plain mouseup with selected text MUST NOT open comment composer!
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0, target: textLayer1, clientX: 180, clientY: 80 });
+    }
+    assert.equal(drafts.length, 0);
+    assert.equal(miniContainer.querySelector(".af-popover-card"), null);
+
+    // Right-click WITH selected text shows "Add Feedback Comment" and "Copy"
+    for (const fn of page1.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 180,
+        clientY: 80,
+        target: textLayer1,
+        preventDefault: () => {},
+      });
+    }
+    const selMenuItems = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      selMenuItems.map((m) => m.textContent),
+      ["Add Feedback Comment", "Copy"]
+    );
+
+    // Clicking "Copy" copies selected text without opening draft
+    for (const fn of selMenuItems[1]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(copiedTexts, ["Sample PDF Heading"]);
+    assert.equal(drafts.length, 0);
+
+    // Re-open right-click menu and click "Add Feedback Comment" -> creates pdf_text draft & fixed popover
+    for (const fn of page1.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 1200,
+        clientY: 750,
+        target: textLayer1,
+        preventDefault: () => {},
+      });
+    }
+    const addTextItem = body.querySelectorAll(".af-context-menu-item")[0]!;
+    for (const fn of addTextItem.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]!.selector.kind, "pdf_text");
+
+    const popoverCard = miniContainer.querySelector(".af-popover-card")!;
+    assert.ok(popoverCard);
+    assert.equal(popoverCard.style.position, "fixed");
+    assert.equal(popoverCard.style.zIndex, "1000");
+    // Clamped inside 1280x800 viewport with 12px padding even near bottom-right corner
+    const pLeft = Number.parseInt(String(popoverCard.style.left), 10);
+    const pTop = Number.parseInt(String(popoverCard.style.top), 10);
+    assert.ok(pLeft >= 12 && pLeft <= 1280 - 300 - 12);
+    assert.ok(pTop >= 12 && pTop <= 800 - 160 - 12);
+
+    // Check textarea.focus({ preventScroll: true }) was called!
+    await new Promise((r) => setTimeout(r, 5));
+    const ta = popoverCard.querySelector(".af-inline-textarea")!;
+    assert.deepEqual(ta.focusCalls[0], { preventScroll: true });
+
+    // Clear selection and right-click on page 1 -> shows "Add Feedback Comment Here" -> SpatialRegion point
+    win.getSelection = () => null;
     for (const fn of page1.listeners.get("contextmenu") ?? []) {
       fn({
         clientX: 160,
@@ -847,13 +1144,49 @@ test("PdfViewer mounts sample.pdf cleanly using pdfjs-dist worker fallback in No
         preventDefault: () => {},
       });
     }
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(drafts.length, 1);
-    assert.equal(drafts[0]!.selector.kind, "spatial_region");
-    assert.equal(drafts[0]!.selector.page, 1);
+    const pointMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
-      (drafts[0]!.selector.geometry as { kind: string }).kind,
+      pointMenuItems.map((m) => m.textContent),
+      ["Add Feedback Comment Here"]
+    );
+    for (const fn of pointMenuItems[0]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(drafts.length, 2);
+    assert.equal(drafts[1]!.selector.kind, "spatial_region");
+    assert.equal(drafts[1]!.selector.page, 1);
+    assert.equal(
+      (drafts[1]!.selector.geometry as { kind: string }).kind,
       "point"
+    );
+
+    // Explicit "Draw Box" mode drag opens spatial_region rect draft
+    const drawBoxBtn = miniContainer
+      .querySelectorAll("button")
+      .find((b) => b.textContent.includes("Draw Box"))!;
+    assert.ok(drawBoxBtn);
+    for (const fn of drawBoxBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    for (const fn of page1.listeners.get("mousedown") ?? []) {
+      fn({
+        button: 0,
+        shiftKey: false,
+        clientX: 100,
+        clientY: 100,
+        target: page1,
+        preventDefault: () => {},
+      });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0, clientX: 280, clientY: 240 });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(drafts.length, 3);
+    assert.equal(
+      (drafts[2]!.selector.geometry as { kind: string }).kind,
+      "rect"
     );
 
     instance.destroy();

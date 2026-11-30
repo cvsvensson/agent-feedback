@@ -31,6 +31,17 @@ interface ManagedThread {
   targetPath: SafeRelativePath | null;
 }
 
+export interface ManagedThreadRecord {
+  session: WorkspaceSession;
+  detail: FeedbackDetail;
+  targetPath: SafeRelativePath | null;
+}
+
+export interface ThreadActionTarget {
+  session: WorkspaceSession;
+  detail: FeedbackDetail;
+}
+
 interface PendingSelectionHint {
   uri: string;
   span: LineSpan;
@@ -147,6 +158,7 @@ function toVsCodeRange(
 export interface CommentsManagerOptions {
   resolveSessionForUri: (uri: vscode.Uri) => WorkspaceSession | undefined;
   onCountsUpdated: () => void;
+  onThreadsUpdated?: () => void;
   onLog: (line: string) => void;
 }
 
@@ -158,6 +170,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   private readonly controller: vscode.CommentController;
   private readonly options: CommentsManagerOptions;
   private readonly threadsByKey = new Map<string, ManagedThread>();
+  private readonly detailsByKey = new Map<string, ManagedThreadRecord>();
   private readonly threadMeta = new WeakMap<
     vscode.CommentThread,
     { session: WorkspaceSession; id: ThreadId }
@@ -196,11 +209,24 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       entry.thread.dispose();
     }
     this.threadsByKey.clear();
+    this.detailsByKey.clear();
     this.diffCacheByRoot.clear();
     for (const d of this.disposables) {
       d.dispose();
     }
     this.disposables.length = 0;
+  }
+
+  getAllThreads(): ManagedThreadRecord[] {
+    return [...this.detailsByKey.values()];
+  }
+
+  getDetailsMap(): Map<ThreadId, FeedbackDetail> {
+    const map = new Map<ThreadId, FeedbackDetail>();
+    for (const rec of this.detailsByKey.values()) {
+      map.set(rec.detail.item.id, rec.detail);
+    }
+    return map;
   }
 
   disposeWorkspace(workspaceRoot: string): void {
@@ -211,8 +237,14 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         this.threadsByKey.delete(key);
       }
     }
+    for (const key of this.detailsByKey.keys()) {
+      if (key.startsWith(prefix)) {
+        this.detailsByKey.delete(key);
+      }
+    }
     this.diffCacheByRoot.delete(workspaceRoot);
     this.options.onCountsUpdated();
+    this.options.onThreadsUpdated?.();
   }
 
   /**
@@ -233,7 +265,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       for (const summary of items) {
         const key = this.threadKey(session.workspaceRoot, summary.id);
         seenKeys.add(key);
-        const existing = this.threadsByKey.get(key);
+        const existing = this.detailsByKey.get(key);
         if (!existing || forceRefresh || existing.detail.etag !== summary.etag) {
           toFetch.push(summary);
         }
@@ -244,6 +276,11 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         if (key.startsWith(prefix) && !seenKeys.has(key)) {
           entry.thread.dispose();
           this.threadsByKey.delete(key);
+        }
+      }
+      for (const key of this.detailsByKey.keys()) {
+        if (key.startsWith(prefix) && !seenKeys.has(key)) {
+          this.detailsByKey.delete(key);
         }
       }
 
@@ -272,6 +309,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           })
         );
       }
+      this.options.onThreadsUpdated?.();
     } catch (err) {
       this.options.onLog(
         `Failed to sync workspace ${session.workspaceName}: ${formatError(err)}`
@@ -312,7 +350,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       const impacted: ThreadId[] = [];
       const prefix = `${session.workspaceRoot}::`;
 
-      for (const [key, entry] of this.threadsByKey.entries()) {
+      for (const [key, entry] of this.detailsByKey.entries()) {
         if (!key.startsWith(prefix)) continue;
         const hitsTarget = entry.targetPath && changed.has(entry.targetPath);
         const hitsHint = entry.detail.item.source_hints?.some((h) =>
@@ -340,7 +378,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       this.diffCacheByRoot.delete(session.workspaceRoot);
       const impacted: ThreadId[] = [];
       const prefix = `${session.workspaceRoot}::`;
-      for (const [key, entry] of this.threadsByKey.entries()) {
+      for (const [key, entry] of this.detailsByKey.entries()) {
         if (
           key.startsWith(prefix) &&
           entry.detail.item.anchor.target.kind === "git_diff_entry"
@@ -529,79 +567,125 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     }
   }
 
-  async resolveThread(thread: vscode.CommentThread): Promise<void> {
-    const meta = this.threadMeta.get(thread);
-    if (!meta) return;
-    const managed = this.threadsByKey.get(
-      this.threadKey(meta.session.workspaceRoot, meta.id)
+  private resolveActionTarget(
+    target: vscode.CommentThread | ThreadActionTarget
+  ): { session: WorkspaceSession; id: ThreadId; thread?: vscode.CommentThread } | null {
+    if (
+      target &&
+      typeof target === "object" &&
+      "session" in target &&
+      "detail" in target
+    ) {
+      return {
+        session: target.session,
+        id: target.detail.item.id,
+      };
+    }
+    const meta = this.threadMeta.get(target);
+    if (!meta) return null;
+    return {
+      session: meta.session,
+      id: meta.id,
+      thread: target,
+    };
+  }
+
+  async resolveThread(
+    target: vscode.CommentThread | ThreadActionTarget
+  ): Promise<void> {
+    const resolved = this.resolveActionTarget(target);
+    if (!resolved) return;
+    const managed = this.detailsByKey.get(
+      this.threadKey(resolved.session.workspaceRoot, resolved.id)
     );
     try {
-      const updated = await meta.session.rpc.request<FeedbackDetail>(
+      const updated = await resolved.session.rpc.request<FeedbackDetail>(
         "feedback.resolve",
         {
-          id: meta.id,
+          id: resolved.id,
           request: {
             author: "user",
             expected_etag: managed?.detail.etag ?? null,
           },
         }
       );
-      this.upsertThread(meta.session, updated, true);
-      await this.refreshSessionCounts(meta.session);
+      this.upsertThread(resolved.session, updated, true);
+      await this.refreshSessionCounts(resolved.session);
     } catch (err) {
-      await this.handleMutationError(meta.session, meta.id, "resolve", err);
+      await this.handleMutationError(
+        resolved.session,
+        resolved.id,
+        "resolve",
+        err
+      );
     }
   }
 
-  async reopenThread(thread: vscode.CommentThread): Promise<void> {
-    const meta = this.threadMeta.get(thread);
-    if (!meta) return;
-    const managed = this.threadsByKey.get(
-      this.threadKey(meta.session.workspaceRoot, meta.id)
+  async reopenThread(
+    target: vscode.CommentThread | ThreadActionTarget
+  ): Promise<void> {
+    const resolved = this.resolveActionTarget(target);
+    if (!resolved) return;
+    const managed = this.detailsByKey.get(
+      this.threadKey(resolved.session.workspaceRoot, resolved.id)
     );
     try {
-      const updated = await meta.session.rpc.request<FeedbackDetail>(
+      const updated = await resolved.session.rpc.request<FeedbackDetail>(
         "feedback.reopen",
         {
-          id: meta.id,
+          id: resolved.id,
           request: {
             author: "user",
             expected_etag: managed?.detail.etag ?? null,
           },
         }
       );
-      this.upsertThread(meta.session, updated, true);
-      await this.refreshSessionCounts(meta.session);
+      this.upsertThread(resolved.session, updated, true);
+      await this.refreshSessionCounts(resolved.session);
     } catch (err) {
-      await this.handleMutationError(meta.session, meta.id, "reopen", err);
+      await this.handleMutationError(
+        resolved.session,
+        resolved.id,
+        "reopen",
+        err
+      );
     }
   }
 
-  async deleteThread(thread: vscode.CommentThread): Promise<void> {
-    const meta = this.threadMeta.get(thread);
-    if (!meta) {
-      thread.dispose();
+  async deleteThread(
+    target: vscode.CommentThread | ThreadActionTarget
+  ): Promise<void> {
+    const resolved = this.resolveActionTarget(target);
+    if (!resolved) {
+      if (target && !("session" in target)) {
+        target.dispose();
+      }
       return;
     }
-    const managed = this.threadsByKey.get(
-      this.threadKey(meta.session.workspaceRoot, meta.id)
+    const managed = this.detailsByKey.get(
+      this.threadKey(resolved.session.workspaceRoot, resolved.id)
     );
     try {
-      await meta.session.rpc.request("feedback.delete", {
-        id: meta.id,
+      await resolved.session.rpc.request("feedback.delete", {
+        id: resolved.id,
         request: {
           expected_etag: managed?.detail.etag ?? null,
         },
       });
-      this.removeThread(meta.session.workspaceRoot, meta.id);
-      await this.refreshSessionCounts(meta.session);
+      this.removeThread(resolved.session.workspaceRoot, resolved.id);
+      await this.refreshSessionCounts(resolved.session);
     } catch (err) {
       if (err instanceof RpcClientError && err.code === "not_found") {
-        this.removeThread(meta.session.workspaceRoot, meta.id);
-        await this.refreshSessionCounts(meta.session);
+        this.removeThread(resolved.session.workspaceRoot, resolved.id);
+        await this.refreshSessionCounts(resolved.session);
         return;
       }
-      await this.handleMutationError(meta.session, meta.id, "delete", err);
+      await this.handleMutationError(
+        resolved.session,
+        resolved.id,
+        "delete",
+        err
+      );
     }
   }
 
@@ -736,16 +820,20 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       prev.thread.dispose();
     }
 
+    const targetPath = extractTargetPath(detail);
+    this.detailsByKey.set(key, { session, detail, targetPath });
+
     const target = detailToCommentTarget(detail, session.workspaceRoot);
     this.threadMeta.set(thread, { session, id: detail.item.id });
     this.threadsByKey.set(key, {
       session,
       thread,
       detail,
-      targetPath: extractTargetPath(detail),
+      targetPath,
     });
 
     this.applyDetailToThread(thread, detail, target?.span ?? null, undefined, doc);
+    this.options.onThreadsUpdated?.();
   }
 
   private upsertThread(
@@ -753,8 +841,11 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     detail: FeedbackDetail,
     forceCollapsibleFromStatus: boolean
   ): void {
-    const target = detailToCommentTarget(detail, session.workspaceRoot);
     const key = this.threadKey(session.workspaceRoot, detail.item.id);
+    const targetPath = extractTargetPath(detail);
+    this.detailsByKey.set(key, { session, detail, targetPath });
+
+    const target = detailToCommentTarget(detail, session.workspaceRoot);
     const existing = this.threadsByKey.get(key);
 
     if (!target) {
@@ -762,11 +853,13 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         existing.thread.dispose();
         this.threadsByKey.delete(key);
       }
+      this.options.onThreadsUpdated?.();
       return;
     }
 
     const uri = targetUriFromThreadTarget(target);
     if (!uri) {
+      this.options.onThreadsUpdated?.();
       return;
     }
 
@@ -778,7 +871,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     if (existing) {
       const previousStatus = existing.detail.item.status;
       existing.detail = detail;
-      existing.targetPath = extractTargetPath(detail);
+      existing.targetPath = targetPath;
       this.applyDetailToThread(
         existing.thread,
         detail,
@@ -786,6 +879,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         forceCollapsibleFromStatus ? undefined : previousStatus,
         openDoc
       );
+      this.options.onThreadsUpdated?.();
       return;
     }
 
@@ -799,9 +893,10 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       session,
       thread,
       detail,
-      targetPath: extractTargetPath(detail),
+      targetPath,
     });
     this.applyDetailToThread(thread, detail, target.span, undefined, openDoc);
+    this.options.onThreadsUpdated?.();
   }
 
   private applyDetailToThread(
@@ -835,11 +930,13 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   private removeThread(workspaceRoot: string, id: ThreadId): void {
     const key = this.threadKey(workspaceRoot, id);
     const entry = this.threadsByKey.get(key);
-    if (!entry) {
-      return;
+    if (entry) {
+      entry.thread.dispose();
+      this.threadsByKey.delete(key);
     }
-    entry.thread.dispose();
-    this.threadsByKey.delete(key);
+    if (this.detailsByKey.delete(key) || entry) {
+      this.options.onThreadsUpdated?.();
+    }
   }
 
   private refineThreadRangesForDocument(doc: vscode.TextDocument): void {

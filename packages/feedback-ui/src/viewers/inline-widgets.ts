@@ -7,7 +7,7 @@ import type {
 } from "@agent-feedback/protocol";
 import type { DraftAnchorInput, ViewerCallbacks } from "@agent-feedback/protocol";
 import { createIcon } from "../icons.js";
-import { el } from "../ui/dom.js";
+import { el, focusNoScroll } from "../ui/dom.js";
 import {
   driftLabel,
   driftSlug,
@@ -159,9 +159,7 @@ export function renderCommentComposer(
 
   if (opts.autoFocus !== false && typeof queueMicrotask === "function") {
     queueMicrotask(() => {
-      if (typeof textarea.focus === "function") {
-        textarea.focus();
-      }
+      focusNoScroll(textarea);
     });
   }
 

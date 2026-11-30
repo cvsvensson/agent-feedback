@@ -79,3 +79,15 @@ export function clearChildren(parent: Node): void {
     parent.removeChild(parent.firstChild);
   }
 }
+
+/**
+ * Focuses an element without scrolling any scrollable ancestor or viewport.
+ */
+export function focusNoScroll(target: HTMLElement | null | undefined): void {
+  if (!target || typeof target.focus !== "function") return;
+  try {
+    target.focus({ preventScroll: true });
+  } catch {
+    target.focus();
+  }
+}

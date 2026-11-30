@@ -245,6 +245,7 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
   private readonly selectThreadListeners = new Set<
     (threadId: ThreadId | null) => void
   >();
+  private pendingSelectThread: ThreadId | null | undefined = undefined;
   private readonly onMessageBound: (ev: { data: unknown }) => void;
   private bodyObserver: MutationObserver | null = null;
   private rpcSeq = 0;
@@ -358,8 +359,12 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
       case "webview.selectThread": {
         const threadId =
           typeof msg.threadId === "string" ? msg.threadId : null;
-        for (const listener of this.selectThreadListeners) {
-          listener(threadId);
+        if (this.selectThreadListeners.size === 0) {
+          this.pendingSelectThread = threadId;
+        } else {
+          for (const listener of this.selectThreadListeners) {
+            listener(threadId);
+          }
         }
         break;
       }
@@ -526,6 +531,15 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     listener: (threadId: ThreadId | null) => void
   ): Unsubscribe {
     this.selectThreadListeners.add(listener);
+    if (this.pendingSelectThread !== undefined) {
+      const queued = this.pendingSelectThread;
+      this.pendingSelectThread = undefined;
+      queueMicrotask(() => {
+        if (!this.disposed && this.selectThreadListeners.has(listener)) {
+          listener(queued);
+        }
+      });
+    }
     return () => {
       this.selectThreadListeners.delete(listener);
     };

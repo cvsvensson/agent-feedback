@@ -23,9 +23,14 @@ import {
   rectFromDragPoints,
 } from "../../core/spatial.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el, svgEl } from "../../ui/dom.js";
+import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
-import { openContextMenu, positionFloatingPopover } from "../../ui/popover.js";
+import {
+  copyTextToClipboard,
+  openContextMenu,
+  type PopoverAnchorCoords,
+  positionFloatingPopover,
+} from "../../ui/popover.js";
 import {
   getEffectiveSelector,
   renderCommentComposer,
@@ -234,7 +239,9 @@ export const pdfViewerFactory: ViewerFactory = {
     let activeDraft: DraftAnchorInput | null = null;
     let activeDraftPageNum = 1;
     let activeDraftGeometry: Geometry2D | null = null;
+    let activeDraftClickCoords: PopoverAnchorCoords | null = null;
     let draftBody = "";
+    let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
 
     const replyDrafts = new Map<ThreadId, string>();
     let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
@@ -258,7 +265,7 @@ export const pdfViewerFactory: ViewerFactory = {
         },
       },
       createIcon("boxSelect", 13),
-      "Box"
+      "Draw Box"
     ) as HTMLButtonElement;
 
     const controls = el(
@@ -293,8 +300,8 @@ export const pdfViewerFactory: ViewerFactory = {
     );
 
     scrollHost.appendChild(pagesHost);
-    scrollHost.appendChild(popoverHost);
     root.appendChild(scrollHost);
+    root.appendChild(popoverHost);
     root.appendChild(controls);
 
     clearChildren(container);
@@ -526,6 +533,11 @@ export const pdfViewerFactory: ViewerFactory = {
       scrollHost.scrollTop = prevTop;
       renderAllOverlays();
       renderPopover();
+      if (pendingScrollThreadId) {
+        const targetId = pendingScrollThreadId;
+        pendingScrollThreadId = null;
+        scrollPageToThread(targetId);
+      }
     }
 
     function renderAllOverlays(): void {
@@ -672,32 +684,94 @@ export const pdfViewerFactory: ViewerFactory = {
       }
     }
 
-    function pageAnchorToScrollCoords(
+    function pageAnchorToViewportCoords(
       pageNum: number,
       geom: Geometry2D
-    ): { left: number; top: number; width: number; height: number } {
+    ): PopoverAnchorCoords {
       const pageRec = pages.get(pageNum);
       if (!pageRec) return { left: 24, top: 24, width: 0, height: 0 };
-      const pageLeft = pageRec.wrapper.offsetLeft;
-      const pageTop = pageRec.wrapper.offsetTop;
-      const pw = pageRec.wrapper.offsetWidth || 600;
-      const ph = pageRec.wrapper.offsetHeight || 800;
+      const rect = pageRec.wrapper.getBoundingClientRect();
+      const pw = rect.width || pageRec.wrapper.offsetWidth || 600;
+      const ph = rect.height || pageRec.wrapper.offsetHeight || 800;
 
       if (geom.kind === "rect") {
         return {
-          left: pageLeft + geom.x * pw,
-          top: pageTop + geom.y * ph,
+          left: rect.left + geom.x * pw,
+          top: rect.top + geom.y * ph,
           width: geom.w * pw,
           height: geom.h * ph,
         };
       }
       const pt = geometryAnchorPoint(geom);
       return {
-        left: pageLeft + pt.x * pw,
-        top: pageTop + pt.y * ph,
+        left: rect.left + pt.x * pw,
+        top: rect.top + pt.y * ph,
         width: 14,
         height: 14,
       };
+    }
+
+    function currentPopoverAnchor(): PopoverAnchorCoords {
+      if (activeDraft && activeDraftGeometry) {
+        return (
+          activeDraftClickCoords ??
+          pageAnchorToViewportCoords(activeDraftPageNum, activeDraftGeometry)
+        );
+      }
+      if (props.selectedThreadId) {
+        const detail = props.threads.find(
+          (t) => t.item.id === props.selectedThreadId
+        );
+        if (detail) {
+          const sel = getEffectiveSelector(detail);
+          if (sel.kind === "spatial_region" && sel.page) {
+            return pageAnchorToViewportCoords(sel.page, sel.geometry);
+          }
+          if (sel.kind === "pdf_text" && sel.segments[0]) {
+            const firstSeg = sel.segments[0];
+            const firstRect = firstSeg.rects[0];
+            if (firstRect) {
+              return pageAnchorToViewportCoords(firstSeg.page, {
+                kind: "rect",
+                ...firstRect,
+              });
+            }
+          }
+        }
+      }
+      return { left: 24, top: 24, width: 0, height: 0 };
+    }
+
+    function repositionPopover(): void {
+      const card = popoverHost.querySelector(
+        ".af-popover-card"
+      ) as HTMLElement | null;
+      if (!card) return;
+      positionFloatingPopover(card, currentPopoverAnchor());
+    }
+
+    function scrollPageToThread(id: ThreadId): void {
+      const detail = props.threads.find((t) => t.item.id === id);
+      if (!detail) return;
+      const sel = getEffectiveSelector(detail);
+      let pageNum: number | null = null;
+      if (sel.kind === "spatial_region" && sel.page) {
+        pageNum = sel.page;
+      } else if (sel.kind === "pdf_text" && sel.segments[0]) {
+        pageNum = sel.segments[0].page;
+      }
+      if (pageNum) {
+        const pageRec = pages.get(pageNum);
+        if (
+          pageRec &&
+          typeof pageRec.wrapper.scrollIntoView === "function"
+        ) {
+          pageRec.wrapper.scrollIntoView({
+            block: "center",
+            behavior: "smooth",
+          });
+        }
+      }
     }
 
     function renderPopover(): void {
@@ -728,6 +802,7 @@ export const pdfViewerFactory: ViewerFactory = {
           onCancel: () => {
             activeDraft = null;
             activeDraftGeometry = null;
+            activeDraftClickCoords = null;
             draftBody = "";
             renderAllOverlays();
             renderPopover();
@@ -736,15 +811,11 @@ export const pdfViewerFactory: ViewerFactory = {
           floating: true,
         });
         popoverHost.appendChild(card);
-        positionFloatingPopover(
-          card,
-          scrollHost,
-          pageAnchorToScrollCoords(activeDraftPageNum, activeDraftGeometry)
-        );
+        positionFloatingPopover(card, currentPopoverAnchor());
         if (hadDraftFocus) {
-          (
+          focusNoScroll(
             card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null
-          )?.focus();
+          );
         }
         return;
       }
@@ -754,21 +825,6 @@ export const pdfViewerFactory: ViewerFactory = {
           (t) => t.item.id === props.selectedThreadId
         );
         if (detail) {
-          const sel = getEffectiveSelector(detail);
-          let anchorCoords = { left: 24, top: 24, width: 0, height: 0 };
-          if (sel.kind === "spatial_region" && sel.page) {
-            anchorCoords = pageAnchorToScrollCoords(sel.page, sel.geometry);
-          } else if (sel.kind === "pdf_text" && sel.segments[0]) {
-            const firstSeg = sel.segments[0];
-            const firstRect = firstSeg.rects[0];
-            if (firstRect) {
-              anchorCoords = pageAnchorToScrollCoords(firstSeg.page, {
-                kind: "rect",
-                ...firstRect,
-              });
-            }
-          }
-
           const card = renderThreadCard({
             detail,
             expanded: true,
@@ -781,13 +837,13 @@ export const pdfViewerFactory: ViewerFactory = {
             callbacks: props.callbacks,
           });
           popoverHost.appendChild(card);
-          positionFloatingPopover(card, scrollHost, anchorCoords);
+          positionFloatingPopover(card, currentPopoverAnchor());
           if (replyThreadId === detail.item.id) {
-            (
+            focusNoScroll(
               card.querySelector(
                 ".af-inline-reply-input"
               ) as HTMLTextAreaElement | null
-            )?.focus();
+            );
           }
         }
       }
@@ -795,7 +851,8 @@ export const pdfViewerFactory: ViewerFactory = {
 
     async function createSpatialDraft(
       pageNum: number,
-      geometry: Geometry2D
+      geometry: Geometry2D,
+      clickCoords?: PopoverAnchorCoords
     ): Promise<void> {
       if (props.readonly) return;
       const pageRec = pages.get(pageNum);
@@ -836,6 +893,7 @@ export const pdfViewerFactory: ViewerFactory = {
       activeDraft = draft;
       activeDraftPageNum = pageNum;
       activeDraftGeometry = clamped;
+      activeDraftClickCoords = clickCoords ?? null;
       draftBody = "";
       props.callbacks.onStartDraftAnchor(draft);
       renderAllOverlays();
@@ -885,6 +943,38 @@ export const pdfViewerFactory: ViewerFactory = {
             if (list) list.push(nr);
             else rectsByPage.set(pageRec.pageNum, [nr]);
             break;
+          }
+        }
+      }
+
+      if (
+        rectsByPage.size === 0 &&
+        typeof range.getBoundingClientRect === "function"
+      ) {
+        const rb = range.getBoundingClientRect();
+        if (rb && rb.width > 0 && rb.height > 0) {
+          const cx = rb.left + rb.width / 2;
+          const cy = rb.top + rb.height / 2;
+          for (const pageRec of pages.values()) {
+            const pb = pageRec.wrapper.getBoundingClientRect();
+            if (
+              pb.width > 0 &&
+              pb.height > 0 &&
+              cx >= pb.left &&
+              cx <= pb.right &&
+              cy >= pb.top &&
+              cy <= pb.bottom
+            ) {
+              rectsByPage.set(pageRec.pageNum, [
+                clampNormRect({
+                  x: (rb.left - pb.left) / pb.width,
+                  y: (rb.top - pb.top) / pb.height,
+                  w: rb.width / pb.width,
+                  h: rb.height / pb.height,
+                }),
+              ]);
+              break;
+            }
           }
         }
       }
@@ -940,14 +1030,18 @@ export const pdfViewerFactory: ViewerFactory = {
       };
     }
 
-    function openPdfTextDraft(extracted: {
-      draft: DraftAnchorInput;
-      pageNum: number;
-      anchorGeom: Geometry2D;
-    }): void {
+    function openPdfTextDraft(
+      extracted: {
+        draft: DraftAnchorInput;
+        pageNum: number;
+        anchorGeom: Geometry2D;
+      },
+      clickCoords?: PopoverAnchorCoords
+    ): void {
       activeDraft = extracted.draft;
       activeDraftPageNum = extracted.pageNum;
       activeDraftGeometry = extracted.anchorGeom;
+      activeDraftClickCoords = clickCoords ?? null;
       draftBody = "";
       props.callbacks.onStartDraftAnchor(extracted.draft);
       renderAllOverlays();
@@ -979,15 +1073,36 @@ export const pdfViewerFactory: ViewerFactory = {
 
     function onPageContextMenu(pageNum: number, e: MouseEvent): void {
       if (props.readonly) return;
-      if ((e.target as HTMLElement).closest(".af-popover-card")) return;
+      if ((e.target as HTMLElement | null)?.closest(".af-popover-card")) return;
       e.preventDefault();
 
-      const textSel = extractPdfTextSelectionDraft();
-      if (textSel) {
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      const rawSelected = sel && !sel.isCollapsed ? sel.toString() : "";
+      const hasSelectedText =
+        rawSelected.trim().length > 0 &&
+        sel !== null &&
+        sel.rangeCount > 0 &&
+        pagesHost.contains(sel.getRangeAt(0).commonAncestorContainer);
+
+      const textSel = hasSelectedText ? extractPdfTextSelectionDraft() : null;
+      const clickCoords: PopoverAnchorCoords = {
+        left: e.clientX,
+        top: e.clientY,
+        width: 0,
+        height: 0,
+      };
+
+      if (hasSelectedText && textSel) {
         openContextMenu(e.clientX, e.clientY, [
           {
-            label: "Add Comment",
-            onSelect: () => openPdfTextDraft(textSel),
+            label: "Add Feedback Comment",
+            onSelect: () => openPdfTextDraft(textSel, clickCoords),
+          },
+          {
+            label: "Copy",
+            onSelect: () => {
+              void copyTextToClipboard(rawSelected);
+            },
           },
         ]);
         return;
@@ -1000,7 +1115,38 @@ export const pdfViewerFactory: ViewerFactory = {
         e.clientY,
         pageRec.wrapper.getBoundingClientRect()
       );
-      void createSpatialDraft(pageNum, { kind: "point", x: pt.x, y: pt.y });
+      if (hasSelectedText) {
+        openContextMenu(e.clientX, e.clientY, [
+          {
+            label: "Add Feedback Comment",
+            onSelect: () =>
+              void createSpatialDraft(
+                pageNum,
+                { kind: "point", x: pt.x, y: pt.y },
+                clickCoords
+              ),
+          },
+          {
+            label: "Copy",
+            onSelect: () => {
+              void copyTextToClipboard(rawSelected);
+            },
+          },
+        ]);
+        return;
+      }
+
+      openContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Add Feedback Comment Here",
+          onSelect: () =>
+            void createSpatialDraft(
+              pageNum,
+              { kind: "point", x: pt.x, y: pt.y },
+              clickCoords
+            ),
+        },
+      ]);
     }
 
     const onWindowMouseMove = (e: MouseEvent) => {
@@ -1052,28 +1198,28 @@ export const pdfViewerFactory: ViewerFactory = {
         } else {
           renderAllOverlays();
         }
-        return;
-      }
-
-      if (!props.readonly && !boxSelectMode) {
-        if ((e.target as HTMLElement | null)?.closest(".af-popover-card")) {
-          return;
-        }
-        const extracted = extractPdfTextSelectionDraft();
-        if (extracted) {
-          openPdfTextDraft(extracted);
-        }
       }
     };
 
+    const onScrollReposition = () => {
+      activeDraftClickCoords = null;
+      repositionPopover();
+    };
+    const onResizeReposition = () => {
+      repositionPopover();
+    };
+
+    scrollHost.addEventListener("scroll", onScrollReposition, { passive: true });
     if (typeof window !== "undefined") {
       window.addEventListener("mousemove", onWindowMouseMove);
       window.addEventListener("mouseup", onWindowMouseUp);
+      window.addEventListener("resize", onResizeReposition);
     }
 
     const onComposerSubmit = () => {
       activeDraft = null;
       activeDraftGeometry = null;
+      activeDraftClickCoords = null;
       draftBody = "";
       renderAllOverlays();
       renderPopover();
@@ -1081,6 +1227,7 @@ export const pdfViewerFactory: ViewerFactory = {
     const onClearDraft = () => {
       activeDraft = null;
       activeDraftGeometry = null;
+      activeDraftClickCoords = null;
       draftBody = "";
       renderAllOverlays();
       renderPopover();
@@ -1103,6 +1250,7 @@ export const pdfViewerFactory: ViewerFactory = {
         ) {
           activeDraft = null;
           activeDraftGeometry = null;
+          activeDraftClickCoords = null;
           draftBody = "";
         }
         lastSelectedThreadId = nextProps.selectedThreadId;
@@ -1119,7 +1267,9 @@ export const pdfViewerFactory: ViewerFactory = {
         if (nextPath !== loadedPath || (nextSha && nextSha !== loadedSha)) {
           activeDraft = null;
           activeDraftGeometry = null;
+          activeDraftClickCoords = null;
           draftBody = "";
+          pendingScrollThreadId = nextProps.selectedThreadId;
           void loadPdfDocument();
         } else {
           renderAllOverlays();
@@ -1128,27 +1278,12 @@ export const pdfViewerFactory: ViewerFactory = {
       },
 
       scrollToThread(id: ThreadId): void {
-        const detail = props.threads.find((t) => t.item.id === id);
-        if (!detail) return;
-        const sel = getEffectiveSelector(detail);
-        let pageNum: number | null = null;
-        if (sel.kind === "spatial_region" && sel.page) {
-          pageNum = sel.page;
-        } else if (sel.kind === "pdf_text" && sel.segments[0]) {
-          pageNum = sel.segments[0].page;
+        if (pages.size === 0) {
+          pendingScrollThreadId = id;
+          return;
         }
-        if (pageNum) {
-          const pageRec = pages.get(pageNum);
-          if (
-            pageRec &&
-            typeof pageRec.wrapper.scrollIntoView === "function"
-          ) {
-            pageRec.wrapper.scrollIntoView({
-              block: "center",
-              behavior: "smooth",
-            });
-          }
-        }
+        pendingScrollThreadId = null;
+        scrollPageToThread(id);
         renderAllOverlays();
         renderPopover();
       },
@@ -1161,9 +1296,11 @@ export const pdfViewerFactory: ViewerFactory = {
           void pdfDoc.destroy();
           pdfDoc = null;
         }
+        scrollHost.removeEventListener("scroll", onScrollReposition);
         if (typeof window !== "undefined") {
           window.removeEventListener("mousemove", onWindowMouseMove);
           window.removeEventListener("mouseup", onWindowMouseUp);
+          window.removeEventListener("resize", onResizeReposition);
         }
         root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", onClearDraft);

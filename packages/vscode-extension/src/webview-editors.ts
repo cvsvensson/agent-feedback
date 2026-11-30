@@ -7,6 +7,7 @@ import type {
   HostEvent,
   MediaType,
   SourceHint,
+  ThreadId,
 } from "@agent-feedback/protocol";
 import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
@@ -14,6 +15,7 @@ import {
   inferMediaTypeFromPath,
   isImagePath,
   isMarkdownPath,
+  isPdfPath,
   lineSpanToRange,
   resolveSafeWorkspaceAbsPath,
   uriToWorkspaceRelativePath,
@@ -55,11 +57,44 @@ export interface WebviewEditorsOptions {
   onLog: (line: string) => void;
 }
 
+export interface WebviewEditorsController {
+  openAndSelectThread(
+    uri: vscode.Uri,
+    viewType: "agentFeedback.pdfViewer" | "agentFeedback.imageViewer",
+    threadId: ThreadId
+  ): Promise<void>;
+  notifyOpenMarkdownPreviewThread(uri: vscode.Uri, threadId: ThreadId): void;
+}
+
+interface TrackedPanelEntry {
+  panel: vscode.WebviewPanel;
+  ready: boolean;
+}
+
+function panelKeyForUri(
+  uri: vscode.Uri,
+  resolveSessionForUri: (uri: vscode.Uri) => WorkspaceSession | undefined
+): string {
+  const session = resolveSessionForUri(uri);
+  if (session) {
+    const relPath = uriToWorkspaceRelativePath(uri, session.workspaceRoot);
+    if (relPath) {
+      return `${session.workspaceRoot}::${relPath}`;
+    }
+  }
+  return uri.toString();
+}
+
 async function mountArtifactWebview(
   panel: vscode.WebviewPanel,
   uri: vscode.Uri,
   explicitMediaType: MediaType | undefined,
-  options: WebviewEditorsOptions
+  options: WebviewEditorsOptions,
+  tracking?: {
+    panelKey: string;
+    panels: Map<string, TrackedPanelEntry>;
+    pendingSelectByKey: Map<string, ThreadId>;
+  }
 ): Promise<void> {
   const session = options.resolveSessionForUri(uri);
   if (!session) {
@@ -139,6 +174,10 @@ async function mountArtifactWebview(
   });
 
   let disposed = false;
+  const entry: TrackedPanelEntry = { panel, ready: false };
+  if (tracking) {
+    tracking.panels.set(tracking.panelKey, entry);
+  }
 
   const unsubscribeEvents = session.rpc.onEvent((event: HostEvent) => {
     if (disposed) return;
@@ -148,6 +187,21 @@ async function mountArtifactWebview(
   const messageDisposable = panel.webview.onDidReceiveMessage(
     async (raw: WebviewIncomingMessage) => {
       if (disposed || !raw || typeof raw !== "object") {
+        return;
+      }
+
+      if (raw.type === "webview.ready") {
+        entry.ready = true;
+        if (tracking) {
+          const pendingThread = tracking.pendingSelectByKey.get(tracking.panelKey);
+          if (pendingThread) {
+            tracking.pendingSelectByKey.delete(tracking.panelKey);
+            void panel.webview.postMessage({
+              type: "webview.selectThread",
+              threadId: pendingThread,
+            });
+          }
+        }
         return;
       }
 
@@ -210,6 +264,9 @@ async function mountArtifactWebview(
 
   panel.onDidDispose(() => {
     disposed = true;
+    if (tracking && tracking.panels.get(tracking.panelKey) === entry) {
+      tracking.panels.delete(tracking.panelKey);
+    }
     unsubscribeEvents();
     messageDisposable.dispose();
   });
@@ -277,7 +334,9 @@ class AgentFeedbackCustomEditorProvider
 {
   constructor(
     private readonly mediaResolver: (relPath: string) => MediaType,
-    private readonly options: WebviewEditorsOptions
+    private readonly options: WebviewEditorsOptions,
+    private readonly panels: Map<string, TrackedPanelEntry>,
+    private readonly pendingSelectByKey: Map<string, ThreadId>
   ) {}
 
   openCustomDocument(uri: vscode.Uri): ReadonlyArtifactDocument {
@@ -295,12 +354,21 @@ class AgentFeedbackCustomEditorProvider
     const mediaType = relPath
       ? this.mediaResolver(relPath)
       : inferMediaTypeFromPath(document.uri.path);
+    const panelKey = panelKeyForUri(
+      document.uri,
+      this.options.resolveSessionForUri
+    );
 
     await mountArtifactWebview(
       webviewPanel,
       document.uri,
       mediaType,
-      this.options
+      this.options,
+      {
+        panelKey,
+        panels: this.panels,
+        pendingSelectByKey: this.pendingSelectByKey,
+      }
     );
   }
 }
@@ -328,17 +396,23 @@ function getActiveTabUri(): vscode.Uri | undefined {
 export function registerWebviewEditors(
   context: vscode.ExtensionContext,
   options: WebviewEditorsOptions
-): void {
+): WebviewEditorsController {
   const markdownPanels = new Map<string, vscode.WebviewPanel>();
+  const customPanels = new Map<string, TrackedPanelEntry>();
+  const pendingSelectByKey = new Map<string, ThreadId>();
 
   const pdfProvider = new AgentFeedbackCustomEditorProvider(
     () => "pdf",
-    options
+    options,
+    customPanels,
+    pendingSelectByKey
   );
   const imageProvider = new AgentFeedbackCustomEditorProvider(
     (relPath) =>
       inferMediaTypeFromPath(relPath) === "svg" ? "svg" : "raster_image",
-    options
+    options,
+    customPanels,
+    pendingSelectByKey
   );
 
   context.subscriptions.push(
@@ -448,13 +522,73 @@ export function registerWebviewEditors(
         );
       }
     ),
+    vscode.commands.registerCommand(
+      "agentFeedback.openPdfAnnotator",
+      async (uriArg?: vscode.Uri) => {
+        const uri =
+          uriArg ??
+          vscode.window.activeTextEditor?.document.uri ??
+          getActiveTabUri();
+        if (!uri || !isPdfPath(uri.path)) {
+          void vscode.window.showInformationMessage(
+            "Select a PDF file (.pdf) to annotate."
+          );
+          return;
+        }
+        await vscode.commands.executeCommand(
+          "vscode.openWith",
+          uri,
+          "agentFeedback.pdfViewer"
+        );
+      }
+    ),
     {
       dispose: () => {
         for (const panel of markdownPanels.values()) {
           panel.dispose();
         }
         markdownPanels.clear();
+        customPanels.clear();
+        pendingSelectByKey.clear();
       },
     }
   );
+
+  return {
+    async openAndSelectThread(uri, viewType, threadId) {
+      const panelKey = panelKeyForUri(uri, options.resolveSessionForUri);
+      pendingSelectByKey.set(panelKey, threadId);
+
+      const existing = customPanels.get(panelKey);
+      if (existing?.ready) {
+        pendingSelectByKey.delete(panelKey);
+        void existing.panel.webview.postMessage({
+          type: "webview.selectThread",
+          threadId,
+        });
+      }
+
+      await vscode.commands.executeCommand("vscode.openWith", uri, viewType);
+
+      const active = customPanels.get(panelKey);
+      if (active?.ready && pendingSelectByKey.get(panelKey) === threadId) {
+        pendingSelectByKey.delete(panelKey);
+        void active.panel.webview.postMessage({
+          type: "webview.selectThread",
+          threadId,
+        });
+      }
+    },
+
+    notifyOpenMarkdownPreviewThread(uri, threadId) {
+      const panelKey = panelKeyForUri(uri, options.resolveSessionForUri);
+      const existing = markdownPanels.get(panelKey);
+      if (existing) {
+        void existing.webview.postMessage({
+          type: "webview.selectThread",
+          threadId,
+        });
+      }
+    },
+  };
 }

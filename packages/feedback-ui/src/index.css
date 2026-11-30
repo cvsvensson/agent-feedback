@@ -580,16 +580,21 @@ body,
 }
 
 .af-popover-host {
-  position: relative;
-  z-index: 35;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1000;
 }
 
 .af-popover-card {
-  position: absolute;
+  position: fixed;
   width: 330px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   box-shadow: var(--af-shadow-md);
-  z-index: 36;
+  pointer-events: auto;
+  z-index: 1000;
 }
 
 .af-inline-composer {
@@ -744,7 +749,7 @@ body,
 /* Right-Click Context Menu */
 .af-context-menu {
   position: fixed;
-  z-index: 90;
+  z-index: 1100;
   min-width: 140px;
   padding: 4px;
   border-radius: var(--af-radius-md);
@@ -1251,18 +1256,6 @@ body,
   font-weight: 600;
 }
 
-.af-md-selection-pill {
-  position: sticky;
-  bottom: 14px;
-  align-self: center;
-  z-index: 25;
-  padding: 4px;
-  border-radius: var(--af-radius-md);
-  background: var(--af-surface-elevated);
-  border: 1px solid var(--af-border);
-  box-shadow: var(--af-shadow-md);
-}
-
 /* Image/SVG Pan-Zoom Stage & Spatial Overlays */
 .af-image-stage {
   position: relative;
@@ -1272,6 +1265,10 @@ body,
   background:
     radial-gradient(circle at 1px 1px, var(--af-border-subtle) 1px, transparent 0);
   background-size: 20px 20px;
+  cursor: grab;
+}
+
+.af-image-box-mode .af-image-stage {
   cursor: crosshair;
 }
 

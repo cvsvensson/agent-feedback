@@ -12,21 +12,22 @@ Threads live in `.agent-feedback/threads/<uuid>.json` (with PNG crops in `.agent
 
 ### Install from VSIX
 
-Build or download `dist/agent-feedback-vscode-0.1.0.vsix`:
+Build or download `dist/agent-feedback-vscode-0.2.0.vsix`:
 
 ```bash
 cargo run -p xtask -- dist
 ```
 
 Then in VS Code / Antigravity:
-1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode-0.1.0.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
+1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode-0.2.0.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
 2. The `.vsix` bundles the `agent-feedback` binary and viewer assets automatically (or set `agentFeedback.binaryPath` to override).
 
 ### How to Comment
 - **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
-- **PDFs & Images/Plots:** Open any `.pdf` (default `AgentFeedback PDF Viewer`) or open `.png`/`.jpg`/`.webp`/`.gif`/`.svg` via **Open With... -> AgentFeedback Image Annotator**. Highlight text or drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
+- **PDFs & Images/Plots:** Open any `.pdf` via **Open With... -> AgentFeedback PDF Viewer** (or click the **Annotate PDF in AgentFeedback** title bar icon) and open `.png`/`.jpg`/`.webp`/`.gif`/`.svg` via **Open With... -> AgentFeedback Image Annotator**. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
+- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Preview, Acrobat, Skim, Okular, Zotero) are automatically ingested into `.agent-feedback/threads/` with SyncTeX / Typst `source_hints`.
 - **Markdown:** Click the **Open Annotated Preview** icon in the `.md` / `.qmd` / `.mdx` editor title bar to comment on rendered paragraphs, headings, tables, math, or code blocks.
-- **Manual Agent Prompting:** Click the status bar item (`N open`) or run **AgentFeedback: Copy Open Feedback for Agent**.
+- **Feedback Sidebar & 1-Click Send to Agent (`➤`):** Browse open/resolved threads in the **Feedback** Activity Bar sidebar and click **`➤` (Send Open Feedback to Agent)** to dispatch threads directly to your AI coding agent or copy the handoff prompt (`agentFeedback.copyOpenForAgent`).
 
 ---
 

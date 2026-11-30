@@ -18,9 +18,9 @@ import type {
 import { lineInSpan } from "../../core/selection.js";
 import { inferCodeLang, tokenizeCodeLine } from "../../core/tokenizer.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el } from "../../ui/dom.js";
+import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
-import { openContextMenu } from "../../ui/popover.js";
+import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
   getEffectiveSelector,
   highestPriorityStatus,
@@ -348,6 +348,45 @@ function renderTokenizedText(content: string, lang: string): DocumentFragment {
   return frag;
 }
 
+function getDiffTextSelection(tableHost: HTMLElement): {
+  rawSelected: string;
+  startRowIdx: number | null;
+  endRowIdx: number | null;
+} | null {
+  if (typeof window === "undefined") return null;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const rawSelected = sel.toString();
+  if (!rawSelected.trim()) return null;
+
+  const range = sel.getRangeAt(0);
+  if (!tableHost.contains(range.commonAncestorContainer)) return null;
+
+  const startEl =
+    range.startContainer instanceof HTMLElement
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const endEl =
+    range.endContainer instanceof HTMLElement
+      ? range.endContainer
+      : range.endContainer.parentElement;
+
+  const startHost = startEl?.closest("[data-row-idx]") as HTMLElement | null;
+  const endHost = endEl?.closest("[data-row-idx]") as HTMLElement | null;
+  const startIdx = startHost
+    ? Number.parseInt(startHost.dataset.rowIdx ?? "", 10)
+    : Number.NaN;
+  const endIdx = endHost
+    ? Number.parseInt(endHost.dataset.rowIdx ?? "", 10)
+    : Number.NaN;
+
+  return {
+    rawSelected,
+    startRowIdx: Number.isNaN(startIdx) ? null : startIdx,
+    endRowIdx: Number.isNaN(endIdx) ? null : endIdx,
+  };
+}
+
 export const diffViewerFactory: ViewerFactory = {
   mount(container: HTMLElement, initialProps: ViewerProps): ViewerInstance {
     let props = initialProps;
@@ -619,6 +658,31 @@ export const diffViewerFactory: ViewerFactory = {
               onContextMenu: (e: MouseEvent) => {
                 if (props.readonly) return;
                 e.preventDefault();
+                const textSel = getDiffTextSelection(tableHost);
+                if (textSel) {
+                  const start =
+                    textSel.startRowIdx !== null && textSel.endRowIdx !== null
+                      ? Math.min(textSel.startRowIdx, textSel.endRowIdx)
+                      : row.rowIdx;
+                  const end =
+                    textSel.startRowIdx !== null && textSel.endRowIdx !== null
+                      ? Math.max(textSel.startRowIdx, textSel.endRowIdx)
+                      : row.rowIdx;
+                  openContextMenu(e.clientX, e.clientY, [
+                    {
+                      label: "Add Feedback Comment",
+                      onSelect: () => openDraftForRowRange(start, end),
+                    },
+                    {
+                      label: "Copy",
+                      onSelect: () => {
+                        void copyTextToClipboard(textSel.rawSelected);
+                      },
+                    },
+                  ]);
+                  return;
+                }
+
                 const start =
                   selectedRange &&
                   row.rowIdx >= selectedRange.start &&
@@ -633,7 +697,7 @@ export const diffViewerFactory: ViewerFactory = {
                     : row.rowIdx;
                 openContextMenu(e.clientX, e.clientY, [
                   {
-                    label: "Add Comment",
+                    label: "Add Feedback Comment Here",
                     onSelect: () => openDraftForRowRange(start, end),
                   },
                 ]);
@@ -760,12 +824,37 @@ export const diffViewerFactory: ViewerFactory = {
                 "td",
                 {
                   className: `af-code-cell ${kindClass}`,
+                  dataset: { rowIdx: String(sideRow.rowIdx), diffSide: side },
                   onContextMenu: (e: MouseEvent) => {
                     if (props.readonly) return;
                     e.preventDefault();
+                    const textSel = getDiffTextSelection(tableHost);
+                    if (textSel) {
+                      const start =
+                        textSel.startRowIdx !== null && textSel.endRowIdx !== null
+                          ? Math.min(textSel.startRowIdx, textSel.endRowIdx)
+                          : sideRow.rowIdx;
+                      const end =
+                        textSel.startRowIdx !== null && textSel.endRowIdx !== null
+                          ? Math.max(textSel.startRowIdx, textSel.endRowIdx)
+                          : sideRow.rowIdx;
+                      openContextMenu(e.clientX, e.clientY, [
+                        {
+                          label: "Add Feedback Comment",
+                          onSelect: () => openDraftForRowRange(start, end, side),
+                        },
+                        {
+                          label: "Copy",
+                          onSelect: () => {
+                            void copyTextToClipboard(textSel.rawSelected);
+                          },
+                        },
+                      ]);
+                      return;
+                    }
                     openContextMenu(e.clientX, e.clientY, [
                       {
-                        label: "Add Comment",
+                        label: "Add Feedback Comment Here",
                         onSelect: () =>
                           openDraftForRowRange(sideRow.rowIdx, sideRow.rowIdx, side),
                       },
@@ -993,12 +1082,12 @@ export const diffViewerFactory: ViewerFactory = {
         const ta = scrollHost.querySelector(
           ".af-inline-textarea"
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       } else if (activeReplyThreadId) {
         const ta = scrollHost.querySelector(
           `[data-thread-id="${activeReplyThreadId}"] .af-inline-reply-input`
         ) as HTMLTextAreaElement | null;
-        ta?.focus();
+        focusNoScroll(ta);
       }
     }
 

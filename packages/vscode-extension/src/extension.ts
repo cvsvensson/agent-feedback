@@ -1,12 +1,22 @@
 import * as vscode from "vscode";
 import type {
+  FeedbackSummary,
   HostEvent,
   ListFeedbackResponse,
   StatusCounts,
 } from "@agent-feedback/protocol";
-import { FeedbackCommentsManager } from "./comments";
+import { FeedbackCommentsManager, type ThreadActionTarget } from "./comments";
+import {
+  buildSendOpenFeedbackPrompt,
+  resolveChatOpenCandidates,
+} from "./feedback-view-model";
 import { StdioRpcClient } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
+import {
+  FeedbackTreeDataProvider,
+  type FeedbackTreeThreadNode,
+  openFeedbackThreadNode,
+} from "./tree-view";
 import { formatOpenFeedbackForAgent, parseGitUriQuery } from "./uri-anchor";
 import { registerWebviewEditors } from "./webview-editors";
 
@@ -39,7 +49,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.StatusBarAlignment.Right,
     100
   );
-  statusBar.command = "agentFeedback.copyOpenForAgent";
+  statusBar.command = "agentFeedback.sendOpenToAgent";
   context.subscriptions.push(output, statusBar);
 
   const log = (line: string): void => {
@@ -71,8 +81,11 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    statusBar.text = `$(comment-discussion) ${open} open`;
-    statusBar.tooltip = `AgentFeedback: ${open} open, ${resolved} resolved thread(s). Click to copy open feedback for AI agent.`;
+    statusBar.text =
+      open > 0
+        ? `$(send) Send ${open} Feedback${open === 1 ? "" : "s"} to Agent`
+        : "$(comment) 0 Open Feedback";
+    statusBar.tooltip = `AgentFeedback: ${open} open, ${resolved} resolved thread(s). Click to send open feedback to AI agent.`;
     statusBar.show();
   };
 
@@ -89,12 +102,30 @@ export function activate(context: vscode.ExtensionContext): void {
     return undefined;
   };
 
+  let treeProvider: FeedbackTreeDataProvider | null = null;
   const commentsManager = new FeedbackCommentsManager({
     resolveSessionForUri,
     onCountsUpdated: updateStatusBar,
+    onThreadsUpdated: () => {
+      treeProvider?.refresh();
+    },
     onLog: log,
   });
-  context.subscriptions.push(commentsManager);
+  treeProvider = new FeedbackTreeDataProvider(() =>
+    commentsManager.getAllThreads()
+  );
+  const treeView = vscode.window.createTreeView("agentFeedback.threadsView", {
+    treeDataProvider: treeProvider,
+    showCollapseAll: true,
+  });
+  treeProvider.attachTreeView(treeView);
+  context.subscriptions.push(commentsManager, treeProvider, treeView);
+
+  const webviewEditors = registerWebviewEditors(context, {
+    extensionPath: context.extensionPath,
+    resolveSessionForUri,
+    onLog: log,
+  });
 
   const startSessionForFolder = (folder: vscode.WorkspaceFolder): void => {
     const key = folder.uri.fsPath;
@@ -194,15 +225,23 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand(
       "agentFeedback.resolveThread",
-      (thread: vscode.CommentThread) => commentsManager.resolveThread(thread)
+      (target: vscode.CommentThread | ThreadActionTarget) =>
+        commentsManager.resolveThread(target)
     ),
     vscode.commands.registerCommand(
       "agentFeedback.reopenThread",
-      (thread: vscode.CommentThread) => commentsManager.reopenThread(thread)
+      (target: vscode.CommentThread | ThreadActionTarget) =>
+        commentsManager.reopenThread(target)
     ),
     vscode.commands.registerCommand(
       "agentFeedback.deleteThread",
-      (thread: vscode.CommentThread) => commentsManager.deleteThread(thread)
+      (target: vscode.CommentThread | ThreadActionTarget) =>
+        commentsManager.deleteThread(target)
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.openThread",
+      (node: FeedbackTreeThreadNode | undefined) =>
+        openFeedbackThreadNode(node, webviewEditors, log)
     ),
     vscode.commands.registerCommand("agentFeedback.refresh", async () => {
       if (sessions.size === 0) {
@@ -221,6 +260,95 @@ export function activate(context: vscode.ExtensionContext): void {
         })
       );
     }),
+    vscode.commands.registerCommand(
+      "agentFeedback.sendOpenToAgent",
+      async () => {
+        const activeUri = vscode.window.activeTextEditor?.document.uri;
+        const targetSessions =
+          activeUri && resolveSessionForUri(activeUri)
+            ? [resolveSessionForUri(activeUri)!]
+            : [...sessions.values()];
+
+        if (targetSessions.length === 0) {
+          void vscode.window.showInformationMessage(
+            "Open a workspace folder to send AgentFeedback comments."
+          );
+          return;
+        }
+
+        const openItems: FeedbackSummary[] = [];
+        for (const session of targetSessions) {
+          try {
+            const resp = await session.rpc.request<ListFeedbackResponse>(
+              "feedback.list",
+              { status: ["open"], limit: 200 }
+            );
+            openItems.push(...resp.items);
+          } catch (err) {
+            log(
+              `[${session.workspaceName}] Failed to list open feedback: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        }
+
+        if (openItems.length === 0) {
+          void vscode.window.showInformationMessage(
+            "No open feedback comments to send."
+          );
+          return;
+        }
+
+        const prompt = buildSendOpenFeedbackPrompt(
+          openItems,
+          commentsManager.getDetailsMap()
+        );
+        await vscode.env.clipboard.writeText(prompt);
+
+        const availableCommands = await vscode.commands.getCommands(true);
+        const { primaryQueryCommand, fallbackFocusCommands } =
+          resolveChatOpenCandidates(availableCommands);
+
+        let chatDispatched = false;
+        if (primaryQueryCommand) {
+          try {
+            await vscode.commands.executeCommand(primaryQueryCommand, {
+              query: prompt,
+            });
+            chatDispatched = true;
+          } catch (err) {
+            log(
+              `Chat command ${primaryQueryCommand} failed: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        }
+
+        if (!chatDispatched) {
+          for (const fallbackCmd of fallbackFocusCommands) {
+            try {
+              await vscode.commands.executeCommand(fallbackCmd);
+              chatDispatched = true;
+              break;
+            } catch (err) {
+              log(
+                `Fallback chat command ${fallbackCmd} failed: ${
+                  err instanceof Error ? err.message : String(err)
+                }`
+              );
+            }
+          }
+        }
+
+        void vscode.window.showInformationMessage(
+          chatDispatched
+            ? "Feedback prompt sent (also copied to clipboard — Ctrl+V if needed)"
+            : "Feedback prompt copied to clipboard — Ctrl+V in your AI chat to send"
+        );
+      }
+    ),
     vscode.commands.registerCommand(
       "agentFeedback.copyOpenForAgent",
       async () => {
@@ -283,12 +411,6 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }
   );
-
-  registerWebviewEditors(context, {
-    extensionPath: context.extensionPath,
-    resolveSessionForUri,
-    onLog: log,
-  });
 }
 
 export function deactivate(): void {

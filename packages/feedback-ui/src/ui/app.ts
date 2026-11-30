@@ -291,6 +291,12 @@ export function mountApp(
     clearChildren(viewerStage);
     mountedDescriptorId = descriptor.id;
     mountedInstance = factory.mount(viewerStage, latestProps);
+    if (latestProps.selectedThreadId) {
+      const targetThreadId = latestProps.selectedThreadId;
+      queueMicrotask(() => {
+        mountedInstance?.scrollToThread?.(targetThreadId);
+      });
+    }
   }
 
   function renderFloatingPill(state: DocumentViewerState): void {

@@ -1,55 +1,108 @@
 import { el } from "./dom.js";
 
 export interface PopoverAnchorCoords {
-  /** Anchor coordinates relative to `container`'s content/viewport box (px). */
+  /** Anchor coordinates relative to the viewport (`clientX` / `getBoundingClientRect()`, px). */
   left: number;
   top: number;
   width?: number;
   height?: number;
 }
 
+export interface PositionedPopoverCoords {
+  left: number;
+  top: number;
+}
+
 /**
- * Positions a floating popover card cleanly near `(left, top)` inside `container`,
- * keeping it clamped inside visible bounds without clipping off edges.
+ * Positions a viewport-anchored floating popover (`position: fixed; z-index: 1000`)
+ * right next to `(anchor.left, anchor.top)`, clamped inside `window.innerWidth x window.innerHeight`
+ * with 12px padding so it never overflows off-screen or scrolls the document.
  */
 export function positionFloatingPopover(
   popover: HTMLElement,
-  container: HTMLElement,
   anchor: PopoverAnchorCoords,
-  options?: { maxWidth?: number; offsetPx?: number }
-): void {
+  options?: { maxWidth?: number; offsetPx?: number; paddingPx?: number }
+): PositionedPopoverCoords {
   const maxWidth = options?.maxWidth ?? 340;
   const offsetPx = options?.offsetPx ?? 10;
+  const pad = options?.paddingPx ?? 12;
 
-  const containerWidth = container.clientWidth || 800;
-  const containerHeight = container.clientHeight || 600;
-  const scrollLeft = container.scrollLeft || 0;
-  const scrollTop = container.scrollTop || 0;
+  const viewportWidth =
+    typeof window !== "undefined" && window.innerWidth > 0
+      ? window.innerWidth
+      : 1280;
+  const viewportHeight =
+    typeof window !== "undefined" && window.innerHeight > 0
+      ? window.innerHeight
+      : 800;
 
-  const cardWidth = Math.min(maxWidth, Math.max(220, containerWidth - 24));
-  const estHeight = popover.offsetHeight || 220;
+  const maxAllowedWidth = Math.max(220, viewportWidth - pad * 2);
+  const measuredWidth = popover.offsetWidth > 0 ? popover.offsetWidth : maxWidth;
+  const cardWidth = Math.min(measuredWidth, maxAllowedWidth);
+  const estHeight = popover.offsetHeight > 0 ? popover.offsetHeight : 220;
 
   let left = anchor.left + (anchor.width ?? 0) + offsetPx;
-  if (left + cardWidth > scrollLeft + containerWidth - 12) {
+  if (left + cardWidth > viewportWidth - pad) {
     left = anchor.left - cardWidth - offsetPx;
   }
-  if (left < scrollLeft + 12) {
-    left = Math.max(
-      scrollLeft + 12,
-      Math.min(anchor.left, scrollLeft + containerWidth - cardWidth - 12)
-    );
-  }
+  const maxLeft = Math.max(pad, viewportWidth - cardWidth - pad);
+  left = Math.max(pad, Math.min(left, maxLeft));
 
   let top = anchor.top;
-  if (top + estHeight > scrollTop + containerHeight - 12) {
-    top = Math.max(scrollTop + 12, scrollTop + containerHeight - estHeight - 12);
+  if (top + estHeight > viewportHeight - pad) {
+    top = viewportHeight - estHeight - pad;
   }
-  if (top < scrollTop + 12) {
-    top = scrollTop + 12;
+  const maxTop = Math.max(pad, viewportHeight - estHeight - pad);
+  top = Math.max(pad, Math.min(top, maxTop));
+
+  const roundedLeft = Math.round(left);
+  const roundedTop = Math.round(top);
+  popover.style.position = "fixed";
+  popover.style.zIndex = "1000";
+  popover.style.left = `${roundedLeft}px`;
+  popover.style.top = `${roundedTop}px`;
+  return { left: roundedLeft, top: roundedTop };
+}
+
+/**
+ * Copies selected text to the system clipboard using `navigator.clipboard.writeText`
+ * with a legacy `execCommand("copy")` fallback for restricted webview contexts.
+ */
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (!text) return;
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fall back to execCommand below when Clipboard API rejects inside webviews.
   }
 
-  popover.style.left = `${Math.round(left)}px`;
-  popover.style.top = `${Math.round(top)}px`;
+  if (
+    typeof document !== "undefined" &&
+    typeof (document as Document & { execCommand?: (cmd: string) => boolean })
+      .execCommand === "function"
+  ) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "-9999px";
+    document.body?.appendChild(ta);
+    ta.select?.();
+    try {
+      (
+        document as Document & { execCommand: (cmd: string) => boolean }
+      ).execCommand("copy");
+    } finally {
+      ta.remove();
+    }
+  }
 }
 
 export interface ContextMenuItem {
