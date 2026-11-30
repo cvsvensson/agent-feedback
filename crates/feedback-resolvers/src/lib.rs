@@ -1,3 +1,24 @@
-//! Deterministic and heuristic source-tracing resolvers (MarkdownDom, SyncTeX, Typst, Quarto, Heuristic).
+//! Deterministic and heuristic source-tracing resolvers
+//! (MarkdownDom, SyncTeX, Typst, Markdown/Quarto, Heuristic).
+
+pub mod coords;
+pub mod error;
+pub mod heuristic;
+pub mod markdown_resolver;
+pub mod pipeline;
+pub mod synctex;
+pub mod typst_resolver;
+pub mod util;
+
+pub use coords::{
+    bp_to_sp, sample_points_for_geometry, sp_to_bp, unrotate_norm_point, unrotate_norm_rect,
+    unrotated_page_size_bp, PdfPointBp, PdfRectBp, TEX_SP_PER_BP,
+};
+pub use error::ResolverError;
+pub use heuristic::HeuristicTextResolver;
+pub use markdown_resolver::{strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver};
+pub use pipeline::{ResolverPipeline, SourceResolver};
+pub use synctex::{SyncTexIndex, SyncTexNode, SyncTexNodeKind, SyncTeXResolver};
+pub use typst_resolver::{ParsedTypstFile, TypstResolver};
 
 pub const CRATE_NAME: &str = "feedback-resolvers";
