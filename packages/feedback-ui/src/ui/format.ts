@@ -2,6 +2,7 @@ import type {
   AnchorDriftStatus,
   AuthorKind,
   CommentMessage,
+  FeedbackDetail,
   FeedbackStatus,
   SourceHint,
 } from "@agent-feedback/protocol";
@@ -14,6 +15,11 @@ export function statusLabel(status: FeedbackStatus): string {
 
 export function statusSlug(status: FeedbackStatus): string {
   return status === "open" ? "open" : "resolved";
+}
+
+/** Like `statusSlug`, but `review` for a resolved thread awaiting the user's review. */
+export function markerSlug(detail: FeedbackDetail): string {
+  return detail.item.awaiting_review ? "review" : statusSlug(detail.item.status);
 }
 
 export function authorLabel(author: AuthorKind): string {

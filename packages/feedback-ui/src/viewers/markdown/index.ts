@@ -26,14 +26,13 @@ import {
 import { tokenizeCodeLines } from "../../core/tokenizer.js";
 import { createIcon } from "../../icons.js";
 import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
-import { statusSlug } from "../../ui/format.js";
+import { markerSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import { codeViewerFactory } from "../code/index.js";
 import {
   computeLocalReviewPosition,
   type ExtendedViewerCallbacks,
   getEffectiveSelector,
-  highestPriorityStatus,
   renderCommentComposer,
   renderInlineThreadCard,
 } from "../inline-widgets.js";
@@ -703,7 +702,10 @@ export const markdownViewerFactory: ViewerFactory = {
       threadsByOrd: Map<number, FeedbackDetail[]>
     ): HTMLElementTagNameMap[K] {
       const blockThreads = threadsByOrd.get(block.blockOrdinal) ?? [];
-      const topStatus = highestPriorityStatus(blockThreads);
+      const topThread =
+        blockThreads.find((t) => t.item.status === "open") ??
+        blockThreads.find((t) => t.item.awaiting_review) ??
+        blockThreads[0];
       const hasSelected = blockThreads.some(
         (t) => t.item.id === props.selectedThreadId
       );
@@ -715,7 +717,7 @@ export const markdownViewerFactory: ViewerFactory = {
       const classes = [
         "af-md-block",
         `af-md-kind-${block.blockKind}`,
-        topStatus ? `af-md-block-${statusSlug(topStatus)}` : "",
+        topThread ? `af-md-block-${markerSlug(topThread)}` : "",
         hasSelected ? "af-md-block-selected" : "",
       ]
         .filter(Boolean)

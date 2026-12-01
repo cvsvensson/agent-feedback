@@ -21,7 +21,7 @@ import {
   rectFromDragPoints,
 } from "../../core/spatial.js";
 import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
-import { statusSlug } from "../../ui/format.js";
+import { markerSlug } from "../../ui/format.js";
 import {
   attachCardDragBehavior,
   openContextMenu,
@@ -446,7 +446,7 @@ export const imageViewerFactory: ViewerFactory = {
         if (sel.kind !== "spatial_region") continue;
         const geom = clampGeometry2D(sel.geometry);
         const isSelected = props.selectedThreadId === detail.item.id;
-        const statusClass = statusSlug(detail.item.status);
+        const statusClass = markerSlug(detail);
 
         const selectThread = (e: Event) => {
           e.stopPropagation();

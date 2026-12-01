@@ -25,7 +25,7 @@ import {
 } from "../../core/spatial.js";
 import { createIcon } from "../../icons.js";
 import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
-import { statusSlug } from "../../ui/format.js";
+import { markerSlug } from "../../ui/format.js";
 import {
   attachCardDragBehavior,
   copyTextToClipboard,
@@ -854,7 +854,7 @@ export const pdfViewerFactory: ViewerFactory = {
           const sel = getEffectiveSelector(detail);
           const isSelected = props.selectedThreadId === detail.item.id;
           const isHovered = hoveredTextThreadId === detail.item.id;
-          const statusClass = statusSlug(detail.item.status);
+          const statusClass = markerSlug(detail);
 
           if (sel.kind === "pdf_text") {
             for (const seg of sel.segments) {
