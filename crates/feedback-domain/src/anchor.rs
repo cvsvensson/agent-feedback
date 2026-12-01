@@ -28,6 +28,30 @@ impl MediaType {
     pub const fn is_textual(self) -> bool {
         matches!(self, Self::Text | Self::Markdown | Self::Svg)
     }
+
+    /// The media type a file extension (any case) names; `None` for other extensions, whose
+    /// files are [`MediaType::Text`] if their content is text.
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        match ext.to_ascii_lowercase().as_str() {
+            "md" | "qmd" | "mdx" => Some(Self::Markdown),
+            "pdf" => Some(Self::Pdf),
+            "svg" => Some(Self::Svg),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" => Some(Self::RasterImage),
+            _ => None,
+        }
+    }
+}
+
+/// Whether files with this extension (any case) are binary, so never shown as text.
+pub fn is_binary_extension(ext: &str) -> bool {
+    const BINARY_EXTENSIONS: &[&str] = &[
+        "7z", "a", "avi", "bin", "bmp", "class", "dll", "dmg", "doc", "docx", "dylib", "eot",
+        "exe", "flac", "gif", "gz", "ico", "iso", "jar", "jpeg", "jpg", "lib", "mov", "mp3", "mp4",
+        "o", "obj", "ogg", "otf", "pdb", "pdf", "png", "ppt", "pptx", "pyc", "pyo", "rar", "so",
+        "tar", "tiff", "ttf", "wasm", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz",
+        "zip",
+    ];
+    BINARY_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
 }
 
 /// File change classification inside a Git diff entry.

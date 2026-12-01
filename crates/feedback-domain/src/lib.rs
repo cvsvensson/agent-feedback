@@ -12,9 +12,9 @@ pub mod provenance;
 pub mod state_machine;
 
 pub use anchor::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, DiffBasis, DiffChangeKind, DiffSide,
-    MarkdownBlockKind, MediaType, PdfPageHighlight, SelectorKind, SourceConfidence, SourceHint,
-    TextQuote,
+    is_binary_extension, AnchorSelector, ArtifactAnchor, ArtifactTarget, DiffBasis, DiffChangeKind,
+    DiffSide, MarkdownBlockKind, MediaType, PdfPageHighlight, SelectorKind, SourceConfidence,
+    SourceHint, TextQuote,
 };
 pub use error::{DomainError, ValidationError};
 pub use item::{

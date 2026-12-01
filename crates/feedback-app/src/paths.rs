@@ -2,18 +2,11 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use feedback_domain::{DomainError, MediaType, SafeRelativePath};
+use feedback_domain::{is_binary_extension, DomainError, MediaType, SafeRelativePath};
 
 use crate::error::AppError;
 
 const TEXT_SNIFF_BYTES: usize = 8192;
-
-const KNOWN_BINARY_EXTENSIONS: &[&str] = &[
-    "7z", "a", "avi", "bin", "bmp", "class", "dll", "dmg", "doc", "docx", "dylib", "eot", "exe",
-    "flac", "gif", "gz", "ico", "iso", "jar", "jpeg", "jpg", "lib", "mov", "mp3", "mp4", "o",
-    "obj", "ogg", "otf", "pdb", "pdf", "png", "ppt", "pptx", "pyc", "pyo", "rar", "so", "tar",
-    "tiff", "ttf", "wasm", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
-];
 
 /// Joins `rel` onto `canonical_root` and verifies that the target (or deepest existing ancestor)
 /// stays strictly inside `canonical_root` after symlink resolution.
@@ -128,14 +121,12 @@ pub fn classify_workspace_media_type(
     rel: &SafeRelativePath,
     abs_path: &Path,
 ) -> Result<Option<MediaType>, AppError> {
-    if let Some(ext) = rel.extension().map(|e| e.to_ascii_lowercase()) {
-        match ext.as_str() {
-            "md" | "qmd" | "mdx" => return Ok(Some(MediaType::Markdown)),
-            "pdf" => return Ok(Some(MediaType::Pdf)),
-            "svg" => return Ok(Some(MediaType::Svg)),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" => return Ok(Some(MediaType::RasterImage)),
-            ext if KNOWN_BINARY_EXTENSIONS.contains(&ext) => return Ok(None),
-            _ => {}
+    if let Some(ext) = rel.extension() {
+        if let Some(media_type) = MediaType::from_extension(ext) {
+            return Ok(Some(media_type));
+        }
+        if is_binary_extension(ext) {
+            return Ok(None);
         }
     }
 

@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use feedback_domain::{
-    ArtifactTarget, AuthorKind, CommentMessage, DomainError, FeedbackItem, HostEvent,
+    ArtifactTarget, AuthorKind, CommentMessage, DomainError, FeedbackItem, HostEvent, MediaType,
     SafeRelativePath, Sha256Hex, ThreadOrigin,
 };
 use feedback_resolvers::{
@@ -363,8 +363,7 @@ fn imported_comments(
         })
         .collect()
 }
+
 pub(crate) fn is_pdf_path(rel_path: &SafeRelativePath) -> bool {
-    rel_path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    rel_path.extension().and_then(MediaType::from_extension) == Some(MediaType::Pdf)
 }

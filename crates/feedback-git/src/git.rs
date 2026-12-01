@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use feedback_domain::{
-    ArtifactContent, ArtifactTarget, DiffBasis, DiffChangeKind, DiffHunk, DiffLine, DiffLineKind,
-    GitDiffFileSummary, MediaType, SafeRelativePath, Sha256Hex,
+    is_binary_extension, ArtifactContent, ArtifactTarget, DiffBasis, DiffChangeKind, DiffHunk,
+    DiffLine, DiffLineKind, GitDiffFileSummary, MediaType, SafeRelativePath, Sha256Hex,
 };
 
 use crate::error::GitError;
@@ -16,13 +16,6 @@ fn literal_pathspec(path: &SafeRelativePath) -> String {
     format!(":(literal){}", path.as_str())
 }
 const TEXT_SNIFF_BYTES: usize = 8192;
-
-const BINARY_EXTENSIONS: &[&str] = &[
-    "7z", "a", "avi", "bin", "bmp", "class", "dll", "dmg", "doc", "docx", "dylib", "eot", "exe",
-    "flac", "gif", "gz", "ico", "iso", "jar", "jpeg", "jpg", "lib", "mov", "mp3", "mp4", "o",
-    "obj", "ogg", "otf", "pdb", "pdf", "png", "ppt", "pptx", "pyc", "pyo", "rar", "so", "tar",
-    "tiff", "ttf", "wasm", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
-];
 
 /// Pure-Rust Git CLI provider executing local `git` commands with non-interactive environment
 /// guards (`DESIGN.md §4.1`).
@@ -166,7 +159,7 @@ impl CliGitProvider {
                 .copied()
                 .unwrap_or_default();
 
-            let media_type = classify_diff_media_type(&raw.new_path, stat.is_binary);
+            let media_type = diff_media_type(&raw.new_path);
             let idx = summaries.len();
             seen_paths.insert(raw.new_path.as_str().to_string(), idx);
             summaries.push(GitDiffFileSummary {
@@ -196,7 +189,7 @@ impl CliGitProvider {
                     continue;
                 }
                 let (is_binary, additions) = inspect_untracked_file(&rel_path, &abs_path);
-                let media_type = classify_diff_media_type(&rel_path, is_binary);
+                let media_type = diff_media_type(&rel_path);
                 summaries.push(GitDiffFileSummary {
                     new_path: rel_path,
                     old_path: None,
@@ -606,15 +599,10 @@ pub fn parse_unified_diff(patch: &str) -> (Vec<DiffHunk>, bool) {
     (hunks, is_binary)
 }
 
-/// Classifies a diff entry's [`MediaType`] from its path extension and binary flag.
-pub fn classify_diff_media_type(path: &SafeRelativePath, _is_binary: bool) -> MediaType {
-    match path.extension().map(|e| e.to_ascii_lowercase()).as_deref() {
-        Some("md" | "qmd" | "mdx") => MediaType::Markdown,
-        Some("pdf") => MediaType::Pdf,
-        Some("svg") => MediaType::Svg,
-        Some("png" | "jpg" | "jpeg" | "gif" | "webp") => MediaType::RasterImage,
-        _ => MediaType::Text,
-    }
+fn diff_media_type(path: &SafeRelativePath) -> MediaType {
+    path.extension()
+        .and_then(MediaType::from_extension)
+        .unwrap_or(MediaType::Text)
 }
 
 fn parse_hunk_header(line: &str) -> Option<(u32, u32, u32, u32)> {
@@ -818,10 +806,8 @@ fn validate_git_rev(rev: &str) -> Result<(), GitError> {
 
 
 fn inspect_untracked_file(rel: &SafeRelativePath, abs_path: &Path) -> (bool, u32) {
-    if let Some(ext) = rel.extension().map(|e| e.to_ascii_lowercase()) {
-        if BINARY_EXTENSIONS.contains(&ext.as_str()) {
-            return (true, 0);
-        }
+    if rel.extension().is_some_and(is_binary_extension) {
+        return (true, 0);
     }
     let Ok(mut file) = File::open(abs_path) else {
         return (false, 0);
