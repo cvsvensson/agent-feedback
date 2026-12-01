@@ -294,14 +294,12 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets,
 test("HttpWsTransport WebSocket subscribes with ?token=, delivers events, and reconnects on close", async () => {
   const wsUrls: string[] = [];
   const sockets: WebSocketLike[] = [];
-  const connStates: boolean[] = [];
 
   const transport = new HttpWsTransport({
     baseUrl: "http://127.0.0.1:4000",
     token: "ws-secret",
     reconnectBaseDelayMs: 15,
     reconnectMaxDelayMs: 30,
-    onConnectionChange: (c) => connStates.push(c),
     webSocketFactory: (url) => {
       wsUrls.push(url);
       const sock: WebSocketLike = {
@@ -329,7 +327,6 @@ test("HttpWsTransport WebSocket subscribes with ?token=, delivers events, and re
   sockets[0]!.onclose?.({});
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(wsUrls.length, 2);
-  assert.deepEqual(connStates.slice(0, 2), [true, false]);
 
   unsub();
   transport.dispose();

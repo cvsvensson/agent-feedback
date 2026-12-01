@@ -27,7 +27,6 @@ export interface MountAppOptions {
   serverInfo?: DocumentServerInfo;
   initialTarget?: ArtifactTarget | string | null;
   initialTargetPath?: string | null;
-  isDemo?: boolean;
   startupError?: string | null;
 }
 
@@ -61,10 +60,6 @@ export function mountApp(
   const store = new DocumentViewerStore(transport, {
     workspaceName: options.serverInfo?.workspace_name,
   });
-
-  if (options.isDemo) {
-    store.setWsConnected(true);
-  }
 
   // Single merged 32px solid top strip (never stacked to 64px)
   const filePickerSelect = el("select", {

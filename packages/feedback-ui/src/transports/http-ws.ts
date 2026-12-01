@@ -68,7 +68,6 @@ export interface HttpWsTransportOptions {
   locationLike?: BrowserLocationLike;
   sessionStorageLike?: StorageLike;
   historyLike?: HistoryLike;
-  onConnectionChange?: (connected: boolean) => void;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
 }
@@ -173,13 +172,6 @@ export function discoverAuthFromLocation(opts?: {
   return { token, initialTarget };
 }
 
-export function isDemoModeRequested(search?: string): boolean {
-  const query =
-    search ??
-    (typeof window !== "undefined" ? window.location.search : "");
-  return new URLSearchParams(query).get("demo") === "1";
-}
-
 export class HttpWsTransport implements FeedbackTransport {
   capabilities: TransportCapabilities = {
     supportsGitDiff: false,
@@ -195,7 +187,6 @@ export class HttpWsTransport implements FeedbackTransport {
   private readonly token: string | null;
   private readonly fetchFn: typeof fetch;
   private readonly webSocketFactory: (url: string) => WebSocketLike;
-  private readonly onConnectionChange?: (connected: boolean) => void;
   private readonly reconnectBaseDelayMs: number;
   private readonly reconnectMaxDelayMs: number;
 
@@ -242,13 +233,8 @@ export class HttpWsTransport implements FeedbackTransport {
       options.webSocketFactory ??
       ((url) => new WebSocket(url) as unknown as WebSocketLike);
 
-    this.onConnectionChange = options.onConnectionChange;
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 250;
     this.reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 5000;
-  }
-
-  getAuthToken(): string | null {
-    return this.token;
   }
 
   /** Appends `?token=...` (or `&token=...`) onto binary/blob/WS URLs when a token is configured. */
@@ -548,7 +534,6 @@ export class HttpWsTransport implements FeedbackTransport {
 
     ws.onopen = () => {
       this.reconnectAttempts = 0;
-      this.onConnectionChange?.(true);
     };
 
     ws.onmessage = (ev) => {
@@ -573,7 +558,6 @@ export class HttpWsTransport implements FeedbackTransport {
       if (this.socket === ws) {
         this.socket = null;
       }
-      this.onConnectionChange?.(false);
       if (!this.disposed && this.listeners.size > 0) {
         this.scheduleReconnect();
       }
@@ -613,7 +597,6 @@ export class HttpWsTransport implements FeedbackTransport {
         // Ignore close errors.
       }
     }
-    this.onConnectionChange?.(false);
   }
 
   private async requestJson<T>(

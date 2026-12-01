@@ -1,15 +1,11 @@
 import { TransportError } from "@agent-feedback/protocol";
 import type { DocumentServerInfo } from "./core/store.js";
-import {
-  HttpWsTransport,
-  isDemoModeRequested,
-} from "./transports/http-ws.js";
-import { createDemoTransport } from "./transports/mock-memory.js";
+import { HttpWsTransport } from "./transports/http-ws.js";
 import {
   detectVsCodeWebviewContext,
   VsCodeWebviewTransport,
 } from "./transports/vscode-webview.js";
-import { mountApp, type MountedDocumentViewer } from "./ui/app.js";
+import { mountApp } from "./ui/app.js";
 
 async function bootDocumentViewer(): Promise<void> {
   if (typeof document === "undefined") return;
@@ -53,30 +49,12 @@ async function bootDocumentViewer(): Promise<void> {
       serverInfo,
       initialTarget:
         vsCodeTransport.initialTarget ?? serverInfo?.initial_target ?? null,
-      isDemo: false,
       startupError,
     });
     return;
   }
 
-  if (isDemoModeRequested()) {
-    const demoTransport = await createDemoTransport();
-    const serverInfo = await demoTransport.fetchServerInfo();
-    mountApp(root, {
-      transport: demoTransport,
-      serverInfo,
-      initialTarget: serverInfo.initial_target ?? null,
-      isDemo: true,
-    });
-    return;
-  }
-
-  let viewer: MountedDocumentViewer | void;
-  const transport = new HttpWsTransport({
-    onConnectionChange(connected) {
-      viewer?.store.setWsConnected(connected);
-    },
-  });
+  const transport = new HttpWsTransport();
 
   let serverInfo: DocumentServerInfo | undefined;
   let startupError: string | null = null;
@@ -91,12 +69,11 @@ async function bootDocumentViewer(): Promise<void> {
           : "Failed to connect to AgentFeedback server";
   }
 
-  viewer = mountApp(root, {
+  mountApp(root, {
     transport,
     serverInfo,
     initialTarget:
       transport.initialTarget ?? serverInfo?.initial_target ?? null,
-    isDemo: false,
     startupError,
   });
 }
