@@ -216,7 +216,8 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 ```
 
 - **Advisory Locks + `etag` CAS:** Writers lock `.locks/threads/<uuid>.lock`, check optional `expected_etag = sha256(canonical_json_bytes)`, and atomically write `.tmp` -> `sync_data()` -> `rename()` with bounded Windows retry.
-- **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot` and `context_snapshot` refs and removes orphaned `.png` files.
+- **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot` and `context_snapshot` refs and removes orphaned `.png` files older than 10 minutes; it refuses to run while a thread file is corrupt. Creating a thread fails if a referenced blob is missing.
+- **Untrusted Store Contents:** The store refuses a store directory that is a symlink or junction or lies outside the workspace, and never serves a blob that is not a regular PNG file. A thread file that fails to parse or validate, or whose `id` differs from its file name, is skipped by listings and reported by `doctor`. Fields unknown to this version are kept when a thread is rewritten. A missing, empty or unparsable `config.json` counts as the default and is rewritten atomically.
 - **Git Diff Self-Pollution Guard:** Every `git` invocation in `feedback-git` passes `-- . ':!.agent-feedback'`; `agent-feedback init --private` adds `.agent-feedback/` to `.git/info/exclude`.
 
 ### 4.2 Ephemeral Re-Anchoring (`AnchorResolution`)

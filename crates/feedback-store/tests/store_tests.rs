@@ -1,8 +1,9 @@
 use std::fs::OpenOptions;
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use feedback_domain::{
@@ -333,10 +334,174 @@ fn png_blob_store_validates_deduplicates_reads_and_gcs_unreferenced() {
     .unwrap();
     store.create(item).unwrap();
 
+    // A fresh unreferenced blob may belong to a thread about to be created.
+    assert_eq!(store.gc_unreferenced_blobs().unwrap(), 0);
+    let orphan_path = store.blob_path(&orphan_ref.sha256);
+    OpenOptions::new()
+        .write(true)
+        .open(&orphan_path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(24 * 3600))
+        .unwrap();
+
     let removed = store.gc_unreferenced_blobs().unwrap();
     assert_eq!(removed, 1);
     assert!(store.blob_path(&snap_ref.sha256).exists());
     assert!(store.blob_path(&ctx_ref.sha256).exists());
     assert!(!store.blob_path(&orphan_ref.sha256).exists());
     assert_eq!(store.gc_unreferenced_blobs().unwrap(), 0);
+}
+
+#[test]
+fn thread_file_named_after_another_id_is_corrupt_and_mutation_cannot_change_id() {
+    let dir = TempDir::new().unwrap();
+    let store = DiskFeedbackStore::new(dir.path());
+    let a = store.create(sample_item(None, "A")).unwrap();
+    let a_path = store.layout().thread_path(a.item.id);
+
+    let b_id = ThreadId::new();
+    std::fs::copy(&a_path, store.layout().thread_path(b_id)).unwrap();
+    assert!(matches!(
+        store.get(b_id),
+        Err(StoreError::CorruptThreadFile { .. })
+    ));
+    assert!(store
+        .mutate_thread(b_id, None, &mut |item| {
+            item.reply("via B".to_string(), AuthorKind::User, Utc::now())?;
+            Ok(())
+        })
+        .is_err());
+
+    let c_id = ThreadId::new();
+    assert!(store
+        .mutate_thread(a.item.id, None, &mut |item| {
+            item.id = c_id;
+            Ok(())
+        })
+        .is_err());
+    assert!(!store.layout().thread_path(c_id).exists());
+    assert_eq!(store.get(a.item.id).unwrap().etag, a.etag);
+}
+
+#[test]
+fn corrupt_thread_file_does_not_break_other_threads() {
+    let dir = TempDir::new().unwrap();
+    let store = DiskFeedbackStore::new(dir.path());
+    let a = store.create(sample_item(None, "A")).unwrap();
+    let corrupt_path = store.layout().thread_path(ThreadId::new());
+    std::fs::write(&corrupt_path, "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n").unwrap();
+
+    let listed: Vec<_> = store.list().unwrap().into_iter().map(|t| t.item.id).collect();
+    assert_eq!(listed, vec![a.item.id]);
+    assert_eq!(store.get_by_ref(&a.item.id.short_id()).unwrap().etag, a.etag);
+    let corrupt: Vec<_> = store.corrupt_thread_files().unwrap().into_iter().map(|(p, _)| p).collect();
+    assert_eq!(corrupt, vec![corrupt_path]);
+    assert!(store.gc_unreferenced_blobs().is_err());
+}
+
+#[test]
+fn rewriting_a_thread_keeps_fields_unknown_to_this_version() {
+    let dir = TempDir::new().unwrap();
+    let store = DiskFeedbackStore::new(dir.path());
+    let a = store.create(sample_item(None, "A")).unwrap();
+    let path = store.layout().thread_path(a.item.id);
+
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["labels"] = serde_json::json!(["later"]);
+    json["comments"][0]["reactions"] = serde_json::json!({"+1": 2});
+    std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+
+    store
+        .mutate_thread(a.item.id, None, &mut |item| {
+            let now = Utc::now().max(item.updated_at);
+            item.reply("Reply".to_string(), AuthorKind::Agent, now)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(after["labels"], json["labels"]);
+    assert_eq!(after["comments"][0]["reactions"], json["comments"][0]["reactions"]);
+    assert_eq!(after["comments"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn empty_config_file_is_treated_as_default() {
+    let dir = TempDir::new().unwrap();
+    let store = DiskFeedbackStore::new(dir.path());
+    store.ensure_initialized().unwrap();
+    std::fs::write(store.layout().config_path(), "").unwrap();
+
+    store.create(sample_item(None, "A")).unwrap();
+    assert_eq!(
+        store.read_config().unwrap().unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
+}
+
+/// Creates a directory symlink (or, on Windows without symlink rights, a junction).
+fn link_dir(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .is_ok_and(|out| out.status.success())
+    }
+}
+
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+}
+
+#[test]
+fn store_refuses_a_symlinked_store_directory() {
+    let outside = TempDir::new().unwrap();
+    let ws = TempDir::new().unwrap();
+    if !link_dir(outside.path(), &ws.path().join(".agent-feedback")) {
+        eprintln!("skipped: cannot create directory links here");
+        return;
+    }
+    let store = DiskFeedbackStore::new(ws.path());
+
+    assert!(store.create(sample_item(None, "A")).is_err());
+    assert!(store.list().is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn get_blob_refuses_symlinks_and_non_png_files() {
+    let outside = TempDir::new().unwrap();
+    let ws = TempDir::new().unwrap();
+    let store = DiskFeedbackStore::new(ws.path());
+    let blob = store.write_png_blob(&encode_png(4, 4)).unwrap();
+    let path = store.blob_path(&blob.sha256);
+
+    std::fs::write(&path, b"not a png").unwrap();
+    assert!(store.get_blob(&blob.sha256).is_err());
+
+    let secret = outside.path().join("secret.png");
+    std::fs::write(&secret, encode_png(4, 4)).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    if !link_file(&secret, &path) {
+        eprintln!("skipped: cannot create file symlinks here");
+        return;
+    }
+    assert!(store.get_blob(&blob.sha256).is_err());
 }

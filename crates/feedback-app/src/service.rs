@@ -549,6 +549,18 @@ impl FeedbackService {
         }
 
         req.anchor.validate()?;
+        for blob in [req.anchor.selector.snapshot(), req.anchor.selector.context_snapshot()]
+            .into_iter()
+            .flatten()
+        {
+            if self.blobs.get_blob(&blob.sha256).is_err() {
+                return Err(DomainError::validation_field(
+                    "selector",
+                    format!("snapshot blob `{}` is missing; upload it first", blob.sha256),
+                )
+                .into());
+            }
+        }
 
         let resolved_hints = self
             .source_resolver
@@ -781,11 +793,16 @@ impl FeedbackService {
                 reconcile_refreshed_source_hints(&stored.item.source_hints, resolved)
             {
                 let id = stored.item.id;
-                let saved = self.mutate_and_map(id, Some(&stored.etag), |item| {
+                let saved = match self.mutate_and_map(id, Some(&stored.etag), |item| {
                     item.source_hints = updated_hints.clone();
                     item.updated_at = Utc::now().max(item.updated_at);
                     Ok(())
-                })?;
+                }) {
+                    Ok(saved) => saved,
+                    // Changed concurrently; the next refresh picks it up.
+                    Err(AppError::EtagConflict { .. }) => continue,
+                    Err(err) => return Err(err),
+                };
                 any_updated = true;
                 self.record_and_broadcast(id, Some(saved.etag), "refreshed");
             }
@@ -865,54 +882,40 @@ impl FeedbackService {
         let gitignore_present = layout.gitignore_path().is_file();
         let gitattributes_present = layout.gitattributes_path().is_file();
 
-        let mut active_threads = 0usize;
-        let mut detached_threads = 0usize;
-        let mut corrupt_files = Vec::new();
-        let mut stale_tmp_files = Vec::new();
         let mut warnings = Vec::new();
 
-        if let Ok(entries) = fs::read_dir(layout.threads_dir()) {
-            let mut file_cache = HashMap::new();
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
+        let threads = self.store.list().unwrap_or_else(|err| {
+            warnings.push(err.to_string());
+            Vec::new()
+        });
+        let active_threads = threads.len();
+        let mut file_cache = HashMap::new();
+        let detached_threads = threads
+            .iter()
+            .filter_map(|stored| {
+                self.reconciler
+                    .resolve(&self.canonical_workspace_root, &stored.item, &mut file_cache)
+            })
+            .filter(|res| matches!(res.status, feedback_domain::AnchorDriftStatus::Detached))
+            .count();
+        let corrupt_files: Vec<String> = self
+            .store
+            .corrupt_thread_files()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(path, _)| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default()
-                    .to_string();
-
-                if name.contains(".tmp") {
-                    stale_tmp_files.push(name);
-                    continue;
-                }
-                if !name.ends_with(".json") || name.starts_with('.') {
-                    continue;
-                }
-
-                match fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|raw| serde_json::from_str::<FeedbackItem>(&raw).ok())
-                    .filter(|item| item.validate().is_ok())
-                {
-                    Some(item) => {
-                        active_threads += 1;
-                        if let Some(res) = self.reconciler.resolve(
-                            &self.canonical_workspace_root,
-                            &item,
-                            &mut file_cache,
-                        ) {
-                            if matches!(
-                                res.status,
-                                feedback_domain::AnchorDriftStatus::Detached
-                            ) {
-                                detached_threads += 1;
-                            }
-                        }
-                    }
-                    None => corrupt_files.push(name),
-                }
-            }
-        }
+            })
+            .collect();
+        let stale_tmp_files: Vec<String> = fs::read_dir(layout.threads_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
 
         let blob_count = fs::read_dir(layout.blobs_dir())
             .ok()

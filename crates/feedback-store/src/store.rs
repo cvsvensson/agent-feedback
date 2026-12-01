@@ -37,8 +37,11 @@ pub trait FeedbackStore: Send + Sync {
     /// Reads a thread by exact ID.
     fn get(&self, id: ThreadId) -> Result<StoredThread, StoreError>;
 
-    /// Lists all persisted threads on disk.
+    /// Lists all persisted threads on disk, skipping corrupt thread files.
     fn list(&self) -> Result<Vec<StoredThread>, StoreError>;
+
+    /// Thread files that [`Self::list`] skips, with the reason each is corrupt.
+    fn corrupt_thread_files(&self) -> Result<Vec<(PathBuf, String)>, StoreError>;
 
     /// Validates and persists a brand-new thread file under its exclusive advisory lock.
     fn create(&self, item: FeedbackItem) -> Result<StoredThread, StoreError>;
@@ -60,6 +63,8 @@ pub trait FeedbackStore: Send + Sync {
         self.get(id)
     }
 }
+
+pub(crate) type ThreadScan = (Vec<StoredThread>, Vec<(PathBuf, String)>);
 
 /// Lock-coordinated per-thread disk persistence under `<workspace>/.agent-feedback/`.
 #[derive(Debug, Clone)]
@@ -97,6 +102,13 @@ impl DiskFeedbackStore {
                 reason: err.to_string(),
             })?;
 
+        if path.file_stem() != Some(item.id.to_string().as_ref()) {
+            return Err(StoreError::CorruptThreadFile {
+                path: path.to_path_buf(),
+                reason: format!("file name does not match thread id `{}`", item.id),
+            });
+        }
+
         if item.schema_version != CURRENT_SCHEMA_VERSION {
             return Err(StoreError::CorruptThreadFile {
                 path: path.to_path_buf(),
@@ -117,38 +129,30 @@ impl DiskFeedbackStore {
         item.validate()?;
         let json = serialize_thread_pretty(item)?;
         let etag = Sha256Hex::hash_bytes(json.as_bytes());
-        let target_path = self.layout.thread_path(item.id);
-        let threads_dir = self.layout.threads_dir();
-
-        fs::create_dir_all(&threads_dir)
-            .map_err(|err| StoreError::io("create directory", &threads_dir, err))?;
-
-        let (tmp_path, mut tmp_file) = create_unique_temp_file(&threads_dir, &item.id.to_string())?;
-        if let Err(err) = tmp_file.write_all(json.as_bytes()) {
-            drop(tmp_file);
-            let _ = fs::remove_file(&tmp_path);
-            return Err(StoreError::io("write", &tmp_path, err));
-        }
-        if let Err(err) = tmp_file.sync_data() {
-            drop(tmp_file);
-            let _ = fs::remove_file(&tmp_path);
-            return Err(StoreError::io("sync", &tmp_path, err));
-        }
-        // Close the file handle before renaming (required on Windows).
-        drop(tmp_file);
-
-        if let Err(err) = rename_with_retry(&tmp_path, &target_path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err);
-        }
-
+        write_file_atomic(&self.layout.thread_path(item.id), json.as_bytes())?;
         Ok(StoredThread {
             item: item.clone(),
             etag,
         })
     }
 
+    /// Reads every thread file, separating valid threads from corrupt files (path, reason).
+    pub(crate) fn scan_threads(&self) -> Result<ThreadScan, StoreError> {
+        let mut threads = Vec::new();
+        let mut corrupt = Vec::new();
+        for (_, path) in self.scan_thread_paths()? {
+            match self.read_thread_file(&path) {
+                Ok(Some(stored)) => threads.push(stored),
+                Ok(None) => {}
+                Err(StoreError::CorruptThreadFile { path, reason }) => corrupt.push((path, reason)),
+                Err(err) => return Err(err),
+            }
+        }
+        Ok((threads, corrupt))
+    }
+
     fn scan_thread_paths(&self) -> Result<Vec<(ThreadId, PathBuf)>, StoreError> {
+        self.layout.check_dirs()?;
         let threads_dir = self.layout.threads_dir();
         let entries = match fs::read_dir(&threads_dir) {
             Ok(entries) => entries,
@@ -232,13 +236,12 @@ impl FeedbackStore for DiskFeedbackStore {
     }
 
     fn resolve_id(&self, id_or_prefix: &str) -> Result<ThreadId, StoreError> {
-        let trimmed = id_or_prefix.trim();
-        let threads = self.list()?;
-        let ids = threads.into_iter().map(|t| t.item.id);
-        Ok(resolve_short_id(trimmed, ids)?)
+        let ids = self.scan_thread_paths()?.into_iter().map(|(id, _)| id);
+        Ok(resolve_short_id(id_or_prefix.trim(), ids)?)
     }
 
     fn get(&self, id: ThreadId) -> Result<StoredThread, StoreError> {
+        self.layout.check_dirs()?;
         let path = self.layout.thread_path(id);
         match self.read_thread_file(&path)? {
             Some(stored) => Ok(stored),
@@ -251,14 +254,15 @@ impl FeedbackStore for DiskFeedbackStore {
     }
 
     fn list(&self) -> Result<Vec<StoredThread>, StoreError> {
-        let paths = self.scan_thread_paths()?;
-        let mut out = Vec::with_capacity(paths.len());
-        for (_, path) in paths {
-            if let Some(stored) = self.read_thread_file(&path)? {
-                out.push(stored);
-            }
+        let (threads, corrupt) = self.scan_threads()?;
+        for (path, reason) in corrupt {
+            tracing::warn!("skipping corrupt thread file `{}`: {reason}", path.display());
         }
-        Ok(out)
+        Ok(threads)
+    }
+
+    fn corrupt_thread_files(&self) -> Result<Vec<(PathBuf, String)>, StoreError> {
+        Ok(self.scan_threads()?.1)
     }
 
     fn create(&self, item: FeedbackItem) -> Result<StoredThread, StoreError> {
@@ -309,6 +313,9 @@ impl FeedbackStore for DiskFeedbackStore {
             }
 
             mutate(&mut stored.item)?;
+            if stored.item.id != id {
+                return Err(DomainError::validation_field("id", "a thread's id cannot change").into());
+            }
             self.write_thread_atomic(&stored.item)
         })
     }
@@ -392,7 +399,30 @@ where
     }
 }
 
-pub(crate) fn create_unique_temp_file(
+/// Writes `bytes` to a temp file next to `target` and renames it over `target`, so readers
+/// never see a partially written file.
+pub(crate) fn write_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let dir = target.parent().unwrap_or(Path::new("."));
+    let stem = target.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let (tmp_path, mut tmp_file) = create_unique_temp_file(dir, stem)?;
+    let written = tmp_file
+        .write_all(bytes)
+        .map_err(|err| StoreError::io("write", &tmp_path, err))
+        .and_then(|()| {
+            tmp_file
+                .sync_data()
+                .map_err(|err| StoreError::io("sync", &tmp_path, err))
+        });
+    // Close the file handle before renaming (required on Windows).
+    drop(tmp_file);
+    let result = written.and_then(|()| rename_with_retry(&tmp_path, target));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
+}
+
+fn create_unique_temp_file(
     dir: &Path,
     stem: &str,
 ) -> Result<(PathBuf, File), StoreError> {
@@ -420,7 +450,7 @@ pub(crate) fn create_unique_temp_file(
     ))
 }
 
-pub(crate) fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), StoreError> {
+fn rename_with_retry(src: &Path, dst: &Path) -> Result<(), StoreError> {
     for (attempt, base_ms) in RENAME_BASE_DELAYS_MS.iter().enumerate() {
         match fs::rename(src, dst) {
             Ok(()) => return Ok(()),

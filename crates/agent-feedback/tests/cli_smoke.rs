@@ -252,14 +252,19 @@ fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
     assert_eq!(missing_err["error"]["code"], "not_found");
     assert_eq!(missing_err["error"]["exit_code"], 3);
 
-    // 12. gc removes unreferenced blob files
+    // 12. gc removes unreferenced blob files older than its grace period
     let orphan_sha = Sha256Hex::hash_bytes(b"orphan-blob");
     let orphan_path = ws
         .path()
         .join(".agent-feedback/blobs")
         .join(format!("{orphan_sha}.png"));
     fs::write(&orphan_path, b"not-referenced").unwrap();
-    assert!(orphan_path.exists());
+    fs::File::options()
+        .write(true)
+        .open(&orphan_path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600))
+        .unwrap();
 
     let gc_out = cli(ws.path()).args(["gc", "--json"]).output().unwrap();
     assert_eq!(gc_out.status.code(), Some(0));

@@ -1,11 +1,12 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use feedback_domain::{Sha256Hex, ThreadId, CURRENT_SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
+use crate::store::write_file_atomic;
 
 /// Canonical directory name under the workspace root.
 pub const STORE_DIR_NAME: &str = ".agent-feedback";
@@ -99,17 +100,54 @@ impl StoreLayout {
         self.thread_locks_dir().join(format!("{id}.lock"))
     }
 
-    /// Creates `.agent-feedback/` subdirectories and default metadata files if missing.
-    pub fn ensure_initialized(&self) -> Result<StoreConfig, StoreError> {
-        for dir in [
-            self.root(),
-            &self.threads_dir(),
-            &self.blobs_dir(),
-            &self.cache_dir(),
-            &self.thread_locks_dir(),
-        ] {
-            fs::create_dir_all(dir).map_err(|err| StoreError::io("create directory", dir, err))?;
+    /// Store directories, each listed after its parent.
+    fn dirs(&self) -> [PathBuf; 6] {
+        [
+            self.store_dir.clone(),
+            self.threads_dir(),
+            self.blobs_dir(),
+            self.cache_dir(),
+            self.locks_dir(),
+            self.thread_locks_dir(),
+        ]
+    }
+
+    /// Fails if an existing store directory is a symlink or junction, is not a directory, or
+    /// resolves outside the workspace root; a repository could commit such links to make the
+    /// store read, write or delete files elsewhere.
+    pub fn check_dirs(&self) -> Result<(), StoreError> {
+        let canonical_root = fs::canonicalize(&self.workspace_root)
+            .map_err(|err| StoreError::io("resolve workspace root", &self.workspace_root, err))?;
+        for dir in self.dirs() {
+            let meta = match fs::symlink_metadata(&dir) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(StoreError::io("inspect", dir, err)),
+            };
+            let inside = fs::canonicalize(&dir).is_ok_and(|c| c.starts_with(&canonical_root));
+            if meta.file_type().is_symlink() || !meta.is_dir() || !inside {
+                return Err(StoreError::io(
+                    "check store directory",
+                    dir,
+                    io::Error::other("not a real directory inside the workspace"),
+                ));
+            }
         }
+        Ok(())
+    }
+
+    /// Creates `.agent-feedback/` subdirectories and default metadata files if missing, and
+    /// replaces a missing, empty or unparsable `config.json` with the default.
+    pub fn ensure_initialized(&self) -> Result<StoreConfig, StoreError> {
+        self.check_dirs()?;
+        for dir in self.dirs() {
+            match fs::create_dir(&dir) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(StoreError::io("create directory", dir, err)),
+            }
+        }
+        self.check_dirs()?;
 
         write_if_missing(&self.gitignore_path(), STORE_GITIGNORE_CONTENT.as_bytes())?;
         write_if_missing(
@@ -117,26 +155,26 @@ impl StoreLayout {
             STORE_GITATTRIBUTES_CONTENT.as_bytes(),
         )?;
 
-        let default_config = StoreConfig::default();
-        let mut config_json = serde_json::to_string_pretty(&default_config)?;
+        if let Some(config) = self.read_config()? {
+            return Ok(config);
+        }
+        let config = StoreConfig::default();
+        let mut config_json = serde_json::to_string_pretty(&config)?;
         config_json.push('\n');
-        write_if_missing(&self.config_path(), config_json.as_bytes())?;
-
-        Ok(self.read_config()?.unwrap_or(default_config))
+        write_file_atomic(&self.config_path(), config_json.as_bytes())?;
+        Ok(config)
     }
 
     pub fn is_initialized(&self) -> bool {
         self.config_path().is_file() && self.threads_dir().is_dir()
     }
 
+    /// Reads `config.json`; `None` if it is missing, empty or unparsable.
     pub fn read_config(&self) -> Result<Option<StoreConfig>, StoreError> {
         let path = self.config_path();
         match fs::read_to_string(&path) {
-            Ok(raw) => {
-                let config: StoreConfig = serde_json::from_str(&raw)?;
-                Ok(Some(config))
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Ok(raw) => Ok(serde_json::from_str(&raw).ok()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(StoreError::io("read", path, err)),
         }
     }
@@ -151,7 +189,7 @@ fn write_if_missing(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
                 .map_err(|err| StoreError::io("sync", path, err))?;
             Ok(())
         }
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(err) => Err(StoreError::io("create", path, err)),
     }
 }

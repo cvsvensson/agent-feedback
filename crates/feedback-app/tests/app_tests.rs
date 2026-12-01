@@ -1071,3 +1071,131 @@ async fn watcher_ingests_external_pdf_annotation_on_artifact_changed() {
     assert_eq!(list_res.counts.total, 2);
     assert_eq!(list_res.counts.open, 2);
 }
+
+#[test]
+fn create_rejects_snapshot_referencing_a_missing_blob() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("plot.png"), include_bytes!("../../../fixtures/artifacts/sample.png")).unwrap();
+    let svc = FeedbackService::open(ServiceConfig::new(ws.path())).unwrap();
+    let missing = svc
+        .upload_blob(include_bytes!("../../../fixtures/artifacts/sample.png"))
+        .unwrap();
+    fs::remove_file(ws.path().join(".agent-feedback/blobs").join(format!("{}.png", missing.sha256)))
+        .unwrap();
+
+    let err = svc
+        .create_feedback(CreateFeedbackRequest {
+            anchor: ArtifactAnchor {
+                target: ArtifactTarget::WorkspaceFile {
+                    path: SafeRelativePath::new("plot.png").unwrap(),
+                    media_type: MediaType::RasterImage,
+                    sha256: None,
+                    git_head_oid: None,
+                },
+                selector: AnchorSelector::SpatialRegion {
+                    page: None,
+                    diff_side: None,
+                    geometry: feedback_domain::Geometry2D::Rect {
+                        x: 0.1,
+                        y: 0.1,
+                        w: 0.2,
+                        h: 0.2,
+                    },
+                    viewport: feedback_domain::ViewportInfo {
+                        width: 100.0,
+                        height: 100.0,
+                        rotation_deg: 0,
+                        view_box: None,
+                    },
+                    snapshot: Some(missing),
+                    context_snapshot: None,
+                    nearby_text: None,
+                    outline_path: Vec::new(),
+                },
+            },
+            body: "Look here".to_string(),
+            author: AuthorKind::User,
+            source_hints: Vec::new(),
+        })
+        .unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+    assert!(svc.list_feedback(&ListFeedbackQuery::default()).unwrap().items.is_empty());
+}
+
+/// Once armed, returns a hint for every anchor and, while resolving `a.rs`, changes that
+/// thread behind the service's back so its refresh hits an etag conflict.
+struct ConflictingResolver {
+    workspace: std::path::PathBuf,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl SourceResolver for ConflictingResolver {
+    fn resolve_hints(&self, _root: &Path, anchor: &ArtifactAnchor) -> Vec<SourceHint> {
+        if !self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let ArtifactTarget::WorkspaceFile { path, .. } = &anchor.target else {
+            return Vec::new();
+        };
+        if path.as_str() == "a.rs" {
+            let store = DiskFeedbackStore::new(&self.workspace);
+            for stored in store.list().unwrap() {
+                if stored.item.anchor.target == anchor.target {
+                    store
+                        .mutate_thread(stored.item.id, None, &mut |item| {
+                            let now = Utc::now().max(item.updated_at);
+                            item.reply("concurrent".to_string(), AuthorKind::User, now)?;
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+            }
+        }
+        vec![SourceHint {
+            path: path.clone(),
+            lines: LineSpan::new(1, 1),
+            confidence: SourceConfidence::Deterministic,
+            resolver: "stub".to_string(),
+            note: None,
+        }]
+    }
+}
+
+#[test]
+fn workspace_refresh_continues_past_an_etag_conflict() {
+    let ws = TempDir::new().unwrap();
+    let resolver = Arc::new(ConflictingResolver {
+        workspace: ws.path().to_path_buf(),
+        armed: false.into(),
+    });
+    let svc = FeedbackService::open(ServiceConfig::new(ws.path()))
+        .unwrap()
+        .with_source_resolver(resolver.clone());
+    let mut ids = Vec::new();
+    for name in ["a.rs", "b.rs"] {
+        fs::write(ws.path().join(name), "fn main() {}\n").unwrap();
+        let created = svc
+            .create_feedback(CreateFeedbackRequest {
+                anchor: ArtifactAnchor {
+                    target: ArtifactTarget::WorkspaceFile {
+                        path: SafeRelativePath::new(name).unwrap(),
+                        media_type: MediaType::Text,
+                        sha256: None,
+                        git_head_oid: None,
+                    },
+                    selector: AnchorSelector::WholeArtifact,
+                },
+                body: format!("About {name}"),
+                author: AuthorKind::User,
+                source_hints: Vec::new(),
+            })
+            .unwrap();
+        ids.push(created.item.id);
+    }
+
+    resolver.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    svc.refresh_feedback(None, None).unwrap();
+
+    let b = svc.get_feedback(&ids[1].to_string()).unwrap();
+    assert_eq!(b.item.source_hints.len(), 1);
+}
