@@ -212,7 +212,7 @@ fn build_stamp(root: &Path) -> Result<String> {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
     let commit = git(&["rev-parse", "--short", "HEAD"])?;
-    let modified = if git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+    let modified = if git(&["diff", "--name-only", "HEAD"])?.is_empty() {
         ""
     } else {
         ", modified"
