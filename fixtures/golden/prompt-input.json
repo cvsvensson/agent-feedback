@@ -1,0 +1,957 @@
+[
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "text_range",
+          "lines": {
+            "end_line": 23,
+            "start_line": 21
+          },
+          "quote": {
+            "exact": "    peak = max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]",
+            "prefix": "]:\n    \"\"\"Normalize throughput scores relative to the peak batch observation.\"\"\"\n    collected = list(points)\n    if not collected:\n        return []\n",
+            "suffix": "\n    return [\n        (point.batch_size, round(point.items_per_second / peak, 4))\n        for point in collected\n    ]\n\n\ndef build_default_series() ->"
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "text",
+          "path": "sample.py",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Returning zeros hides a bad measurement. Raise a ValueError when the peak is not positive.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000001-0000-4000-8000-000000000001",
+      "schema_version": 1,
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 23,
+          "start_line": 21
+        },
+        "quote": {
+          "exact": "    peak = max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]",
+          "prefix": "]:\n    \"\"\"Normalize throughput scores relative to the peak batch observation.\"\"\"\n    collected = list(points)\n    if not collected:\n        return []\n",
+          "suffix": "\n    return [\n        (point.batch_size, round(point.items_per_second / peak, 4))\n        for point in collected\n    ]\n\n\ndef build_default_series() ->"
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "text_range",
+          "lines": {
+            "end_line": 13,
+            "start_line": 13
+          },
+          "quote": {
+            "exact": "    p95_latency_ms: float",
+            "prefix": "s(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_second: float\n",
+            "suffix": "\n\n\ndef normalize_throughput(points: Iterable[BenchmarkPoint]) -> List[Tuple[int, float]]:\n    \"\"\"Normalize throughput scores relative to the peak batc"
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "text",
+          "path": "sample.py",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "What unit is this?",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        },
+        {
+          "author": "agent",
+          "body": "Milliseconds. Should I keep the field? Nothing reads it.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        },
+        {
+          "author": "user",
+          "body": "Keep it, and say in the docstring that it is in milliseconds.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000002-0000-4000-8000-000000000002",
+      "schema_version": 1,
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 13,
+          "start_line": 13
+        },
+        "quote": {
+          "exact": "    p95_latency_ms: float",
+          "prefix": "s(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_second: float\n",
+          "suffix": "\n\n\ndef normalize_throughput(points: Iterable[BenchmarkPoint]) -> List[Tuple[int, float]]:\n    \"\"\"Normalize throughput scores relative to the peak batc"
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "diff_range",
+          "new_lines": {
+            "end_line": 42,
+            "start_line": 42
+          },
+          "quote": {
+            "exact": "        print(f\"batch {batch:>3}: {ratio:.1%} of peak\")",
+            "prefix": "",
+            "suffix": ""
+          },
+          "side": "new"
+        },
+        "target": {
+          "basis": {
+            "kind": "working_tree_vs_index"
+          },
+          "change_kind": "modified",
+          "kind": "git_diff_entry",
+          "media_type": "text",
+          "new_path": "sample.py"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Is a percentage clearer here?",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000003-0000-4000-8000-000000000003",
+      "schema_version": 1,
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "hunk_header": "@@ -39,4 +39,4 @@ def build_default_series() -> List[BenchmarkPoint]:",
+        "kind": "diff_range",
+        "new_lines": {
+          "end_line": 42,
+          "start_line": 42
+        },
+        "quote": {
+          "exact": "        print(f\"batch {batch:>3}: {ratio:.1%} of peak\")",
+          "prefix": "",
+          "suffix": ""
+        },
+        "side": "new"
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "block_kind": "paragraph",
+          "block_ordinal": 3,
+          "heading_path": [
+            "Architecture",
+            "Overview"
+          ],
+          "kind": "markdown_block",
+          "quote": {
+            "exact": "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.",
+            "prefix": "# Architecture\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\n",
+            "suffix": "\n\n| Component | Responsibility | Storage |\n| :--- | :--- | :--- |\n| `feedback-domain` | Canonical types & state machine | In-memory |\n| `feedback-stor"
+          },
+          "source_lines": {
+            "end_line": 7,
+            "start_line": 7
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "markdown",
+          "path": "sample.md",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Out of date: comments are no longer stored in the project folder. Rewrite this sentence.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000004-0000-4000-8000-000000000004",
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "deterministic",
+          "lines": {
+            "end_line": 7,
+            "start_line": 7
+          },
+          "path": "sample.md",
+          "resolver": "markdown_dom"
+        }
+      ],
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "block_kind": "paragraph",
+        "block_ordinal": 3,
+        "heading_path": [
+          "Architecture",
+          "Overview"
+        ],
+        "kind": "markdown_block",
+        "quote": {
+          "exact": "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.",
+          "prefix": "# Architecture\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\n",
+          "suffix": "\n\n| Component | Responsibility | Storage |\n| :--- | :--- | :--- |\n| `feedback-domain` | Canonical types & state machine | In-memory |\n| `feedback-stor"
+        },
+        "source_lines": {
+          "end_line": 7,
+          "start_line": 7
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "whole_artifact"
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "markdown",
+          "path": "sample.md",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Add a one-sentence summary at the top for new readers.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000005-0000-4000-8000-000000000005",
+      "schema_version": 1,
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "whole_artifact"
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "pdf_text",
+          "quote": {
+            "exact": "1 Introduction",
+            "prefix": "",
+            "suffix": ""
+          },
+          "segments": [
+            {
+              "page": 1,
+              "rects": [
+                {
+                  "h": 0.025252525252525252,
+                  "w": 0.22875816993464052,
+                  "x": 0.11764705882352941,
+                  "y": 0.12121212121212122
+                }
+              ],
+              "viewport": {
+                "height": 792.0,
+                "rotation_deg": 0,
+                "width": 612.0
+              }
+            }
+          ]
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "pdf",
+          "path": "sample.pdf",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Call this section 'Motivation'.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000006-0000-4000-8000-000000000006",
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "deterministic",
+          "lines": {
+            "end_line": 10,
+            "start_line": 10
+          },
+          "path": "sample.tex",
+          "resolver": "synctex"
+        }
+      ],
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "pdf_text",
+        "quote": {
+          "exact": "1 Introduction",
+          "prefix": "",
+          "suffix": ""
+        },
+        "segments": [
+          {
+            "page": 1,
+            "rects": [
+              {
+                "h": 0.025252525252525252,
+                "w": 0.22875816993464052,
+                "x": 0.11764705882352941,
+                "y": 0.12121212121212122
+              }
+            ],
+            "viewport": {
+              "height": 792.0,
+              "rotation_deg": 0,
+              "width": 612.0
+            }
+          }
+        ]
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "geometry": {
+            "h": 0.07575757575757576,
+            "kind": "rect",
+            "w": 0.32679738562091504,
+            "x": 0.26143790849673204,
+            "y": 0.45454545454545453
+          },
+          "kind": "spatial_region",
+          "page": 1,
+          "viewport": {
+            "height": 792.0,
+            "rotation_deg": 0,
+            "width": 612.0
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "pdf",
+          "path": "sample.pdf",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Replace this placeholder with the chart from sample.png.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000007-0000-4000-8000-000000000007",
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "deterministic",
+          "lines": {
+            "end_line": 24,
+            "start_line": 24
+          },
+          "path": "sample.tex",
+          "resolver": "synctex"
+        }
+      ],
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "geometry": {
+          "h": 0.07575757575757576,
+          "kind": "rect",
+          "w": 0.32679738562091504,
+          "x": 0.26143790849673204,
+          "y": 0.45454545454545453
+        },
+        "kind": "spatial_region",
+        "page": 1,
+        "viewport": {
+          "height": 792.0,
+          "rotation_deg": 0,
+          "width": 612.0
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "geometry": {
+            "h": 0.6461538461538462,
+            "kind": "rect",
+            "w": 0.16,
+            "x": 0.72,
+            "y": 0.2
+          },
+          "kind": "spatial_region",
+          "snapshot": {
+            "byte_size": "<bytes>",
+            "height": 168,
+            "media_type": "image/png",
+            "sha256": "<sha256>",
+            "width": 64
+          },
+          "viewport": {
+            "height": 260.0,
+            "rotation_deg": 0,
+            "width": 400.0
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "raster_image",
+          "path": "sample.png",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "This bar looks too tall. Check the value for batch size 64.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000008-0000-4000-8000-000000000008",
+      "schema_version": 1,
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "geometry": {
+          "h": 0.6461538461538462,
+          "kind": "rect",
+          "w": 0.16,
+          "x": 0.72,
+          "y": 0.2
+        },
+        "kind": "spatial_region",
+        "snapshot": {
+          "byte_size": "<bytes>",
+          "height": 168,
+          "media_type": "image/png",
+          "sha256": "<sha256>",
+          "width": 64
+        },
+        "viewport": {
+          "height": 260.0,
+          "rotation_deg": 0,
+          "width": 400.0
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    },
+    "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "text_range",
+          "lines": {
+            "end_line": 25,
+            "start_line": 25
+          },
+          "quote": {
+            "exact": "        (point.batch_size, round(point.items_per_second / peak, 4))",
+            "prefix": "= max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]\n    return [\n",
+            "suffix": "\n        for point in collected\n    ]\n\n\ndef build_default_series() -> List[BenchmarkPoint]:\n    \"\"\"Return deterministic benchmark measurements matchin"
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "text",
+          "path": "sample.py",
+          "sha256": "<sha256>"
+        }
+      },
+      "awaiting_review": true,
+      "comments": [
+        {
+          "author": "user",
+          "body": "Round to 3 digits; the fourth is noise.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        },
+        {
+          "author": "agent",
+          "body": "Done: rounding now uses 3 digits.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000009-0000-4000-8000-000000000009",
+      "schema_version": 1,
+      "status": "resolved",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 25,
+          "start_line": 25
+        },
+        "quote": {
+          "exact": "        (point.batch_size, round(point.items_per_second / peak, 4))",
+          "prefix": "= max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]\n    return [\n",
+          "suffix": "\n        for point in collected\n    ]\n\n\ndef build_default_series() -> List[BenchmarkPoint]:\n    \"\"\"Return deterministic benchmark measurements matchin"
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "geometry": {
+            "h": 0.7307692307692307,
+            "kind": "rect",
+            "w": 0.09,
+            "x": 0.09,
+            "y": 0.13846153846153847
+          },
+          "kind": "spatial_region",
+          "snapshot": {
+            "byte_size": "<bytes>",
+            "height": 190,
+            "media_type": "image/png",
+            "sha256": "<sha256>",
+            "width": 36
+          },
+          "viewport": {
+            "height": 260.0,
+            "rotation_deg": 0,
+            "width": 400.0
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "raster_image",
+          "path": "sample.png",
+          "sha256": "<sha256>"
+        }
+      },
+      "awaiting_review": true,
+      "comments": [
+        {
+          "author": "user",
+          "body": "The y-axis has no labels.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        },
+        {
+          "author": "agent",
+          "body": "Added tick labels every 100 items/s.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000010-0000-4000-8000-000000000010",
+      "schema_version": 1,
+      "status": "resolved",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "geometry": {
+          "h": 0.7307692307692307,
+          "kind": "rect",
+          "w": 0.09,
+          "x": 0.09,
+          "y": 0.13846153846153847
+        },
+        "kind": "spatial_region",
+        "snapshot": {
+          "byte_size": "<bytes>",
+          "height": 190,
+          "media_type": "image/png",
+          "sha256": "<sha256>",
+          "width": 36
+        },
+        "viewport": {
+          "height": 260.0,
+          "rotation_deg": 0,
+          "width": 400.0
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    },
+    "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "block_kind": "heading",
+          "block_ordinal": 0,
+          "heading_path": [
+            "Architecture"
+          ],
+          "kind": "markdown_block",
+          "quote": {
+            "exact": "# Architecture",
+            "prefix": "",
+            "suffix": "\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\nEvery thread liv"
+          },
+          "source_lines": {
+            "end_line": 1,
+            "start_line": 1
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "markdown",
+          "path": "sample.md",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Should the title say 'Architecture overview'?",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        },
+        {
+          "author": "agent",
+          "body": "Left it as is: the other documents use one-word titles.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000011-0000-4000-8000-000000000011",
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "deterministic",
+          "lines": {
+            "end_line": 1,
+            "start_line": 1
+          },
+          "path": "sample.md",
+          "resolver": "markdown_dom"
+        }
+      ],
+      "status": "resolved",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "block_kind": "heading",
+        "block_ordinal": 0,
+        "heading_path": [
+          "Architecture"
+        ],
+        "kind": "markdown_block",
+        "quote": {
+          "exact": "# Architecture",
+          "prefix": "",
+          "suffix": "\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\nEvery thread liv"
+        },
+        "source_lines": {
+          "end_line": 1,
+          "start_line": 1
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "text_range",
+          "lines": {
+            "end_line": 4,
+            "start_line": 3
+          },
+          "quote": {
+            "exact": "from dataclasses import dataclass\nfrom typing import Iterable, List, Tuple",
+            "prefix": "\"\"\"Sample Python data processing and throughput summary script.\"\"\"\n\n",
+            "suffix": "\n\n\n@dataclass(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_se"
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "text",
+          "path": "sample.py",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Check that both imports are used.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000012-0000-4000-8000-000000000012",
+      "schema_version": 1,
+      "status": "resolved",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 4,
+          "start_line": 3
+        },
+        "quote": {
+          "exact": "from dataclasses import dataclass\nfrom typing import Iterable, List, Tuple",
+          "prefix": "\"\"\"Sample Python data processing and throughput summary script.\"\"\"\n\n",
+          "suffix": "\n\n\n@dataclass(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_se"
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
+          "kind": "pdf_text",
+          "quote": {
+            "exact": "Instead of storing\nfragile line offsets alone",
+            "prefix": "",
+            "suffix": ""
+          },
+          "segments": [
+            {
+              "page": 1,
+              "rects": [
+                {
+                  "h": 0.015782828282828284,
+                  "w": 0.12875816993464045,
+                  "x": 0.7493464052287582,
+                  "y": 0.1106060606060606
+                },
+                {
+                  "h": 0.015782828282828284,
+                  "w": 0.17875816993464053,
+                  "x": 0.11764705882352941,
+                  "y": 0.12878787878787878
+                }
+              ],
+              "viewport": {
+                "height": 792.0,
+                "rotation_deg": 0,
+                "width": 612.0
+              }
+            }
+          ]
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "pdf",
+          "path": "typst/sample.pdf",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Say what goes wrong with line offsets.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000013-0000-4000-8000-000000000013",
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "high",
+          "lines": {
+            "end_line": 7,
+            "start_line": 7
+          },
+          "path": "typst/sample.typ",
+          "resolver": "typst"
+        }
+      ],
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "kind": "pdf_text",
+        "quote": {
+          "exact": "Instead of storing\nfragile line offsets alone",
+          "prefix": "",
+          "suffix": ""
+        },
+        "segments": [
+          {
+            "page": 1,
+            "rects": [
+              {
+                "h": 0.015782828282828284,
+                "w": 0.12875816993464045,
+                "x": 0.7493464052287582,
+                "y": 0.1106060606060606
+              },
+              {
+                "h": 0.015782828282828284,
+                "w": 0.17875816993464053,
+                "x": 0.11764705882352941,
+                "y": 0.12878787878787878
+              }
+            ],
+            "viewport": {
+              "height": 792.0,
+              "rotation_deg": 0,
+              "width": 612.0
+            }
+          }
+        ]
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  }
+]

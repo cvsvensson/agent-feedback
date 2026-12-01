@@ -1,0 +1,99 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "geometry": {
+          "h": 0.7307692307692307,
+          "kind": "rect",
+          "w": 0.09,
+          "x": 0.09,
+          "y": 0.13846153846153847
+        },
+        "kind": "spatial_region",
+        "snapshot": {
+          "byte_size": "<bytes>",
+          "height": 190,
+          "media_type": "image/png",
+          "sha256": "<sha256>",
+          "width": 36
+        },
+        "viewport": {
+          "height": 260.0,
+          "rotation_deg": 0,
+          "width": 400.0
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "raster_image",
+        "path": "sample.png",
+        "sha256": "<sha256>"
+      }
+    },
+    "awaiting_review": true,
+    "comments": [
+      {
+        "author": "user",
+        "body": "The y-axis has no labels.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      },
+      {
+        "author": "agent",
+        "body": "Added tick labels every 100 items/s.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000010-0000-4000-8000-000000000010",
+    "schema_version": 1,
+    "status": "resolved",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "geometry": {
+        "h": 0.7307692307692307,
+        "kind": "rect",
+        "w": 0.09,
+        "x": 0.09,
+        "y": 0.13846153846153847
+      },
+      "kind": "spatial_region",
+      "snapshot": {
+        "byte_size": "<bytes>",
+        "height": 190,
+        "media_type": "image/png",
+        "sha256": "<sha256>",
+        "width": 36
+      },
+      "viewport": {
+        "height": 260.0,
+        "rotation_deg": 0,
+        "width": 400.0
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  },
+  "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+}
+[image image/png 36x190]
+
+# CLI get --embed-images
+Thread 00000010 (00000010-0000-4000-8000-000000000010)
+Status: resolved | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.png (spatial_region)
+Snapshot image: "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+Drift: exact (Deterministic)
+Comments (2):
+  1. [<time>] user: The y-axis has no labels.
+  2. [<time>] agent: Added tick labels every 100 items/s.

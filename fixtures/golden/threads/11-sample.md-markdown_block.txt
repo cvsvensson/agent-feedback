@@ -1,0 +1,102 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "block_kind": "heading",
+        "block_ordinal": 0,
+        "heading_path": [
+          "Architecture"
+        ],
+        "kind": "markdown_block",
+        "quote": {
+          "exact": "# Architecture",
+          "prefix": "",
+          "suffix": "\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\nEvery thread liv"
+        },
+        "source_lines": {
+          "end_line": 1,
+          "start_line": 1
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "markdown",
+        "path": "sample.md",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Should the title say 'Architecture overview'?",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      },
+      {
+        "author": "agent",
+        "body": "Left it as is: the other documents use one-word titles.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000011-0000-4000-8000-000000000011",
+    "schema_version": 1,
+    "source_hints": [
+      {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 1,
+          "start_line": 1
+        },
+        "path": "sample.md",
+        "resolver": "markdown_dom"
+      }
+    ],
+    "status": "resolved",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "block_kind": "heading",
+      "block_ordinal": 0,
+      "heading_path": [
+        "Architecture"
+      ],
+      "kind": "markdown_block",
+      "quote": {
+        "exact": "# Architecture",
+        "prefix": "",
+        "suffix": "\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\nEvery thread liv"
+      },
+      "source_lines": {
+        "end_line": 1,
+        "start_line": 1
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000011 (00000011-0000-4000-8000-000000000011)
+Status: resolved | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.md (markdown_block)
+Heading: Architecture
+Block: Heading (#0)
+Source lines: 1-1
+Quote: # Architecture
+Source hints:
+  - sample.md:1-1 (Deterministic, markdown_dom)
+Drift: exact (Deterministic)
+Comments (2):
+  1. [<time>] user: Should the title say 'Architecture overview'?
+  2. [<time>] agent: Left it as is: the other documents use one-word titles.

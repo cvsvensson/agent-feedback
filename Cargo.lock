@@ -23,6 +23,7 @@ dependencies = [
 name = "agent-feedback"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "assert_cmd",
  "base64 0.23.1",
  "clap",
@@ -31,9 +32,12 @@ dependencies = [
  "feedback-mcp",
  "feedback-server",
  "feedback-store",
+ "image",
+ "lopdf",
  "open",
  "predicates",
  "pretty_assertions",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

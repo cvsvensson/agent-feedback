@@ -1,0 +1,111 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "pdf_text",
+        "quote": {
+          "exact": "1 Introduction",
+          "prefix": "",
+          "suffix": ""
+        },
+        "segments": [
+          {
+            "page": 1,
+            "rects": [
+              {
+                "h": 0.025252525252525252,
+                "w": 0.22875816993464052,
+                "x": 0.11764705882352941,
+                "y": 0.12121212121212122
+              }
+            ],
+            "viewport": {
+              "height": 792.0,
+              "rotation_deg": 0,
+              "width": 612.0
+            }
+          }
+        ]
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "pdf",
+        "path": "sample.pdf",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Call this section 'Motivation'.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000006-0000-4000-8000-000000000006",
+    "schema_version": 1,
+    "source_hints": [
+      {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 10,
+          "start_line": 10
+        },
+        "path": "sample.tex",
+        "resolver": "synctex"
+      }
+    ],
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "pdf_text",
+      "quote": {
+        "exact": "1 Introduction",
+        "prefix": "",
+        "suffix": ""
+      },
+      "segments": [
+        {
+          "page": 1,
+          "rects": [
+            {
+              "h": 0.025252525252525252,
+              "w": 0.22875816993464052,
+              "x": 0.11764705882352941,
+              "y": 0.12121212121212122
+            }
+          ],
+          "viewport": {
+            "height": 792.0,
+            "rotation_deg": 0,
+            "width": 612.0
+          }
+        }
+      ]
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000006 (00000006-0000-4000-8000-000000000006)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.pdf (pdf_text)
+PDF pages: 1
+Quote: 1 Introduction
+Source hints:
+  - sample.tex:10-10 (Deterministic, synctex)
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Call this section 'Motivation'.

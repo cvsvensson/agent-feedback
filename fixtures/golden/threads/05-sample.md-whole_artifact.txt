@@ -1,0 +1,50 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "whole_artifact"
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "markdown",
+        "path": "sample.md",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Add a one-sentence summary at the top for new readers.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000005-0000-4000-8000-000000000005",
+    "schema_version": 1,
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "whole_artifact"
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000005 (00000005-0000-4000-8000-000000000005)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.md (whole_artifact)
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Add a one-sentence summary at the top for new readers.

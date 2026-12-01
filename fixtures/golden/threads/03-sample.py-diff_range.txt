@@ -1,0 +1,77 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "diff_range",
+        "new_lines": {
+          "end_line": 42,
+          "start_line": 42
+        },
+        "quote": {
+          "exact": "        print(f\"batch {batch:>3}: {ratio:.1%} of peak\")",
+          "prefix": "",
+          "suffix": ""
+        },
+        "side": "new"
+      },
+      "target": {
+        "basis": {
+          "kind": "working_tree_vs_index"
+        },
+        "change_kind": "modified",
+        "kind": "git_diff_entry",
+        "media_type": "text",
+        "new_path": "sample.py"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Is a percentage clearer here?",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000003-0000-4000-8000-000000000003",
+    "schema_version": 1,
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "hunk_header": "@@ -39,4 +39,4 @@ def build_default_series() -> List[BenchmarkPoint]:",
+      "kind": "diff_range",
+      "new_lines": {
+        "end_line": 42,
+        "start_line": 42
+      },
+      "quote": {
+        "exact": "        print(f\"batch {batch:>3}: {ratio:.1%} of peak\")",
+        "prefix": "",
+        "suffix": ""
+      },
+      "side": "new"
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000003 (00000003-0000-4000-8000-000000000003)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: diff(modified):sample.py (diff_range)
+Diff side: New
+New lines: 42-42
+Hunk: @@ -39,4 +39,4 @@ def build_default_series() -> List[BenchmarkPoint]:
+Quote: print(f"batch {batch:>3}: {ratio:.1%} of peak")
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Is a percentage clearer here?

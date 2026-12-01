@@ -1,0 +1,123 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "pdf_text",
+        "quote": {
+          "exact": "Instead of storing\nfragile line offsets alone",
+          "prefix": "",
+          "suffix": ""
+        },
+        "segments": [
+          {
+            "page": 1,
+            "rects": [
+              {
+                "h": 0.015782828282828284,
+                "w": 0.12875816993464045,
+                "x": 0.7493464052287582,
+                "y": 0.1106060606060606
+              },
+              {
+                "h": 0.015782828282828284,
+                "w": 0.17875816993464053,
+                "x": 0.11764705882352941,
+                "y": 0.12878787878787878
+              }
+            ],
+            "viewport": {
+              "height": 792.0,
+              "rotation_deg": 0,
+              "width": 612.0
+            }
+          }
+        ]
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "pdf",
+        "path": "typst/sample.pdf",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Say what goes wrong with line offsets.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000013-0000-4000-8000-000000000013",
+    "schema_version": 1,
+    "source_hints": [
+      {
+        "confidence": "high",
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "typst/sample.typ",
+        "resolver": "typst"
+      }
+    ],
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "pdf_text",
+      "quote": {
+        "exact": "Instead of storing\nfragile line offsets alone",
+        "prefix": "",
+        "suffix": ""
+      },
+      "segments": [
+        {
+          "page": 1,
+          "rects": [
+            {
+              "h": 0.015782828282828284,
+              "w": 0.12875816993464045,
+              "x": 0.7493464052287582,
+              "y": 0.1106060606060606
+            },
+            {
+              "h": 0.015782828282828284,
+              "w": 0.17875816993464053,
+              "x": 0.11764705882352941,
+              "y": 0.12878787878787878
+            }
+          ],
+          "viewport": {
+            "height": 792.0,
+            "rotation_deg": 0,
+            "width": 612.0
+          }
+        }
+      ]
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000013 (00000013-0000-4000-8000-000000000013)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: typst/sample.pdf (pdf_text)
+PDF pages: 1
+Quote: Instead of storing fragile line offsets alone
+Source hints:
+  - typst/sample.typ:7-7 (High, typst)
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Say what goes wrong with line offsets.

@@ -15,7 +15,7 @@ The owner uses the 0.5.0 `.vsix` in their real workflow. Each piece of feedback 
 - Load the standalone viewer in a real browser to confirm it works under its Content-Security-Policy.
 
 ## Phase 3 — Tests That Check What the Agent Receives
-- **Golden corpus:** fixture files of every kind (code, Markdown, diff, LaTeX and Typst PDFs, image) with comments at known spots; compare the copied prompt and MCP output with stored expectations (file, line, quote, source hint, crop), and check that comments follow scripted edits.
+- **Golden corpus (done):** `crates/agent-feedback/tests/agent_view.rs` and `packages/feedback-protocol/src/prompt.golden.test.ts` compare what MCP, the CLI and the copied prompt give for every demo thread (plus a Typst PDF comment) with `fixtures/golden/` (`AGENT_FEEDBACK_BLESS=1` rewrites them); `edit_scenarios.rs` checks where comments go after scripted edits. Not covered: PDF region crops (no pure-Rust renderer) and Quarto.
 - **Agent round trip:** a fresh agent receives only the prompt and must identify the passage and the request; compare with ground truth.
 - **Usability runs:** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1.
 

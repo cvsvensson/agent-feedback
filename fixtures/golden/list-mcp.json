@@ -1,0 +1,334 @@
+{
+  "counts": {
+    "awaiting_review": 2,
+    "incoming": 0,
+    "open": 9,
+    "resolved": 4,
+    "total": 13
+  },
+  "items": [
+    {
+      "best_source_hint": {
+        "confidence": "high",
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "typst/sample.typ",
+        "resolver": "typst"
+      },
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Say what goes wrong with line offsets.",
+      "has_snapshot": false,
+      "id": "00000013-0000-4000-8000-000000000013",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "Instead of storing\nfragile line offsets alone",
+      "selector_kind": "pdf_text",
+      "short_id": "00000013",
+      "status": "open",
+      "target_path": "typst/sample.pdf",
+      "target_summary": "typst/sample.pdf",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Check that both imports are used.",
+      "has_snapshot": false,
+      "id": "00000012-0000-4000-8000-000000000012",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "from dataclasses import dataclass\nfrom typing import Iterable, List, Tuple",
+      "selector_kind": "text_range",
+      "short_id": "00000012",
+      "status": "resolved",
+      "target_path": "sample.py",
+      "target_summary": "sample.py",
+      "updated_at": "<time>"
+    },
+    {
+      "best_source_hint": {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 1,
+          "start_line": 1
+        },
+        "path": "sample.md",
+        "resolver": "markdown_dom"
+      },
+      "comment_count": 2,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Should the title say 'Architecture overview'?",
+      "has_snapshot": false,
+      "id": "00000011-0000-4000-8000-000000000011",
+      "last_comment": "Left it as is: the other documents use one-word titles.",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "# Architecture",
+      "selector_kind": "markdown_block",
+      "short_id": "00000011",
+      "status": "resolved",
+      "target_path": "sample.md",
+      "target_summary": "sample.md",
+      "updated_at": "<time>"
+    },
+    {
+      "awaiting_review": true,
+      "comment_count": 2,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "The y-axis has no labels.",
+      "has_snapshot": true,
+      "id": "00000010-0000-4000-8000-000000000010",
+      "last_comment": "Added tick labels every 100 items/s.",
+      "origin": {
+        "kind": "local"
+      },
+      "selector_kind": "spatial_region",
+      "short_id": "00000010",
+      "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png",
+      "status": "resolved",
+      "target_path": "sample.png",
+      "target_summary": "sample.png",
+      "updated_at": "<time>"
+    },
+    {
+      "awaiting_review": true,
+      "comment_count": 2,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Round to 3 digits; the fourth is noise.",
+      "has_snapshot": false,
+      "id": "00000009-0000-4000-8000-000000000009",
+      "last_comment": "Done: rounding now uses 3 digits.",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "        (point.batch_size, round(point.items_per_second / peak, 4))",
+      "selector_kind": "text_range",
+      "short_id": "00000009",
+      "status": "resolved",
+      "target_path": "sample.py",
+      "target_summary": "sample.py",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "This bar looks too tall. Check the value for batch size 64.",
+      "has_snapshot": true,
+      "id": "00000008-0000-4000-8000-000000000008",
+      "origin": {
+        "kind": "local"
+      },
+      "selector_kind": "spatial_region",
+      "short_id": "00000008",
+      "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png",
+      "status": "open",
+      "target_path": "sample.png",
+      "target_summary": "sample.png",
+      "updated_at": "<time>"
+    },
+    {
+      "best_source_hint": {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 24,
+          "start_line": 24
+        },
+        "path": "sample.tex",
+        "resolver": "synctex"
+      },
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Replace this placeholder with the chart from sample.png.",
+      "has_snapshot": false,
+      "id": "00000007-0000-4000-8000-000000000007",
+      "origin": {
+        "kind": "local"
+      },
+      "selector_kind": "spatial_region",
+      "short_id": "00000007",
+      "status": "open",
+      "target_path": "sample.pdf",
+      "target_summary": "sample.pdf",
+      "updated_at": "<time>"
+    },
+    {
+      "best_source_hint": {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 10,
+          "start_line": 10
+        },
+        "path": "sample.tex",
+        "resolver": "synctex"
+      },
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Call this section 'Motivation'.",
+      "has_snapshot": false,
+      "id": "00000006-0000-4000-8000-000000000006",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "1 Introduction",
+      "selector_kind": "pdf_text",
+      "short_id": "00000006",
+      "status": "open",
+      "target_path": "sample.pdf",
+      "target_summary": "sample.pdf",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Add a one-sentence summary at the top for new readers.",
+      "has_snapshot": false,
+      "id": "00000005-0000-4000-8000-000000000005",
+      "origin": {
+        "kind": "local"
+      },
+      "selector_kind": "whole_artifact",
+      "short_id": "00000005",
+      "status": "open",
+      "target_path": "sample.md",
+      "target_summary": "sample.md",
+      "updated_at": "<time>"
+    },
+    {
+      "best_source_hint": {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "sample.md",
+        "resolver": "markdown_dom"
+      },
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Out of date: comments are no longer stored in the project folder. Rewrite this sentence.",
+      "has_snapshot": false,
+      "id": "00000004-0000-4000-8000-000000000004",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.",
+      "selector_kind": "markdown_block",
+      "short_id": "00000004",
+      "status": "open",
+      "target_path": "sample.md",
+      "target_summary": "sample.md",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Is a percentage clearer here?",
+      "has_snapshot": false,
+      "id": "00000003-0000-4000-8000-000000000003",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "        print(f\"batch {batch:>3}: {ratio:.1%} of peak\")",
+      "selector_kind": "diff_range",
+      "short_id": "00000003",
+      "status": "open",
+      "target_path": "sample.py",
+      "target_summary": "diff(modified):sample.py",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 3,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "What unit is this?",
+      "has_snapshot": false,
+      "id": "00000002-0000-4000-8000-000000000002",
+      "last_comment": "Keep it, and say in the docstring that it is in milliseconds.",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "    p95_latency_ms: float",
+      "selector_kind": "text_range",
+      "short_id": "00000002",
+      "status": "open",
+      "target_path": "sample.py",
+      "target_summary": "sample.py",
+      "updated_at": "<time>"
+    },
+    {
+      "comment_count": 1,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Returning zeros hides a bad measurement. Raise a ValueError when the peak is not positive.",
+      "has_snapshot": false,
+      "id": "00000001-0000-4000-8000-000000000001",
+      "origin": {
+        "kind": "local"
+      },
+      "quote_excerpt": "    peak = max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]",
+      "selector_kind": "text_range",
+      "short_id": "00000001",
+      "status": "open",
+      "target_path": "sample.py",
+      "target_summary": "sample.py",
+      "updated_at": "<time>"
+    }
+  ],
+  "total_matched": 13
+}

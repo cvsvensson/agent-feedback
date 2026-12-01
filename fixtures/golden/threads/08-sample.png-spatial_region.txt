@@ -1,0 +1,91 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "geometry": {
+          "h": 0.6461538461538462,
+          "kind": "rect",
+          "w": 0.16,
+          "x": 0.72,
+          "y": 0.2
+        },
+        "kind": "spatial_region",
+        "snapshot": {
+          "byte_size": "<bytes>",
+          "height": 168,
+          "media_type": "image/png",
+          "sha256": "<sha256>",
+          "width": 64
+        },
+        "viewport": {
+          "height": 260.0,
+          "rotation_deg": 0,
+          "width": 400.0
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "raster_image",
+        "path": "sample.png",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "This bar looks too tall. Check the value for batch size 64.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000008-0000-4000-8000-000000000008",
+    "schema_version": 1,
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "geometry": {
+        "h": 0.6461538461538462,
+        "kind": "rect",
+        "w": 0.16,
+        "x": 0.72,
+        "y": 0.2
+      },
+      "kind": "spatial_region",
+      "snapshot": {
+        "byte_size": "<bytes>",
+        "height": 168,
+        "media_type": "image/png",
+        "sha256": "<sha256>",
+        "width": 64
+      },
+      "viewport": {
+        "height": 260.0,
+        "rotation_deg": 0,
+        "width": 400.0
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  },
+  "snapshot_path": "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+}
+[image image/png 64x168]
+
+# CLI get --embed-images
+Thread 00000008 (00000008-0000-4000-8000-000000000008)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.png (spatial_region)
+Snapshot image: "<data>/workspaces/<sha256>/blobs/<sha256>.png"
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: This bar looks too tall. Check the value for batch size 64.

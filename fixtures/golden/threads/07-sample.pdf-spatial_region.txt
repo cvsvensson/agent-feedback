@@ -1,0 +1,90 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "geometry": {
+          "h": 0.07575757575757576,
+          "kind": "rect",
+          "w": 0.32679738562091504,
+          "x": 0.26143790849673204,
+          "y": 0.45454545454545453
+        },
+        "kind": "spatial_region",
+        "page": 1,
+        "viewport": {
+          "height": 792.0,
+          "rotation_deg": 0,
+          "width": 612.0
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "pdf",
+        "path": "sample.pdf",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Replace this placeholder with the chart from sample.png.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000007-0000-4000-8000-000000000007",
+    "schema_version": 1,
+    "source_hints": [
+      {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 24,
+          "start_line": 24
+        },
+        "path": "sample.tex",
+        "resolver": "synctex"
+      }
+    ],
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "geometry": {
+        "h": 0.07575757575757576,
+        "kind": "rect",
+        "w": 0.32679738562091504,
+        "x": 0.26143790849673204,
+        "y": 0.45454545454545453
+      },
+      "kind": "spatial_region",
+      "page": 1,
+      "viewport": {
+        "height": 792.0,
+        "rotation_deg": 0,
+        "width": 612.0
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000007 (00000007-0000-4000-8000-000000000007)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.pdf (spatial_region)
+PDF page: 1
+Source hints:
+  - sample.tex:24-24 (Deterministic, synctex)
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Replace this placeholder with the chart from sample.png.

@@ -1,0 +1,70 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 4,
+          "start_line": 3
+        },
+        "quote": {
+          "exact": "from dataclasses import dataclass\nfrom typing import Iterable, List, Tuple",
+          "prefix": "\"\"\"Sample Python data processing and throughput summary script.\"\"\"\n\n",
+          "suffix": "\n\n\n@dataclass(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_se"
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "text",
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Check that both imports are used.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000012-0000-4000-8000-000000000012",
+    "schema_version": 1,
+    "status": "resolved",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "text_range",
+      "lines": {
+        "end_line": 4,
+        "start_line": 3
+      },
+      "quote": {
+        "exact": "from dataclasses import dataclass\nfrom typing import Iterable, List, Tuple",
+        "prefix": "\"\"\"Sample Python data processing and throughput summary script.\"\"\"\n\n",
+        "suffix": "\n\n\n@dataclass(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_se"
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000012 (00000012-0000-4000-8000-000000000012)
+Status: resolved | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.py (text_range)
+Lines: 3-4
+Quote: from dataclasses import dataclass from typing import Iterable, List, Tuple
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Check that both imports are used.

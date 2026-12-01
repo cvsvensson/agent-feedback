@@ -1,0 +1,97 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "block_kind": "paragraph",
+        "block_ordinal": 3,
+        "heading_path": [
+          "Architecture",
+          "Overview"
+        ],
+        "kind": "markdown_block",
+        "quote": {
+          "exact": "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.",
+          "prefix": "# Architecture\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\n",
+          "suffix": "\n\n| Component | Responsibility | Storage |\n| :--- | :--- | :--- |\n| `feedback-domain` | Canonical types & state machine | In-memory |\n| `feedback-stor"
+        },
+        "source_lines": {
+          "end_line": 7,
+          "start_line": 7
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "markdown",
+        "path": "sample.md",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Out of date: comments are no longer stored in the project folder. Rewrite this sentence.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000004-0000-4000-8000-000000000004",
+    "schema_version": 1,
+    "source_hints": [
+      {
+        "confidence": "deterministic",
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "sample.md",
+        "resolver": "markdown_dom"
+      }
+    ],
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "block_kind": "paragraph",
+      "block_ordinal": 3,
+      "heading_path": [
+        "Architecture",
+        "Overview"
+      ],
+      "kind": "markdown_block",
+      "quote": {
+        "exact": "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.",
+        "prefix": "# Architecture\n\nAgentFeedback coordinates human and AI agent review rounds through immutable anchors and ephemeral live re-anchoring.\n\n## Overview\n\n",
+        "suffix": "\n\n| Component | Responsibility | Storage |\n| :--- | :--- | :--- |\n| `feedback-domain` | Canonical types & state machine | In-memory |\n| `feedback-stor"
+      },
+      "source_lines": {
+        "end_line": 7,
+        "start_line": 7
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000004 (00000004-0000-4000-8000-000000000004)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.md (markdown_block)
+Heading: Architecture > Overview
+Block: Paragraph (#3)
+Source lines: 7-7
+Quote: Every thread lives in its own deterministic JSON file under `.agent-feedback/thr...
+Source hints:
+  - sample.md:7-7 (Deterministic, markdown_dom)
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Out of date: comments are no longer stored in the project folder. Rewrite this sentence.

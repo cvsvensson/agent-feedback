@@ -1,0 +1,84 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 13,
+          "start_line": 13
+        },
+        "quote": {
+          "exact": "    p95_latency_ms: float",
+          "prefix": "s(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_second: float\n",
+          "suffix": "\n\n\ndef normalize_throughput(points: Iterable[BenchmarkPoint]) -> List[Tuple[int, float]]:\n    \"\"\"Normalize throughput scores relative to the peak batc"
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "text",
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "What unit is this?",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      },
+      {
+        "author": "agent",
+        "body": "Milliseconds. Should I keep the field? Nothing reads it.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      },
+      {
+        "author": "user",
+        "body": "Keep it, and say in the docstring that it is in milliseconds.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000002-0000-4000-8000-000000000002",
+    "schema_version": 1,
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "text_range",
+      "lines": {
+        "end_line": 13,
+        "start_line": 13
+      },
+      "quote": {
+        "exact": "    p95_latency_ms: float",
+        "prefix": "s(frozen=True)\nclass BenchmarkPoint:\n    \"\"\"Single throughput observation for a given batch size.\"\"\"\n\n    batch_size: int\n    items_per_second: float\n",
+        "suffix": "\n\n\ndef normalize_throughput(points: Iterable[BenchmarkPoint]) -> List[Tuple[int, float]]:\n    \"\"\"Normalize throughput scores relative to the peak batc"
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000002 (00000002-0000-4000-8000-000000000002)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.py (text_range)
+Lines: 13-13
+Quote: p95_latency_ms: float
+Drift: exact (Deterministic)
+Comments (3):
+  1. [<time>] user: What unit is this?
+  2. [<time>] agent: Milliseconds. Should I keep the field? Nothing reads it.
+  3. [<time>] user: Keep it, and say in the docstring that it is in milliseconds.

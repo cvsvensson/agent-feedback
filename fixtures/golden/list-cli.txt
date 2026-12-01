@@ -1,0 +1,14 @@
+Threads: 13 total (open: 9, resolved: 4, incoming: 2) — showing 13 of 13
+[00000013] [open    ] [local] typst/sample.pdf (1 comment) — Say what goes wrong with line offsets.
+[00000012] [resolved] [local] sample.py (1 comment) — Check that both imports are used.
+[00000011] [resolved] [local] sample.md (2 comments) — Should the title say 'Architecture overview'?
+[00000010] [resolved] [local] sample.png (2 comments) — The y-axis has no labels.
+[00000009] [resolved] [local] sample.py (2 comments) — Round to 3 digits; the fourth is noise.
+[00000008] [open    ] [local] sample.png (1 comment) — This bar looks too tall. Check the value for batch size 64.
+[00000007] [open    ] [local] sample.pdf (1 comment) — Replace this placeholder with the chart from sample.png.
+[00000006] [open    ] [local] sample.pdf (1 comment) — Call this section 'Motivation'.
+[00000005] [open    ] [local] sample.md (1 comment) — Add a one-sentence summary at the top for new readers.
+[00000004] [open    ] [local] sample.md (1 comment) — Out of date: comments are no longer stored in the project folder. Rewrite this s...
+[00000003] [open    ] [local] diff(modified):sample.py (1 comment) — Is a percentage clearer here?
+[00000002] [open    ] [local] sample.py (3 comments) — What unit is this?
+[00000001] [open    ] [local] sample.py (1 comment) — Returning zeros hides a bad measurement. Raise a ValueError when the peak is not...

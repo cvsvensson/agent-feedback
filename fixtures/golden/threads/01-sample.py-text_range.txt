@@ -1,0 +1,70 @@
+# MCP get_feedback
+{
+  "etag": "<sha256>",
+  "item": {
+    "anchor": {
+      "selector": {
+        "kind": "text_range",
+        "lines": {
+          "end_line": 23,
+          "start_line": 21
+        },
+        "quote": {
+          "exact": "    peak = max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]",
+          "prefix": "]:\n    \"\"\"Normalize throughput scores relative to the peak batch observation.\"\"\"\n    collected = list(points)\n    if not collected:\n        return []\n",
+          "suffix": "\n    return [\n        (point.batch_size, round(point.items_per_second / peak, 4))\n        for point in collected\n    ]\n\n\ndef build_default_series() ->"
+        }
+      },
+      "target": {
+        "git_head_oid": "<oid>",
+        "kind": "workspace_file",
+        "media_type": "text",
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      }
+    },
+    "comments": [
+      {
+        "author": "user",
+        "body": "Returning zeros hides a bad measurement. Raise a ValueError when the peak is not positive.",
+        "created_at": "<time>",
+        "id": "<uuid>"
+      }
+    ],
+    "created_at": "<time>",
+    "id": "00000001-0000-4000-8000-000000000001",
+    "schema_version": 1,
+    "status": "open",
+    "updated_at": "<time>"
+  },
+  "resolution": {
+    "confidence": "deterministic",
+    "resolved_selector": {
+      "kind": "text_range",
+      "lines": {
+        "end_line": 23,
+        "start_line": 21
+      },
+      "quote": {
+        "exact": "    peak = max(point.items_per_second for point in collected)\n    if peak <= 0.0:\n        return [(point.batch_size, 0.0) for point in collected]",
+        "prefix": "]:\n    \"\"\"Normalize throughput scores relative to the peak batch observation.\"\"\"\n    collected = list(points)\n    if not collected:\n        return []\n",
+        "suffix": "\n    return [\n        (point.batch_size, round(point.items_per_second / peak, 4))\n        for point in collected\n    ]\n\n\ndef build_default_series() ->"
+      }
+    },
+    "status": {
+      "kind": "exact"
+    }
+  }
+}
+
+# CLI get --embed-images
+Thread 00000001 (00000001-0000-4000-8000-000000000001)
+Status: open | ETag: <sha256>
+Created: <time> | Updated: <time>
+Origin: local
+Anchor: sample.py (text_range)
+Lines: 21-23
+Quote: peak = max(point.items_per_second for point in collected) if peak <= 0.0: return...
+Drift: exact (Deterministic)
+Comments (1):
+  1. [<time>] user: Returning zeros hides a bad measurement. Raise a ValueError when the peak is not positive.
