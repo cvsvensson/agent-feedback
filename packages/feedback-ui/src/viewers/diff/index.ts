@@ -21,12 +21,10 @@ import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
-  computeLocalReviewPosition,
-  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   highestPriorityStatus,
   renderCommentComposer,
-  renderInlineThreadCard,
+  renderThreadCard,
 } from "../inline-widgets.js";
 
 interface FlatDiffRow {
@@ -409,8 +407,7 @@ export const diffViewerFactory: ViewerFactory = {
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
 
-    const extInit = initialProps.callbacks as ExtendedViewerCallbacks;
-    const externalHeaderHost = extInit.headerControlsHost ?? null;
+    const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
     const standaloneTopStrip = externalHeaderHost
       ? null
       : el("div", { className: "af-top-strip af-viewer-top-strip" });
@@ -524,31 +521,6 @@ export const diffViewerFactory: ViewerFactory = {
       draftBody = "";
       selectedRange = null;
       syncDecorations();
-    }
-
-    function resolveReviewPos(threadId: ThreadId) {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      return (
-        ext.getThreadReviewPosition?.(threadId) ??
-        computeLocalReviewPosition(props.threads, threadId)
-      );
-    }
-
-    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      if (ext.onStepThread) {
-        void ext.onStepThread(direction, threadId);
-        return;
-      }
-      if (props.threads.length === 0) return;
-      const idx = props.threads.findIndex((t) => t.item.id === threadId);
-      const nextIdx =
-        idx >= 0
-          ? direction === "next"
-            ? (idx + 1) % props.threads.length
-            : (idx - 1 + props.threads.length) % props.threads.length
-          : 0;
-      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
     }
 
     function renderDiffTable(): void {
@@ -955,13 +927,12 @@ export const diffViewerFactory: ViewerFactory = {
         for (const detail of wholeThreads) {
           const isSelected = props.selectedThreadId === detail.item.id;
           wholeSlot.appendChild(
-            renderInlineThreadCard({
+            renderThreadCard({
               detail,
               anchorLabel: "File",
               expanded: isSelected || expandedThreadIds.has(detail.item.id),
               selected: isSelected,
               readonly: props.readonly,
-              reviewPosition: resolveReviewPos(detail.item.id),
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
               onToggleExpand: (id) => {
@@ -969,7 +940,6 @@ export const diffViewerFactory: ViewerFactory = {
                 else expandedThreadIds.add(id);
                 syncDecorations();
               },
-              onStepThread: stepThread,
               callbacks: props.callbacks,
             })
           );
@@ -1100,13 +1070,12 @@ export const diffViewerFactory: ViewerFactory = {
       for (const detail of endList) {
         const isSelected = props.selectedThreadId === detail.item.id;
         stack.appendChild(
-          renderInlineThreadCard({
+          renderThreadCard({
             detail,
             anchorLabel: formatDiffAnchorLabel(getEffectiveSelector(detail)),
             expanded: isSelected || expandedThreadIds.has(detail.item.id),
             selected: isSelected,
             readonly: props.readonly,
-            reviewPosition: resolveReviewPos(detail.item.id),
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             onToggleExpand: (id) => {
@@ -1114,7 +1083,6 @@ export const diffViewerFactory: ViewerFactory = {
               else expandedThreadIds.add(id);
               syncDecorations();
             },
-            onStepThread: stepThread,
             callbacks: props.callbacks,
           })
         );
@@ -1149,10 +1117,6 @@ export const diffViewerFactory: ViewerFactory = {
       window.addEventListener("mouseup", onWindowMouseUp);
     }
 
-    const onComposerSubmit = () => {
-      clearDraft();
-    };
-    root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
     const computeSig = (p: ViewerProps) => {
@@ -1199,7 +1163,6 @@ export const diffViewerFactory: ViewerFactory = {
         if (typeof window !== "undefined") {
           window.removeEventListener("mouseup", onWindowMouseUp);
         }
-        root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", clearDraft);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);

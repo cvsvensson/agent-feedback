@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FeedbackDetail, SourceHint } from "@agent-feedback/protocol";
 import { extractTextQuote } from "../core/selection.js";
-import type { ExtendedViewerCallbacks } from "./inline-widgets.js";
+import type { ViewerCallbacks } from "@agent-feedback/protocol";
 import { codeViewerFactory } from "./code/index.js";
 import { diffViewerFactory } from "./diff/index.js";
 import { clampImagePanToViewport, imageViewerFactory } from "./image/index.js";
@@ -407,7 +407,7 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
       path: "fixtures/artifacts/sample.rs",
       media_type: "text" as const,
     };
-    const codeCallbacks: ExtendedViewerCallbacks = {
+    const codeCallbacks: ViewerCallbacks = {
       onSelectThread: () => {},
       onStartDraftAnchor: (d) => drafts.push(d),
       onSubmitDraft: async (_d, bodyText, opts) => {
@@ -638,7 +638,7 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
     const deletedIds: string[] = [];
     const copiedThreadIds: string[] = [];
 
-    const mdCallbacks: ExtendedViewerCallbacks = {
+    const mdCallbacks: ViewerCallbacks = {
       onSelectThread: () => {},
       onStartDraftAnchor: (d) => drafts.push(d),
       onReplyThread: async () => {},
@@ -701,7 +701,7 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
     assert.deepEqual(deletedIds, [mdThread.item.id]);
 
     // Select resolved rawTextThread -> hides [Reply], shows [Reopen] & [Reopen & Copy], and Ctrl+Enter calls onReopenThread!
-    const mdCallbacks2: ExtendedViewerCallbacks = {
+    const mdCallbacks2: ViewerCallbacks = {
       onSelectThread: () => {},
       onStartDraftAnchor: (d) => drafts.push(d),
       onReplyThread: async () => {},

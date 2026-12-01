@@ -35,8 +35,6 @@ import {
   positionFloatingPopover,
 } from "../../ui/popover.js";
 import {
-  computeLocalReviewPosition,
-  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   renderCommentComposer,
   renderThreadCard,
@@ -305,8 +303,7 @@ export const pdfViewerFactory: ViewerFactory = {
     let detachCardDrag: (() => void) | null = null;
     let hoveredTextThreadId: ThreadId | null = null;
 
-    const extInit = initialProps.callbacks as ExtendedViewerCallbacks;
-    const externalHeaderHost = extInit.headerControlsHost ?? null;
+    const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
     const standaloneTopStrip = externalHeaderHost
       ? null
       : el("div", { className: "af-top-strip af-viewer-top-strip" });
@@ -1161,31 +1158,6 @@ export const pdfViewerFactory: ViewerFactory = {
       });
     }
 
-    function resolveReviewPos(threadId: ThreadId) {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      return (
-        ext.getThreadReviewPosition?.(threadId) ??
-        computeLocalReviewPosition(props.threads, threadId)
-      );
-    }
-
-    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      if (ext.onStepThread) {
-        void ext.onStepThread(direction, threadId);
-        return;
-      }
-      if (props.threads.length === 0) return;
-      const idx = props.threads.findIndex((t) => t.item.id === threadId);
-      const nextIdx =
-        idx >= 0
-          ? direction === "next"
-            ? (idx + 1) % props.threads.length
-            : (idx - 1 + props.threads.length) % props.threads.length
-          : 0;
-      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
-    }
-
     function clearDraftState(): void {
       activeDraft = null;
       activeDraftGeometry = null;
@@ -1262,11 +1234,9 @@ export const pdfViewerFactory: ViewerFactory = {
             selected: true,
             readonly: props.readonly,
             floating: true,
-            reviewPosition: resolveReviewPos(detail.item.id),
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             onClosePopover: () => props.callbacks.onSelectThread(null),
-            onStepThread: stepThread,
             callbacks: props.callbacks,
           });
           popoverHost.appendChild(card);
@@ -1784,14 +1754,7 @@ export const pdfViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onResizeReposition);
     }
 
-    const onComposerSubmit = () => {
-      clearDraftState();
-    };
-    const onClearDraft = () => {
-      clearDraftState();
-    };
-    root.addEventListener("af-submit-draft", onComposerSubmit);
-    root.addEventListener("af-clear-inline-draft", onClearDraft);
+    root.addEventListener("af-clear-inline-draft", clearDraftState);
 
     renderHeaderControls();
     syncControls();
@@ -1855,8 +1818,7 @@ export const pdfViewerFactory: ViewerFactory = {
           window.removeEventListener("keydown", onWindowKeyDown);
           window.removeEventListener("resize", onResizeReposition);
         }
-        root.removeEventListener("af-submit-draft", onComposerSubmit);
-        root.removeEventListener("af-clear-inline-draft", onClearDraft);
+        root.removeEventListener("af-clear-inline-draft", clearDraftState);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);
         }

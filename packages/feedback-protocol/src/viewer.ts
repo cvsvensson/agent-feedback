@@ -8,6 +8,7 @@ import type {
   ThreadId,
 } from "./generated/index.js";
 import type { ArtifactBytes } from "./transport.js";
+import type { StepDirection } from "./webview.js";
 
 /** Pending anchor selection emitted by a viewer before the user submits the thread composer. */
 export interface DraftAnchorInput {
@@ -20,18 +21,33 @@ export interface DraftAnchorInput {
   contextSnapshotMeta?: { width: number; height: number };
 }
 
-/** Host-provided callbacks invoked by a mounted viewer instance. */
+/** Host-provided callbacks invoked by a mounted viewer instance; an absent action is not offered. */
 export interface ViewerCallbacks {
   onSelectThread(threadId: ThreadId | null): void;
   onStartDraftAnchor(draft: DraftAnchorInput): void;
+  /** Resolves false when the thread was not saved. */
+  onSubmitDraft?(
+    draft: DraftAnchorInput,
+    body: string,
+    options?: { copyPrompt?: boolean }
+  ): Promise<boolean>;
+  onCancelDraft?(): void;
   onReplyThread?(threadId: ThreadId, body: string): Promise<void>;
   onResolveThread?(threadId: ThreadId, reply?: string): Promise<void>;
   onReopenThread?(threadId: ThreadId, reply?: string): Promise<void>;
   onDeleteThread?(threadId: ThreadId): Promise<void>;
+  onAdoptThread?(threadId: ThreadId): Promise<void>;
+  onDismissThread?(threadId: ThreadId): Promise<void>;
+  onCopyThreadPrompt?(threadId: ThreadId): Promise<void> | void;
+  onShowChange?(threadId: ThreadId): void;
+  onStepThread?(direction: StepDirection, currentThreadId: ThreadId): Promise<void> | void;
+  getThreadReviewPosition?(threadId: ThreadId): { index: number; total: number } | null;
   onNavigateSourceHint?(hint: SourceHint): void;
   resolveBlobUrl(sha256: Sha256Hex): string;
   readBlobBytes?(sha256: Sha256Hex): Promise<Uint8Array>;
   readArtifactBytes?(target: ArtifactTarget): Promise<ArtifactBytes>;
+  /** Top-strip element where a viewer may place its own controls. */
+  headerControlsHost?: HTMLElement | null;
 }
 
 /** Framework-agnostic properties passed into every mounted viewer plugin. */

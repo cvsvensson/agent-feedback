@@ -22,12 +22,10 @@ import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
-  computeLocalReviewPosition,
-  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   highestPriorityStatus,
   renderCommentComposer,
-  renderInlineThreadCard,
+  renderThreadCard,
 } from "../inline-widgets.js";
 
 function getTextContentValue(props: ViewerProps): {
@@ -225,31 +223,6 @@ export const codeViewerFactory: ViewerFactory = {
       draftBody = "";
       selectedSpan = null;
       syncDecorationsAndInlineRows();
-    }
-
-    function resolveReviewPos(threadId: ThreadId) {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      return (
-        ext.getThreadReviewPosition?.(threadId) ??
-        computeLocalReviewPosition(props.threads, threadId)
-      );
-    }
-
-    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      if (ext.onStepThread) {
-        void ext.onStepThread(direction, threadId);
-        return;
-      }
-      if (props.threads.length === 0) return;
-      const idx = props.threads.findIndex((t) => t.item.id === threadId);
-      const nextIdx =
-        idx >= 0
-          ? direction === "next"
-            ? (idx + 1) % props.threads.length
-            : (idx - 1 + props.threads.length) % props.threads.length
-          : 0;
-      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
     }
 
     function renderCodeRows(): void {
@@ -457,13 +430,12 @@ export const codeViewerFactory: ViewerFactory = {
           const expanded =
             isSelected || expandedThreadIds.has(detail.item.id);
           wholeSlot.appendChild(
-            renderInlineThreadCard({
+            renderThreadCard({
               detail,
               anchorLabel: "File",
               expanded,
               selected: isSelected,
               readonly: props.readonly,
-              reviewPosition: resolveReviewPos(detail.item.id),
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (text) =>
                 replyDrafts.set(detail.item.id, text),
@@ -472,7 +444,6 @@ export const codeViewerFactory: ViewerFactory = {
                 else expandedThreadIds.add(id);
                 syncDecorationsAndInlineRows();
               },
-              onStepThread: stepThread,
               callbacks: props.callbacks,
             })
           );
@@ -529,13 +500,12 @@ export const codeViewerFactory: ViewerFactory = {
             const expanded =
               isSelected || expandedThreadIds.has(detail.item.id);
             stack.appendChild(
-              renderInlineThreadCard({
+              renderThreadCard({
                 detail,
                 anchorLabel: anchorLbl,
                 expanded,
                 selected: isSelected,
                 readonly: props.readonly,
-                reviewPosition: resolveReviewPos(detail.item.id),
                 initialReplyText: replyDrafts.get(detail.item.id) ?? "",
                 onReplyTextChange: (text) =>
                   replyDrafts.set(detail.item.id, text),
@@ -544,7 +514,6 @@ export const codeViewerFactory: ViewerFactory = {
                   else expandedThreadIds.add(id);
                   syncDecorationsAndInlineRows();
                 },
-                onStepThread: stepThread,
                 callbacks: props.callbacks,
               })
             );
@@ -608,10 +577,6 @@ export const codeViewerFactory: ViewerFactory = {
       window.addEventListener("mouseup", onWindowMouseUp);
     }
 
-    const onComposerSubmit = () => {
-      clearDraft();
-    };
-    root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
     renderCodeRows();
@@ -677,7 +642,6 @@ export const codeViewerFactory: ViewerFactory = {
         if (typeof window !== "undefined") {
           window.removeEventListener("mouseup", onWindowMouseUp);
         }
-        root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", clearDraft);
         clearChildren(container);
       },

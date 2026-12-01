@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PROTOCOL_VERSION, ViewerRegistry } from "@agent-feedback/protocol";
+import {
+  PROTOCOL_VERSION,
+  type ViewerCallbacks,
+  ViewerRegistry,
+} from "@agent-feedback/protocol";
+import { markdownLazyDescriptor } from "../viewers/registry.js";
 import { createDemoTransport, MockMemoryTransport } from "../transports/mock-memory.js";
 import {
   VsCodeWebviewTransport,
@@ -256,6 +261,25 @@ function installShellDom(): {
   };
 }
 
+/** A registry with the real Markdown viewer that hands back the callbacks the app gives it. */
+function capturingRegistry(): { registry: ViewerRegistry; callbacks: () => ViewerCallbacks } {
+  let captured: ViewerCallbacks | null = null;
+  const registry = new ViewerRegistry();
+  registry.register({
+    ...markdownLazyDescriptor,
+    async load() {
+      const factory = await markdownLazyDescriptor.load();
+      return {
+        mount(container, props) {
+          captured = props.callbacks;
+          return factory.mount(container, props);
+        },
+      };
+    },
+  });
+  return { registry, callbacks: () => captured! };
+}
+
 test("protocol version and viewer registry are available", () => {
   assert.strictEqual(typeof PROTOCOL_VERSION, "number");
   const registry = new ViewerRegistry();
@@ -382,8 +406,10 @@ test("Save & Copy closes composer (selectedThreadId === null), triggers clipboar
       files: [{ path: "notes.md", content: "# Title\n\nBody paragraph.\n", mediaType: "markdown" }],
     });
     const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
+    const viewer1 = capturingRegistry();
     const mounted1 = mountApp(container1, {
       transport,
+      registry: viewer1.registry,
       serverInfo: await transport.fetchServerInfo(),
       initialTarget: "notes.md",
     });
@@ -391,26 +417,12 @@ test("Save & Copy closes composer (selectedThreadId === null), triggers clipboar
     await new Promise((r) => setTimeout(r, 30));
 
     const mini1 = container1 as unknown as ShellMiniElement;
-    // Open whole-doc composer via right-click or startDraftAnchor + simulate Save & Copy click
-    mounted1.store.setDraftAnchor({
-      target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" },
-      selector: { kind: "whole_artifact" },
-    });
-    // Trigger af-submit-draft with copyPrompt: true
-    const stage1 = mini1.querySelector(".af-viewer-stage")!;
-    for (const fn of stage1.listeners.get("af-submit-draft") ?? []) {
-      fn({
-        detail: {
-          draft: {
-            target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" },
-            selector: { kind: "whole_artifact" },
-          },
-          body: "Tighten the intro.",
-          copyPrompt: true,
-        },
-      });
-    }
-    await new Promise((r) => setTimeout(r, 30));
+    const draft1 = {
+      target: { kind: "workspace_file" as const, path: "notes.md", media_type: "markdown" as const },
+      selector: { kind: "whole_artifact" as const },
+    };
+    mounted1.store.setDraftAnchor(draft1);
+    await viewer1.callbacks().onSubmitDraft!(draft1, "Tighten the intro.", { copyPrompt: true });
 
     assert.equal(mounted1.store.getSnapshot().selectedThreadId, null);
     assert.equal(copiedTexts.length, 1);
@@ -516,25 +528,21 @@ test("Save & Copy closes composer (selectedThreadId === null), triggers clipboar
     });
 
     const container2 = new ShellMiniElement("div") as unknown as HTMLElement;
+    const viewer2 = capturingRegistry();
     const mounted2 = mountApp(container2, {
       transport: vsTransport,
+      registry: viewer2.registry,
       initialTarget: target,
     });
     assert.ok(mounted2);
     await new Promise((r) => setTimeout(r, 30));
 
     const mini2 = container2 as unknown as ShellMiniElement;
-    const stage2 = mini2.querySelector(".af-viewer-stage")!;
-    for (const fn of stage2.listeners.get("af-submit-draft") ?? []) {
-      fn({
-        detail: {
-          draft: { target, selector: { kind: "whole_artifact" } },
-          body: "Clarify section 2",
-          copyPrompt: true,
-        },
-      });
-    }
-    await new Promise((r) => setTimeout(r, 30));
+    await viewer2.callbacks().onSubmitDraft!(
+      { target, selector: { kind: "whole_artifact" } },
+      "Clarify section 2",
+      { copyPrompt: true }
+    );
 
     assert.equal(mounted2.store.getSnapshot().selectedThreadId, null);
     assert.ok(

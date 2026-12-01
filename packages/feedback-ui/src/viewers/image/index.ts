@@ -30,8 +30,6 @@ import {
   positionFloatingPopover,
 } from "../../ui/popover.js";
 import {
-  computeLocalReviewPosition,
-  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   renderCommentComposer,
   renderThreadCard,
@@ -162,8 +160,7 @@ export const imageViewerFactory: ViewerFactory = {
     let currentPlacement: "above" | "below" = "below";
     let detachCardDrag: (() => void) | null = null;
 
-    const extInit = initialProps.callbacks as ExtendedViewerCallbacks;
-    const externalHeaderHost = extInit.headerControlsHost ?? null;
+    const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
     const standaloneTopStrip = externalHeaderHost
       ? null
       : el("div", { className: "af-top-strip af-viewer-top-strip" });
@@ -655,31 +652,6 @@ export const imageViewerFactory: ViewerFactory = {
       });
     }
 
-    function resolveReviewPos(threadId: ThreadId) {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      return (
-        ext.getThreadReviewPosition?.(threadId) ??
-        computeLocalReviewPosition(props.threads, threadId)
-      );
-    }
-
-    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
-      const ext = props.callbacks as ExtendedViewerCallbacks;
-      if (ext.onStepThread) {
-        void ext.onStepThread(direction, threadId);
-        return;
-      }
-      if (props.threads.length === 0) return;
-      const idx = props.threads.findIndex((t) => t.item.id === threadId);
-      const nextIdx =
-        idx >= 0
-          ? direction === "next"
-            ? (idx + 1) % props.threads.length
-            : (idx - 1 + props.threads.length) % props.threads.length
-          : 0;
-      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
-    }
-
     function clearDraftState(): void {
       activeDraft = null;
       activeDraftClickCoords = null;
@@ -743,11 +715,9 @@ export const imageViewerFactory: ViewerFactory = {
             selected: true,
             readonly: props.readonly,
             floating: true,
-            reviewPosition: resolveReviewPos(detail.item.id),
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             onClosePopover: () => props.callbacks.onSelectThread(null),
-            onStepThread: stepThread,
             callbacks: props.callbacks,
           });
           popoverHost.appendChild(card);
@@ -1067,14 +1037,7 @@ export const imageViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onWindowResize);
     }
 
-    const onComposerSubmit = () => {
-      clearDraftState();
-    };
-    const onClearDraft = () => {
-      clearDraftState();
-    };
-    root.addEventListener("af-submit-draft", onComposerSubmit);
-    root.addEventListener("af-clear-inline-draft", onClearDraft);
+    root.addEventListener("af-clear-inline-draft", clearDraftState);
 
     renderHeaderControls();
     void loadImageArtifact();
@@ -1128,8 +1091,7 @@ export const imageViewerFactory: ViewerFactory = {
           window.removeEventListener("keyup", onWindowKeyUp);
           window.removeEventListener("resize", onWindowResize);
         }
-        root.removeEventListener("af-submit-draft", onComposerSubmit);
-        root.removeEventListener("af-clear-inline-draft", onClearDraft);
+        root.removeEventListener("af-clear-inline-draft", clearDraftState);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);
         }

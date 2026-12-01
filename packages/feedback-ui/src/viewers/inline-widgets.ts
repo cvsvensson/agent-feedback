@@ -16,28 +16,6 @@ import {
   renderSourceHintChip,
 } from "../ui/format.js";
 
-export interface ExtendedViewerCallbacks extends ViewerCallbacks {
-  onSubmitDraft?(
-    draft: DraftAnchorInput,
-    body: string,
-    options?: { copyPrompt?: boolean }
-  ): Promise<boolean | void>;
-  onCancelDraft?(): void;
-  onOpenFilePath?(path: string): void;
-  onCopyThreadPrompt?(threadId: ThreadId): Promise<void> | void;
-  onAdoptThread?(threadId: ThreadId): Promise<void>;
-  onDismissThread?(threadId: ThreadId): Promise<void>;
-  onShowChange?(threadId: ThreadId): void;
-  onStepThread?(
-    direction: "prev" | "next",
-    currentThreadId: ThreadId
-  ): Promise<void> | void;
-  getThreadReviewPosition?(
-    threadId: ThreadId
-  ): { index: number; total: number } | null;
-  headerControlsHost?: HTMLElement | null;
-}
-
 export function highestPriorityStatus(
   threads: readonly FeedbackDetail[]
 ): FeedbackStatus | null {
@@ -47,15 +25,6 @@ export function highestPriorityStatus(
 
 export function getEffectiveSelector(detail: FeedbackDetail): AnchorSelector {
   return detail.resolution?.resolved_selector ?? detail.item.anchor.selector;
-}
-
-export function computeLocalReviewPosition(
-  threads: readonly FeedbackDetail[],
-  threadId: ThreadId
-): { index: number; total: number } | null {
-  const idx = threads.findIndex((t) => t.item.id === threadId);
-  if (idx < 0 || threads.length === 0) return null;
-  return { index: idx + 1, total: threads.length };
 }
 
 export interface CommentComposerOptions {
@@ -83,9 +52,7 @@ export function renderCommentComposer(
   let submitting = false;
 
   const cancelDraft = () => {
-    const ext = opts.callbacks as ExtendedViewerCallbacks;
-    ext.onCancelDraft?.();
-    card.dispatchEvent(new CustomEvent("af-cancel-draft", { bubbles: true }));
+    opts.callbacks.onCancelDraft?.();
     opts.onCancel();
   };
 
@@ -217,20 +184,8 @@ export function renderCommentComposer(
     submitting = true;
     saveBtn.disabled = true;
     saveAndCopyBtn.disabled = true;
-    const ext = opts.callbacks as ExtendedViewerCallbacks;
     try {
-      if (ext.onSubmitDraft) {
-        const res = await ext.onSubmitDraft(opts.draft, body, { copyPrompt });
-        if (res !== false) {
-          opts.onSubmitted?.();
-        }
-      } else {
-        card.dispatchEvent(
-          new CustomEvent("af-submit-draft", {
-            detail: { draft: opts.draft, body, copyPrompt },
-            bubbles: true,
-          })
-        );
+      if (await opts.callbacks.onSubmitDraft?.(opts.draft, body, { copyPrompt })) {
         opts.onSubmitted?.();
       }
     } finally {
@@ -248,9 +203,6 @@ export function renderCommentComposer(
 
   return card;
 }
-
-/** Backwards-friendly export alias for line/block viewers. */
-export const renderInlineComposer = renderCommentComposer;
 
 function renderBlobThumbnail(
   sha256: Sha256Hex,
@@ -299,12 +251,10 @@ export interface ThreadCardOptions {
   selected: boolean;
   readonly?: boolean;
   floating?: boolean;
-  reviewPosition?: { index: number; total: number } | null;
   initialReplyText?: string;
   onReplyTextChange?: (text: string) => void;
   onToggleExpand?: (threadId: ThreadId) => void;
   onClosePopover?: () => void;
-  onStepThread?: (direction: "prev" | "next", threadId: ThreadId) => void;
   callbacks: ViewerCallbacks;
 }
 
@@ -318,7 +268,6 @@ export interface ThreadCardOptions {
  */
 export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
   const { detail, expanded, selected, callbacks } = opts;
-  const ext = callbacks as ExtendedViewerCallbacks;
   const { item } = detail;
 
   const drift = detail.resolution?.status;
@@ -334,17 +283,10 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       ? item.anchor.selector.snapshot?.sha256 ?? null
       : null;
 
-  const reviewPos =
-    opts.reviewPosition !== undefined
-      ? opts.reviewPosition
-      : ext.getThreadReviewPosition?.(item.id) ?? null;
+  const reviewPos = callbacks.getThreadReviewPosition?.(item.id) ?? null;
 
   const handleStep = (direction: "prev" | "next") => {
-    if (opts.onStepThread) {
-      opts.onStepThread(direction, item.id);
-    } else if (ext.onStepThread) {
-      void ext.onStepThread(direction, item.id);
-    }
+    void callbacks.onStepThread?.(direction, item.id);
   };
 
   const stepperEl =
@@ -529,7 +471,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           opts.onReplyTextChange?.("");
         }
         if (copyAfter) {
-          await ext.onCopyThreadPrompt?.(item.id);
+          await callbacks.onCopyThreadPrompt?.(item.id);
         }
       } finally {
         busy = false;
@@ -549,7 +491,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     };
 
     if (note) {
-      if (!opts.readonly && ext.onAdoptThread && ext.onDismissThread) {
+      if (!opts.readonly && callbacks.onAdoptThread && callbacks.onDismissThread) {
         actionButtons.push(
           el(
             "button",
@@ -557,7 +499,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               type: "button",
               className: "af-btn af-btn-primary af-btn-xs",
               title: "Keep as my comment",
-              onClick: runOnce(() => ext.onAdoptThread!(item.id)),
+              onClick: runOnce(() => callbacks.onAdoptThread!(item.id)),
             },
             "Keep"
           ),
@@ -567,7 +509,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               type: "button",
               className: "af-btn af-btn-ghost-danger af-btn-xs",
               title: "Delete this comment for good",
-              onClick: runOnce(() => ext.onDismissThread!(item.id)),
+              onClick: runOnce(() => callbacks.onDismissThread!(item.id)),
             },
             "Delete"
           )
@@ -609,7 +551,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           )
         );
       }
-      if (ext.onCopyThreadPrompt) {
+      if (callbacks.onCopyThreadPrompt) {
         const copyBtn = el(
           "button",
           {
@@ -617,7 +559,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             className: "af-btn af-btn-secondary af-btn-xs",
             title: "Copy agent prompt for this comment",
             onClick: async () => {
-              await ext.onCopyThreadPrompt!(item.id);
+              await callbacks.onCopyThreadPrompt!(item.id);
               copyBtn.textContent = "Copied \u2713";
               setTimeout(() => {
                 copyBtn.textContent = "Copy";
@@ -629,7 +571,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         actionButtons.push(copyBtn);
       }
     } else if (!opts.readonly && isResolved) {
-      if (item.awaiting_review && item.baseline && ext.onShowChange) {
+      if (item.awaiting_review && item.baseline && callbacks.onShowChange) {
         actionButtons.push(
           el(
             "button",
@@ -637,7 +579,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               type: "button",
               className: "af-btn af-btn-secondary af-btn-xs",
               title: "Show what changed in the file since this comment",
-              onClick: () => ext.onShowChange!(item.id),
+              onClick: () => callbacks.onShowChange!(item.id),
             },
             "Show Change"
           )
@@ -673,7 +615,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             "Reopen"
           )
         );
-        if (ext.onCopyThreadPrompt) {
+        if (callbacks.onCopyThreadPrompt) {
           actionButtons.push(
             el(
               "button",
@@ -690,14 +632,14 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           );
         }
       }
-    } else if (opts.readonly && ext.onCopyThreadPrompt) {
+    } else if (opts.readonly && callbacks.onCopyThreadPrompt) {
       const copyBtn = el(
         "button",
         {
           type: "button",
           className: "af-btn af-btn-secondary af-btn-xs",
           onClick: async () => {
-            await ext.onCopyThreadPrompt!(item.id);
+            await callbacks.onCopyThreadPrompt!(item.id);
             copyBtn.textContent = "Copied \u2713";
             setTimeout(() => {
               copyBtn.textContent = "Copy";
@@ -811,6 +753,3 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     bodyEl
   );
 }
-
-/** Backwards-friendly export alias for line/block viewers. */
-export const renderInlineThreadCard = renderThreadCard;

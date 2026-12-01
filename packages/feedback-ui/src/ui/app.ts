@@ -1,9 +1,9 @@
 import type {
   ArtifactTarget,
-  DraftAnchorInput,
   FeedbackDetail,
   FeedbackTransport,
   ThreadId,
+  ViewerCallbacks,
   ViewerInstance,
   ViewerProps,
   ViewerRegistry,
@@ -18,7 +18,6 @@ import {
 import { createIcon } from "../icons.js";
 
 import { createDefaultViewerRegistry } from "../viewers/registry.js";
-import type { ExtendedViewerCallbacks } from "../viewers/inline-widgets.js";
 import { clearChildren, el } from "./dom.js";
 import { copyTextToClipboard } from "./popover.js";
 
@@ -208,7 +207,7 @@ export function mountApp(
     await copyTextToClipboard(promptText);
   }
 
-  const viewerCallbacks: ExtendedViewerCallbacks = {
+  const viewerCallbacks: ViewerCallbacks = {
     headerControlsHost: viewerLeftHost,
     onSelectThread(threadId: ThreadId | null) {
       void store.selectThread(threadId, { scroll: false });
@@ -267,9 +266,6 @@ export function mountApp(
       } else {
         void store.openPath(hint.path, { line: hint.lines.start_line });
       }
-    },
-    onOpenFilePath(filePath) {
-      void store.openPath(filePath);
     },
     resolveBlobUrl(sha256) {
       return transport.blobUrl(sha256);
@@ -520,22 +516,6 @@ export function mountApp(
     }
   });
 
-  // Fallback custom-event bridges for standalone mounted viewers
-  const onSubmitDraft = (e: Event) => {
-    const ce = e as CustomEvent<{
-      draft: DraftAnchorInput;
-      body: string;
-      copyPrompt?: boolean;
-    }>;
-    if (ce.detail) {
-      void viewerCallbacks.onSubmitDraft?.(ce.detail.draft, ce.detail.body, {
-        copyPrompt: ce.detail.copyPrompt,
-      });
-    }
-  };
-  const onCancelDraft = () => {
-    store.setDraftAnchor(null);
-  };
   const onViewModeChange = (e: Event) => {
     const ce = e as CustomEvent<{ path: string; mode: string }>;
     if (ce.detail?.path && ce.detail?.mode) {
@@ -543,8 +523,6 @@ export function mountApp(
     }
   };
 
-  viewerStage.addEventListener("af-submit-draft", onSubmitDraft);
-  viewerStage.addEventListener("af-cancel-draft", onCancelDraft);
   viewerStage.addEventListener("af-view-mode-change", onViewModeChange);
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
@@ -597,8 +575,6 @@ export function mountApp(
       if (typeof window !== "undefined") {
         window.removeEventListener("keydown", onWindowKeyDown);
       }
-      viewerStage.removeEventListener("af-submit-draft", onSubmitDraft);
-      viewerStage.removeEventListener("af-cancel-draft", onCancelDraft);
       viewerStage.removeEventListener("af-view-mode-change", onViewModeChange);
       if (mountedInstance) {
         mountedInstance.destroy();
