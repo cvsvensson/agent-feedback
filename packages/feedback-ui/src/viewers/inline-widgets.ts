@@ -27,6 +27,7 @@ export interface ExtendedViewerCallbacks extends ViewerCallbacks {
   onCopyThreadPrompt?(threadId: ThreadId): Promise<void> | void;
   onAdoptThread?(threadId: ThreadId): Promise<void>;
   onDismissThread?(threadId: ThreadId): Promise<void>;
+  onShowChange?(threadId: ThreadId): void;
   onStepThread?(
     direction: "prev" | "next",
     currentThreadId: ThreadId
@@ -313,7 +314,7 @@ export interface ThreadCardOptions {
  * - 26px drag bar with `:: ‹ idx/total › ×` (for floating cards).
  * - Flat hairline-separated messages (`You:` / `Agent:` with exact timestamp tooltip).
  * - Resolved footer hides `Reply` and offers `[Reopen]`, `[Reopen & Copy]`, `[🗑]`, plus
- *   `[Accept]` while the thread awaits review.
+ *   `[Accept]` (and `[Show Change]` where the host has it) while the thread awaits review.
  */
 export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
   const { detail, expanded, selected, callbacks } = opts;
@@ -628,6 +629,20 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         actionButtons.push(copyBtn);
       }
     } else if (!opts.readonly && isResolved) {
+      if (item.awaiting_review && item.baseline && ext.onShowChange) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-secondary af-btn-xs",
+              title: "Show what changed in the file since this comment",
+              onClick: () => ext.onShowChange!(item.id),
+            },
+            "Show Change"
+          )
+        );
+      }
       if (item.awaiting_review && callbacks.onResolveThread) {
         actionButtons.push(
           el(

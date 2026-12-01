@@ -67,6 +67,7 @@ impl FeedbackItem {
                 created_at: now,
                 extra: Default::default(),
             }],
+            baseline: None,
             extra: Default::default(),
         };
         item.validate()?;

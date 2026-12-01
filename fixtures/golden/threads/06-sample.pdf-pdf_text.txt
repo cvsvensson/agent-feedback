@@ -37,6 +37,14 @@
         "sha256": "<sha256>"
       }
     },
+    "baseline": {
+      "lines": {
+        "end_line": 10,
+        "start_line": 10
+      },
+      "path": "sample.tex",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

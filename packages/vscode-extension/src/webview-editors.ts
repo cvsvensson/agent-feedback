@@ -62,6 +62,7 @@ export interface WebviewEditorsOptions {
     session: WorkspaceSession,
     threadId: ThreadId | null
   ) => void;
+  onShowChange?: (session: WorkspaceSession, threadId: ThreadId) => Promise<void>;
   onLog: (line: string) => void;
 }
 
@@ -315,6 +316,9 @@ async function mountArtifactWebview(
         },
         openSourceHint: (hint) =>
           openSourceHintInEditor(session, hint, options.onLog),
+        showChange: async (threadId) => {
+          await options.onShowChange?.(session, threadId);
+        },
         rpcRequest: (method, params) => session.rpc.request(method, params),
         formatRpcError: (err) => {
           if (err instanceof RpcClientError) {

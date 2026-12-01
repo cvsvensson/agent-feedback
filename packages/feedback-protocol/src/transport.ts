@@ -139,6 +139,8 @@ export interface FeedbackTransport {
   adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]>;
   /** Delete: deletes Incoming threads for good. */
   dismissFeedback(input: IncomingDecisionRequest): Promise<void>;
+  /** Opens the host's diff of the thread's commented file since the comment was written. */
+  showChange?(id: ThreadId): void;
 
   // Live host synchronization
   subscribe(listener: (event: HostEvent) => void): Unsubscribe;

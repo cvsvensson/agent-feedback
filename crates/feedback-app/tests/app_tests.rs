@@ -1480,3 +1480,142 @@ fn pdf_annotations_stay_hidden_from_agents_until_kept() {
         ThreadOrigin::PdfAnnotation { author: None }
     );
 }
+fn text_comment(svc: &FeedbackService, path: &str, lines: LineSpan) -> feedback_domain::FeedbackDetail {
+    svc.create_feedback(CreateFeedbackRequest {
+        anchor: ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new(path).unwrap(),
+                media_type: MediaType::Text,
+                sha256: None,
+                git_head_oid: None,
+            },
+            selector: AnchorSelector::TextRange {
+                lines,
+                quote: TextQuote {
+                    exact: String::new(),
+                    prefix: String::new(),
+                    suffix: String::new(),
+                },
+                heading_or_symbol_path: Vec::new(),
+            },
+        },
+        body: "Rename this".to_string(),
+        author: AuthorKind::User,
+        source_hints: Vec::new(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn show_change_compares_with_the_file_as_it_was_when_commented() {
+    for use_git in [false, true] {
+        let ws = TempDir::new().unwrap();
+        let file = ws.path().join("calc.py");
+        fs::write(&file, "a = 1\nb = 2\n").unwrap();
+        if use_git {
+            for args in [
+                &["init", "-q"][..],
+                &["add", "."],
+                &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c"],
+            ] {
+                let out = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(ws.path())
+                    .output()
+                    .unwrap();
+                assert!(out.status.success());
+            }
+        }
+        // Uncommitted when commented on.
+        let commented = "a = 1\nb = 2\nc = a + b\n";
+        fs::write(&file, commented).unwrap();
+        let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+        let id = text_comment(&svc, "calc.py", LineSpan::new(3, 3)).item.id.to_string();
+
+        let unchanged = svc.show_change(&id).unwrap();
+        assert_eq!((unchanged.baseline_text.as_str(), unchanged.changed), (commented, false));
+
+        fs::write(&file, "import math\na = 1\nb = 2\nc = a + b\n").unwrap();
+        let change = svc.show_change(&id).unwrap();
+        assert_eq!(change.path.as_str(), "calc.py");
+        assert_eq!(change.baseline_text, commented);
+        assert!(change.changed);
+        assert_eq!((change.lines.start_line, change.lines.end_line), (4, 4));
+    }
+}
+
+struct TexHintResolver;
+impl SourceResolver for TexHintResolver {
+    fn resolve_hints(&self, _root: &Path, _anchor: &ArtifactAnchor) -> Vec<SourceHint> {
+        vec![SourceHint {
+            path: SafeRelativePath::new("paper.tex").unwrap(),
+            lines: LineSpan::new(2, 2),
+            confidence: SourceConfidence::Deterministic,
+            resolver: "stub".to_string(),
+            note: None,
+        }]
+    }
+}
+
+#[test]
+fn show_change_on_a_pdf_comment_compares_its_source_file() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("paper.pdf"), b"%PDF-1.4\n").unwrap();
+    fs::write(ws.path().join("paper.tex"), "\\title{A}\nIntro text.\n").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path()))
+        .unwrap()
+        .with_source_resolver(Arc::new(TexHintResolver));
+    let id = svc
+        .create_feedback(CreateFeedbackRequest {
+            anchor: ArtifactAnchor {
+                target: ArtifactTarget::WorkspaceFile {
+                    path: SafeRelativePath::new("paper.pdf").unwrap(),
+                    media_type: MediaType::Pdf,
+                    sha256: None,
+                    git_head_oid: None,
+                },
+                selector: AnchorSelector::WholeArtifact,
+            },
+            body: "Shorten the intro".to_string(),
+            author: AuthorKind::User,
+            source_hints: Vec::new(),
+        })
+        .unwrap()
+        .item
+        .id
+        .to_string();
+
+    fs::write(ws.path().join("paper.tex"), "\\title{A}\n\\date{}\nIntro text.\n").unwrap();
+    let change = svc.show_change(&id).unwrap();
+    assert_eq!(change.path.as_str(), "paper.tex");
+    assert_eq!(change.baseline_text, "\\title{A}\nIntro text.\n");
+    assert_eq!((change.lines.start_line, change.lines.end_line), (3, 3));
+}
+
+#[test]
+fn gc_removes_file_copies_no_thread_needs() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("kept.py"), "x = 1\n").unwrap();
+    fs::write(ws.path().join("gone.py"), "y = 2\n").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let kept = text_comment(&svc, "kept.py", LineSpan::new(1, 1));
+    let gone = text_comment(&svc, "gone.py", LineSpan::new(1, 1));
+    svc.delete_feedback(&gone.item.id.to_string(), DeleteFeedbackRequest::default())
+        .unwrap();
+
+    let copy_path = |detail: &feedback_domain::FeedbackDetail| {
+        let sha = &detail.item.baseline.as_ref().unwrap().sha256;
+        store_dir(ws.path()).join("blobs").join(format!("{sha}.txt"))
+    };
+    for detail in [&kept, &gone] {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(copy_path(detail))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(24 * 3600))
+            .unwrap();
+    }
+    assert_eq!(svc.gc_blobs().unwrap(), 1);
+    assert!(copy_path(&kept).exists() && !copy_path(&gone).exists());
+    assert!(!svc.show_change(&kept.item.id.to_string()).unwrap().changed);
+}

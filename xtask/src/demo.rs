@@ -282,6 +282,16 @@ fn seed(svc: &FeedbackService, png: &[u8]) -> Result<()> {
         AuthorKind::Agent,
         Some("Done: rounding now uses 3 digits."),
     )?;
+    // The agent's edit: a docstring, not the rounding, so Show Change reveals that line 25
+    // still says 4.
+    let py_path = svc.workspace_root().join("sample.py");
+    fs::write(
+        &py_path,
+        fs::read_to_string(&py_path)?.replace(
+            "measurements matching the chart fixtures.",
+            "measurements, rounded to 3 digits.",
+        ),
+    )?;
     let axis = comment(
         svc,
         png_region(36, 36, 36, 190)?,

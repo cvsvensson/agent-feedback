@@ -43,6 +43,9 @@
     "resolve_feedback_request": {
       "$ref": "#/$defs/ResolveFeedbackRequest"
     },
+    "show_change_response": {
+      "$ref": "#/$defs/ShowChangeResponse"
+    },
     "workspace_file_entry": {
       "$ref": "#/$defs/WorkspaceFileEntry"
     }
@@ -61,7 +64,8 @@
     "reopen_feedback_request",
     "delete_feedback_request",
     "incoming_decision_request",
-    "blob_upload_response"
+    "blob_upload_response",
+    "show_change_response"
   ],
   "$defs": {
     "AnchorDriftStatus": {
@@ -1106,6 +1110,17 @@
           "description": "`true` while the thread is resolved and the agent has acted on it since the user last\nresolved it; such threads wait for the user to accept (resolve) or reopen them.",
           "type": "boolean"
         },
+        "baseline": {
+          "description": "The commented text file as it was when the comment was written; absent for threads on\nbinary artifacts without a text source, and for threads written before it existed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "comments": {
           "description": "Non-empty, ordered chronologically.",
           "type": "array",
@@ -1802,6 +1817,31 @@
       "description": "Validated 64-character lowercase hexadecimal SHA-256 digest.",
       "type": "string"
     },
+    "ShowChangeResponse": {
+      "description": "What Show Change compares: the commented text file when the comment was written, and the\ncommented lines in the file now.",
+      "type": "object",
+      "properties": {
+        "baseline_text": {
+          "type": "string"
+        },
+        "changed": {
+          "description": "The file now differs from `baseline_text`.",
+          "type": "boolean"
+        },
+        "lines": {
+          "$ref": "#/$defs/LineSpan"
+        },
+        "path": {
+          "$ref": "#/$defs/SafeRelativePath"
+        }
+      },
+      "required": [
+        "path",
+        "baseline_text",
+        "lines",
+        "changed"
+      ]
+    },
     "SourceConfidence": {
       "description": "Confidence tier of a source-tracing hint (`DESIGN.md §5`).",
       "type": "string",
@@ -1879,6 +1919,26 @@
         "open",
         "resolved",
         "total"
+      ]
+    },
+    "TextBaseline": {
+      "description": "A text file's content at one moment, stored by `sha256` in the workspace's store, with the\ncommented lines in it.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "$ref": "#/$defs/LineSpan"
+        },
+        "path": {
+          "$ref": "#/$defs/SafeRelativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "lines"
       ]
     },
     "TextQuote": {

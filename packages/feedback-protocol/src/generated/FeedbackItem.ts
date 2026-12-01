@@ -3,6 +3,7 @@ import type { ArtifactAnchor } from "./ArtifactAnchor.js";
 import type { CommentMessage } from "./CommentMessage.js";
 import type { FeedbackStatus } from "./FeedbackStatus.js";
 import type { SourceHint } from "./SourceHint.js";
+import type { TextBaseline } from "./TextBaseline.js";
 import type { ThreadId } from "./ThreadId.js";
 import type { ThreadOrigin } from "./ThreadOrigin.js";
 
@@ -22,4 +23,9 @@ incoming?: boolean, anchor: ArtifactAnchor, source_hints?: Array<SourceHint>, cr
 /**
  * Non-empty, ordered chronologically.
  */
-comments: Array<CommentMessage>, };
+comments: Array<CommentMessage>, 
+/**
+ * The commented text file as it was when the comment was written; absent for threads on
+ * binary artifacts without a text source, and for threads written before it existed.
+ */
+baseline?: TextBaseline | null, };

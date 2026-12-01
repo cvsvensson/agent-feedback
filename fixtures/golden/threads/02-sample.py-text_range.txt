@@ -23,6 +23,14 @@
         "sha256": "<sha256>"
       }
     },
+    "baseline": {
+      "lines": {
+        "end_line": 13,
+        "start_line": 13
+      },
+      "path": "sample.py",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

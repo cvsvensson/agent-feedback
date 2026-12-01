@@ -26,6 +26,14 @@
         "new_path": "sample.py"
       }
     },
+    "baseline": {
+      "lines": {
+        "end_line": 42,
+        "start_line": 42
+      },
+      "path": "sample.py",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

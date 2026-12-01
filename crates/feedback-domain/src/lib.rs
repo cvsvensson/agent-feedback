@@ -17,7 +17,10 @@ pub use anchor::{
     TextQuote,
 };
 pub use error::{DomainError, ValidationError};
-pub use item::{AuthorKind, CommentMessage, FeedbackItem, FeedbackStatus, CURRENT_SCHEMA_VERSION};
+pub use item::{
+    AuthorKind, CommentMessage, FeedbackItem, FeedbackStatus, TextBaseline,
+    CURRENT_SCHEMA_VERSION,
+};
 pub use primitives::{
     extract_text_quote, normalize_uuid_prefix, resolve_short_id, utf16_col_to_utf8_byte,
     utf8_byte_to_utf16_col, BlobRef, Geometry2D, LineSpan, MessageId, NormRect, SafeRelativePath,
@@ -29,6 +32,7 @@ pub use protocol::{
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffHunk, DiffLine, DiffLineKind, FeedbackDetail,
     FeedbackSummary, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, ListFeedbackQuery,
     ListFeedbackResponse, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, StatusCounts, ThreadRef, WorkspaceFileEntry, SUMMARY_QUOTE_MAX_CHARS,
+    ResolveFeedbackRequest, ShowChangeResponse, StatusCounts, ThreadRef, WorkspaceFileEntry,
+    SUMMARY_QUOTE_MAX_CHARS,
 };
 pub use provenance::ThreadOrigin;

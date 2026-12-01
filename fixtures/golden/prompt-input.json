@@ -23,6 +23,14 @@
           "sha256": "<sha256>"
         }
       },
+      "baseline": {
+        "lines": {
+          "end_line": 23,
+          "start_line": 21
+        },
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -79,6 +87,14 @@
           "path": "sample.py",
           "sha256": "<sha256>"
         }
+      },
+      "baseline": {
+        "lines": {
+          "end_line": 13,
+          "start_line": 13
+        },
+        "path": "sample.py",
+        "sha256": "<sha256>"
       },
       "comments": [
         {
@@ -152,6 +168,14 @@
           "new_path": "sample.py"
         }
       },
+      "baseline": {
+        "lines": {
+          "end_line": 42,
+          "start_line": 42
+        },
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -216,6 +240,14 @@
           "path": "sample.md",
           "sha256": "<sha256>"
         }
+      },
+      "baseline": {
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "sample.md",
+        "sha256": "<sha256>"
       },
       "comments": [
         {
@@ -282,6 +314,14 @@
           "sha256": "<sha256>"
         }
       },
+      "baseline": {
+        "lines": {
+          "end_line": 1,
+          "start_line": 1
+        },
+        "path": "sample.md",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -343,6 +383,14 @@
           "path": "sample.pdf",
           "sha256": "<sha256>"
         }
+      },
+      "baseline": {
+        "lines": {
+          "end_line": 10,
+          "start_line": 10
+        },
+        "path": "sample.tex",
+        "sha256": "<sha256>"
       },
       "comments": [
         {
@@ -429,6 +477,14 @@
           "path": "sample.pdf",
           "sha256": "<sha256>"
         }
+      },
+      "baseline": {
+        "lines": {
+          "end_line": 24,
+          "start_line": 24
+        },
+        "path": "sample.tex",
+        "sha256": "<sha256>"
       },
       "comments": [
         {
@@ -581,6 +637,14 @@
         }
       },
       "awaiting_review": true,
+      "baseline": {
+        "lines": {
+          "end_line": 25,
+          "start_line": 25
+        },
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -734,6 +798,14 @@
           "sha256": "<sha256>"
         }
       },
+      "baseline": {
+        "lines": {
+          "end_line": 1,
+          "start_line": 1
+        },
+        "path": "sample.md",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -813,6 +885,14 @@
           "sha256": "<sha256>"
         }
       },
+      "baseline": {
+        "lines": {
+          "end_line": 4,
+          "start_line": 3
+        },
+        "path": "sample.py",
+        "sha256": "<sha256>"
+      },
       "comments": [
         {
           "author": "user",
@@ -889,6 +969,14 @@
           "path": "typst/sample.pdf",
           "sha256": "<sha256>"
         }
+      },
+      "baseline": {
+        "lines": {
+          "end_line": 7,
+          "start_line": 7
+        },
+        "path": "typst/sample.typ",
+        "sha256": "<sha256>"
       },
       "comments": [
         {

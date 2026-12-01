@@ -433,6 +433,20 @@ impl AnchorSelector {
         }
     }
 
+    /// The anchored lines of a text selector (the new side of a diff, if any).
+    pub fn lines(&self) -> Option<LineSpan> {
+        match self {
+            Self::TextRange { lines, .. } => Some(*lines),
+            Self::DiffRange {
+                old_lines,
+                new_lines,
+                ..
+            } => new_lines.or(*old_lines),
+            Self::MarkdownBlock { source_lines, .. } => *source_lines,
+            Self::WholeArtifact | Self::PdfText { .. } | Self::SpatialRegion { .. } => None,
+        }
+    }
+
     pub const fn snapshot(&self) -> Option<&BlobRef> {
         match self {
             Self::SpatialRegion { snapshot, .. } => snapshot.as_ref(),

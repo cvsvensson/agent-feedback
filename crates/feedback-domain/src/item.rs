@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use crate::anchor::{ArtifactAnchor, SourceHint};
 use crate::error::{DomainError, ValidationError};
-use crate::primitives::{MessageId, Sha256Hex, ThreadId};
+use crate::primitives::{LineSpan, MessageId, SafeRelativePath, Sha256Hex, ThreadId};
 use crate::provenance::ThreadOrigin;
 
 /// Canonical persisted thread schema version.
@@ -119,6 +119,10 @@ pub struct FeedbackItem {
     pub updated_at: DateTime<Utc>,
     /// Non-empty, ordered chronologically.
     pub comments: Vec<CommentMessage>,
+    /// The commented text file as it was when the comment was written; absent for threads on
+    /// binary artifacts without a text source, and for threads written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<TextBaseline>,
     /// Fields this version does not know (written by a newer version), kept so that rewriting
     /// the thread preserves them.
     #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -127,7 +131,30 @@ pub struct FeedbackItem {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A text file's content at one moment, stored by `sha256` in the workspace's store, with the
+/// commented lines in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct TextBaseline {
+    pub path: SafeRelativePath,
+    pub sha256: Sha256Hex,
+    pub lines: LineSpan,
+}
+
 impl FeedbackItem {
+    /// The text file a comment is about and the commented lines in it: the target when it is
+    /// text, else the best source hint (such as the `.tex` behind a PDF).
+    pub fn commented_text_file(&self) -> Option<(&SafeRelativePath, LineSpan)> {
+        let target = &self.anchor.target;
+        if let Some(path) = target.path().filter(|_| target.media_type().is_textual()) {
+            let lines = self.anchor.selector.lines().unwrap_or(LineSpan::new(1, 1));
+            return Some((path, LineSpan::new(lines.start_line, lines.end_line)));
+        }
+        self.source_hints
+            .iter()
+            .min_by_key(|hint| hint.confidence)
+            .map(|hint| (&hint.path, LineSpan::new(hint.lines.start_line, hint.lines.end_line)))
+    }
+
     /// Validates structural, anchor, and chronological comment invariants.
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.schema_version != CURRENT_SCHEMA_VERSION {

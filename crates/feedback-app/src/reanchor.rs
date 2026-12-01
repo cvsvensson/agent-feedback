@@ -176,6 +176,28 @@ impl AnchorReconciler for BaselineAnchorReconciler {
     }
 }
 
+/// Where `lines` of `baseline` are in `current`: found by their text, else the same line numbers
+/// limited to the length of `current`.
+pub(crate) fn relocate_lines(baseline: &str, current: &str, lines: LineSpan) -> LineSpan {
+    let fallback = || {
+        let last = u32::try_from(line_byte_ranges(current).len().max(1)).unwrap_or(u32::MAX);
+        LineSpan::new(lines.start_line.min(last), lines.end_line.min(last))
+    };
+    let Ok(quote) = extract_text_quote(baseline, &lines, 0) else {
+        return fallback();
+    };
+    resolve_textual_anchor(current, &lines, &quote.exact, true, |found| {
+        AnchorSelector::TextRange {
+            lines: found,
+            quote: quote.clone(),
+            heading_or_symbol_path: Vec::new(),
+        }
+    })
+    .and_then(|res| res.resolved_selector)
+    .and_then(|selector| selector.lines())
+    .unwrap_or_else(fallback)
+}
+
 fn load_cached_file<'a>(
     canonical_workspace_root: &Path,
     path: &feedback_domain::SafeRelativePath,

@@ -24,6 +24,14 @@
       }
     },
     "awaiting_review": true,
+    "baseline": {
+      "lines": {
+        "end_line": 25,
+        "start_line": 25
+      },
+      "path": "sample.py",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

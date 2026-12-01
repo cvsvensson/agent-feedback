@@ -70,6 +70,11 @@
         "icon": "$(pass)"
       },
       {
+        "command": "agentFeedback.showChange",
+        "title": "Show Change",
+        "icon": "$(diff)"
+      },
+      {
         "command": "agentFeedback.reopenThread",
         "title": "Reopen",
         "icon": "$(refresh)"
@@ -240,7 +245,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == reviewThread || viewItem == resolvedThread)",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem =~ /^review/ || viewItem == resolvedThread)",
           "group": "inline@1"
         },
         {
@@ -249,18 +254,22 @@
           "group": "inline@2"
         },
         {
+          "command": "agentFeedback.showChange",
+          "when": "view == agentFeedback.threadsView && viewItem == reviewChangeThread",
+          "group": "inline@1"
+        },        {
           "command": "agentFeedback.acceptThread",
-          "when": "view == agentFeedback.threadsView && viewItem == reviewThread",
+          "when": "view == agentFeedback.threadsView && viewItem =~ /^review/",
           "group": "inline@2"
         },
         {
           "command": "agentFeedback.reopenThread",
-          "when": "view == agentFeedback.threadsView && (viewItem == reviewThread || viewItem == resolvedThread)",
+          "when": "view == agentFeedback.threadsView && (viewItem =~ /^review/ || viewItem == resolvedThread)",
           "group": "inline@3"
         },
         {
           "command": "agentFeedback.deleteThread",
-          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == reviewThread || viewItem == resolvedThread)",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem =~ /^review/ || viewItem == resolvedThread)",
           "group": "inline@4"
         }
       ],
@@ -277,7 +286,7 @@
         },
         {
           "command": "agentFeedback.cancelComment",
-          "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != resolved && commentThread != incoming",
+          "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != reviewChange && commentThread != resolved && commentThread != incoming",
           "group": "inline@3"
         }
       ],
@@ -304,7 +313,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "commentController == agent-feedback && (commentThread == open || commentThread == review || commentThread == resolved)",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread =~ /^review/ || commentThread == resolved)",
           "group": "inline@3"
         },
         {
@@ -313,18 +322,22 @@
           "group": "inline@4"
         },
         {
+          "command": "agentFeedback.showChange",
+          "when": "commentController == agent-feedback && commentThread == reviewChange",
+          "group": "inline@3"
+        },        {
           "command": "agentFeedback.acceptThread",
-          "when": "commentController == agent-feedback && commentThread == review",
+          "when": "commentController == agent-feedback && commentThread =~ /^review/",
           "group": "inline@4"
         },
         {
           "command": "agentFeedback.reopenThread",
-          "when": "commentController == agent-feedback && (commentThread == review || commentThread == resolved)",
+          "when": "commentController == agent-feedback && (commentThread =~ /^review/ || commentThread == resolved)",
           "group": "inline@5"
         },
         {
           "command": "agentFeedback.deleteThread",
-          "when": "commentController == agent-feedback && (commentThread == open || commentThread == review || commentThread == resolved)",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread =~ /^review/ || commentThread == resolved)",
           "group": "inline@6"
         }
       ],
@@ -358,6 +371,9 @@
           "when": "false"
         },
         {
+          "command": "agentFeedback.showChange",
+          "when": "false"
+        },        {
           "command": "agentFeedback.reopenThread",
           "when": "false"
         },

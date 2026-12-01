@@ -92,6 +92,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
      - `feedback.refresh` (`{ id?, path? }`) -> `{ ok: true }`
      - `feedback.adopt` (`IncomingDecisionRequest`) -> `FeedbackDetail[]`
      - `feedback.dismiss` (`IncomingDecisionRequest`) -> `{ dismissed: number }`
+     - `feedback.showChange` (`{ id }`) -> `ShowChangeResponse` (stdio RPC only)
 2. **`agent-feedback open <file>`** & **`serve --http <addr>`**:
    - Loopback-only (`127.0.0.1` / `::1`) `axum` server embedding `feedback-ui` (`embed-ui` feature + `AGENT_FEEDBACK_DEV_UI_DIR` fallback).
    - Enforces random 64-hex-char session bearer token (`#token=<secret>`) plus strict loopback `Host`/`Origin` validation.
@@ -166,8 +167,12 @@ pub struct FeedbackItem {
     pub updated_at: DateTime<Utc>,
     /// Non-empty, ordered chronologically.
     pub comments: Vec<CommentMessage>,
+    /// The commented text file when the comment was written (§4.1), for Show Change.
+    pub baseline: Option<TextBaseline>, // { path, sha256, lines }
 }
 ```
+
+The commented text file is the target when it is text, else the best source hint (the `.tex` behind a PDF). Threads on binary artifacts without a text source, and threads written before `baseline` existed, have none.
 
 #### State Transition Rules
 | Current Status | Actor | Action | Next Status | Behavior |
@@ -207,6 +212,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 - `ResolveFeedbackRequest { reply?, author, expected_etag? }`
 - `ReopenFeedbackRequest { reply?, author, expected_etag? }`
 - `DeleteFeedbackRequest { expected_etag? }`
+- `ShowChangeResponse { path, baseline_text, lines, changed }`: the commented file as commented, where the commented lines are now (found by their text, else the same line numbers), and whether the file differs.
 
 ### 3.5 Provenance & Incoming
 - **Trust boundary:** only the user's own input carries the user's authority. The store lies outside the workspace, so every thread in it was written by this installation, by the user or by an agent through it. Workspace content reaches the store only as imported PDF annotations, which another person may have written.
@@ -225,7 +231,8 @@ The tool writes nothing into the workspace. Each workspace has a store in the pe
 ├── threads/
 │   └── <thread-uuid>.json     # Deterministic 2-space LF JSON per thread (hard-deleted on delete)
 ├── blobs/
-│   └── <sha256>.png           # Content-addressed PNG crops (`1..=2048` px, `<= 2 MiB`)
+│   ├── <sha256>.png           # Content-addressed PNG crops (`1..=2048` px, `<= 2 MiB`)
+│   └── <sha256>.txt           # Content-addressed copies of commented text files (`<= 2 MiB`)
 ├── deleted/
 │   └── <thread-uuid>          # Empty marker: a deleted imported annotation stays deleted
 └── locks/
@@ -233,7 +240,8 @@ The tool writes nothing into the workspace. Each workspace has a store in the pe
 ```
 
 - **Advisory Locks + `etag` CAS:** Writers lock `locks/<uuid>.lock`, check optional `expected_etag = sha256(canonical_json_bytes)`, and atomically write `.tmp` -> `sync_data()` -> `rename()` with bounded Windows retry.
-- **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot` and `context_snapshot` refs and removes orphaned `.png` files older than 10 minutes; it refuses to run while a thread file is corrupt. Creating a thread fails if a referenced blob is missing.
+- **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot`, `context_snapshot` and `baseline` refs and removes orphaned `.png` and `.txt` files older than 10 minutes; it refuses to run while a thread file is corrupt. Creating a thread fails if a referenced blob is missing.
+- **Baselines:** Creating a thread copies its commented text file, as read at that moment, to `blobs/<sha256>.txt` (deduplicated by hash; skipped when the file is missing, over 2 MiB or not UTF-8). The copy is exact whether or not the file was committed and outside Git too; reading it back checks its hash. The cost is one extra file per distinct file version commented on, until `gc`.
 - **Robustness:** A thread file that fails to parse or validate, or whose `id` differs from its file name, is skipped by listings and reported by `doctor`. Fields unknown to this version are kept when a thread is rewritten. A blob that is not a PNG file is not served.
 - **Git Never Runs Repository-Configured Programs:** `git` runs with `core.fsmonitor=false`, `protocol.allow=never`, `GIT_NO_LAZY_FETCH=1`, `--no-ext-diff --no-textconv`, and `:(literal)` pathspecs for named files. Clean/smudge filters in repository config are not neutralized.
 
@@ -273,9 +281,9 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 - **Creating Comments:** Right-click opens a small menu: with a text selection it offers `Copy`, `Add Feedback Comment`, and on PDFs `Add Feedback Comment on Region...`; otherwise `Add Feedback Comment` (plus `Add Feedback Comment on Region...` on PDFs and images). `Add Feedback Comment on Whole File` is always last. `Add Feedback Comment on Region...` arms a one-shot crosshair drag; `Shift`+drag draws a region directly. In the code and diff viewers, clicking or dragging over line numbers selects a line range.
 - **Composer:** A textarea with `Cancel`, `Save` (`Ctrl+Enter`) and `Save & Copy` (`Ctrl+Shift+Enter`, saves and copies the agent prompt). Saving closes the composer; `Escape` cancels.
 - **Markers:** Regions are drawn as outlined boxes with a `#N` corner tag and PDF text comments as highlights; both are pass-through, so text inside them can still be selected and copied. Markers of comments awaiting review have their own colour and a dashed outline. An Incoming comment has no marker until it is shown (from the sidebar, `N incoming` or stepping), and then a grey dotted one. Clicking a box edge, tag, pin or highlight opens its card.
-- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?"), does not attribute its comments to the user (PDF author or `PDF annotation`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
+- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept` and, where the host offers it and the thread has a baseline, `Show Change`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?"), does not attribute its comments to the user (PDF author or `PDF annotation`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
 - **Transports (`packages/feedback-protocol`):**
-  - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `adoptFeedback`, `dismissFeedback`, `subscribe`.
+  - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `adoptFeedback`, `dismissFeedback`, `showChange?`, `subscribe`.
   - Implementations: `HttpWsTransport` (`agent-feedback open`), `VsCodeWebviewTransport` (`postMessage` relayed to `--stdio-rpc`; also delegates copy, stepping and source-hint navigation to the extension), and `MockMemoryTransport` (tests).
 - **5 Lazy-Loaded `ViewerPlugin`s (`src/viewers/<kind>/`):**
   - `PdfViewer` (`pdfjs-dist` `<canvas>` + `TextLayer`; fits page width by default, tracks the current page while scrolling; PNG crop capture for regions).
@@ -287,6 +295,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 ### 6.3 `packages/vscode-extension` (Thin Native IDE UX)
 - Spawns `agent-feedback serve --stdio-rpc` per workspace folder (`StdioRpcClient` with clean `stdin` EOF shutdown and `host.event` subscription).
 - **Text & Diff Comments:** `vscode.CommentController` threads in file and Git diff editors, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty AgentFeedback thread at the selection directly, so no comment-provider picker appears. The composer has `Save`, `Save & Copy` and `Cancel`; thread headers carry `‹` / `›` stepping, `Copy`, `Resolve` / `Accept` / `Reopen` and delete. A to-review thread stays collapsed in the editor until it is stepped to or clicked, whereas webviews always show to-review markers. An Incoming thread has an editor thread only while it is the current comment; its header carries the same sentence as the card and offers `Keep as My Comments` and `Delete`, and it takes no replies. A kept annotation is headed `AgentFeedback · from PDF`.
+- **Show Change:** On a to-review thread with a baseline (§3.2), the comment header, the sidebar item and the webview card offer `Show Change`. It makes the thread current and opens VS Code's diff editor from the baseline (a read-only document) to the file now, with the commented lines selected; if the file has not changed it says so in a notification instead.
 - **PDF, Image & Markdown Webviews:** Opt-in custom editors (`agentFeedback.pdfViewer`, `agentFeedback.imageViewer`, `priority: "option"`), plus a preview panel for Markdown, all mounting `packages/feedback-ui`. Each is opened with one command, **`Open in AgentFeedback`**: one icon button (`comment-discussion`) in the editor title bar of PDF, image and Markdown files, hidden while the file is already shown in the AgentFeedback view, and the same entry in the Explorer context menu.
 - **Review Stepping:** `Alt+[` / `Alt+]` and the card/header steppers move through comments across the whole workspace, opening the right file or webview. Stepping stays within the current comment's section: Incoming comments in sidebar order, open and to-review comments in creation order, resolved comments newest first. Whichever way a comment becomes current (stepping, the sidebar, its editor header or a webview marker), its section's list is pinned as the walkthrough: the list is kept while comments in it are accepted or reopened, so after `Accept` or `Reopen` the next step is the next comment of that walkthrough, and comments the agent resolves during a to-review walkthrough are added at its end. With no current comment, stepping starts in the first non-empty section of Open, To review, Resolved and Incoming.
 - **Feedback Sidebar:** An Activity Bar view lists `Open (N)` and `To review (M)` (expanded) and `Resolved (K)` (collapsed) threads across all file types, with inline copy, resolve / accept / reopen and delete; clicking an item reveals it. The `Resolved` header has a `Clear` button (also `AgentFeedback: Delete All Resolved Comments`) that, after one modal confirmation, deletes every thread in that section, leaving any that changed meanwhile and saying how many on the header. While there are Incoming threads, an `Incoming (N)` section above Open groups them by PDF (`paper.pdf (3)`); a group with more than ten items starts collapsed. Each group and each item has `Keep as My Comments` and `Delete`. A group is decided in one request, and `Delete` on a group asks once in a modal dialog; items, like Delete on other comments, do not ask. Threads that changed since they were shown are left Incoming, and their group says how many.

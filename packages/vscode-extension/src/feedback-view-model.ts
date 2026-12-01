@@ -203,6 +203,12 @@ export function threadSection(detail: FeedbackDetail): ThreadSection {
   return detail.item.awaiting_review ? "review" : "resolved";
 }
 
+/** The thread's section for menus; `reviewChange` when Show Change has a copy to compare with. */
+export function threadContextValue(detail: FeedbackDetail): string {
+  const section = threadSection(detail);
+  return section === "review" && detail.item.baseline ? "reviewChange" : section;
+}
+
 const SECTION_LABELS: Record<ThreadSection, string> = {
   incoming: "Incoming",
   open: "Open",

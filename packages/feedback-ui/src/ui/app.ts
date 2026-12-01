@@ -273,6 +273,9 @@ export function mountApp(
       }
       await store.stepThreadLocal(direction, currentThreadId);
     },
+    onShowChange: transport.showChange
+      ? (threadId) => transport.showChange!(threadId)
+      : undefined,
     getThreadReviewPosition(threadId) {
       return store.getReviewPosition(threadId);
     },

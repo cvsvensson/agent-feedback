@@ -10,7 +10,7 @@ use crate::anchor::{
     SelectorKind, SourceConfidence, SourceHint,
 };
 use crate::item::{AuthorKind, FeedbackItem, FeedbackStatus};
-use crate::primitives::{BlobRef, SafeRelativePath, Sha256Hex, ThreadId};
+use crate::primitives::{BlobRef, LineSpan, SafeRelativePath, Sha256Hex, ThreadId};
 use crate::provenance::ThreadOrigin;
 
 /// Maximum number of characters included in `FeedbackSummary::quote_excerpt`.
@@ -441,6 +441,17 @@ pub struct BlobUploadResponse {
     pub blob: BlobRef,
 }
 
+/// What Show Change compares: the commented text file when the comment was written, and the
+/// commented lines in the file now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ShowChangeResponse {
+    pub path: SafeRelativePath,
+    pub baseline_text: String,
+    pub lines: LineSpan,
+    /// The file now differs from `baseline_text`.
+    pub changed: bool,
+}
+
 /// Aggregate root used purely for exporting `schemas/protocol-wire.schema.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProtocolWireSchema {
@@ -458,4 +469,5 @@ pub struct ProtocolWireSchema {
     pub delete_feedback_request: DeleteFeedbackRequest,
     pub incoming_decision_request: IncomingDecisionRequest,
     pub blob_upload_response: BlobUploadResponse,
+    pub show_change_response: ShowChangeResponse,
 }

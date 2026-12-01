@@ -24,11 +24,18 @@ pub const BLOB_GC_GRACE_PERIOD: Duration = Duration::from_secs(10 * 60);
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
-/// Content-addressed binary PNG blob store interface (`DESIGN.md §4.1`).
+/// Maximum size of a stored text file copy (`blobs/<sha256>.txt`).
+pub const MAX_TEXT_BLOB_BYTES: usize = 2 * 1024 * 1024;
+
+/// Content-addressed store of PNG crops and text file copies (`DESIGN.md §4.1`).
 pub trait BlobStore: Send + Sync {
     fn blob_path(&self, sha256: &Sha256Hex) -> PathBuf;
     fn get_blob(&self, sha256: &Sha256Hex) -> Result<Vec<u8>, StoreError>;
     fn write_png_blob(&self, png_bytes: &[u8]) -> Result<BlobRef, StoreError>;
+    fn write_text_blob(&self, text: &str) -> Result<Sha256Hex, StoreError>;
+    /// The stored text whose SHA-256 is `sha256`.
+    fn get_text_blob(&self, sha256: &Sha256Hex) -> Result<String, StoreError>;
+    /// Removes PNG and text blobs that no thread references.
     fn gc_unreferenced_blobs(&self) -> Result<u32, StoreError>;
 }
 
@@ -80,6 +87,45 @@ impl BlobStore for DiskFeedbackStore {
         })
     }
 
+    fn write_text_blob(&self, text: &str) -> Result<Sha256Hex, StoreError> {
+        if text.len() > MAX_TEXT_BLOB_BYTES {
+            return Err(DomainError::validation_field(
+                "text",
+                format!("text exceeds the maximum of {MAX_TEXT_BLOB_BYTES} bytes"),
+            )
+            .into());
+        }
+        let sha256 = Sha256Hex::hash_bytes(text.as_bytes());
+        self.layout().ensure_initialized()?;
+        let target_path = self.layout().text_blob_path(&sha256);
+        if let Err(err) = write_file_atomic(&target_path, text.as_bytes()) {
+            if !target_path.is_file() {
+                return Err(err);
+            }
+        }
+        Ok(sha256)
+    }
+
+    fn get_text_blob(&self, sha256: &Sha256Hex) -> Result<String, StoreError> {
+        let path = self.layout().text_blob_path(sha256);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(DomainError::NotFound {
+                    entity: "text blob".to_string(),
+                    id: sha256.to_string(),
+                }
+                .into())
+            }
+            Err(err) => return Err(StoreError::io("read", path, err)),
+        };
+        if Sha256Hex::hash_bytes(&bytes) != *sha256 {
+            return Err(StoreError::io("read", path, io::Error::other("content does not match its hash")));
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| StoreError::io("read", path, io::Error::other("not UTF-8 text")))
+    }
+
     fn gc_unreferenced_blobs(&self) -> Result<u32, StoreError> {
         let (threads, corrupt) = self.scan_threads()?;
         // A corrupt thread file may still reference blobs.
@@ -88,6 +134,9 @@ impl BlobStore for DiskFeedbackStore {
         }
         let mut referenced: HashSet<Sha256Hex> = HashSet::new();
         for stored in &threads {
+            if let Some(baseline) = &stored.item.baseline {
+                referenced.insert(baseline.sha256.clone());
+            }
             if let AnchorSelector::SpatialRegion {
                 snapshot,
                 context_snapshot,
@@ -120,7 +169,10 @@ impl BlobStore for DiskFeedbackStore {
             if file_name.starts_with('.') || file_name.contains(".tmp") {
                 continue;
             }
-            let Some(stem) = file_name.strip_suffix(".png") else {
+            let Some(stem) = file_name
+                .strip_suffix(".png")
+                .or_else(|| file_name.strip_suffix(".txt"))
+            else {
                 continue;
             };
             let Ok(sha) = Sha256Hex::parse(stem) else {

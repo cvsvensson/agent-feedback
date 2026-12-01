@@ -521,6 +521,13 @@ fn dispatch_rpc(
                 .map_err(JsonRpcError::from_app_error)?;
             to_value(detail)
         }
+        "feedback.showChange" => {
+            let args: IdParams = parse_params(params)?;
+            let change = service
+                .show_change(&args.id)
+                .map_err(JsonRpcError::from_app_error)?;
+            to_value(change)
+        }
         "feedback.create" => {
             let req: CreateFeedbackRequest = parse_params(params)?;
             let detail = service

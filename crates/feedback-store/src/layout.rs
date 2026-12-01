@@ -68,6 +68,10 @@ impl StoreLayout {
         self.blobs_dir().join(format!("{sha256}.png"))
     }
 
+    pub fn text_blob_path(&self, sha256: &Sha256Hex) -> PathBuf {
+        self.blobs_dir().join(format!("{sha256}.txt"))
+    }
+
     /// Marks deleted imported threads, so a later import does not bring them back.
     pub fn deleted_dir(&self) -> PathBuf {
         self.store_dir.join("deleted")

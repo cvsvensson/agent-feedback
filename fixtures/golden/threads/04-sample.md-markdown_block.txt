@@ -29,6 +29,14 @@
         "sha256": "<sha256>"
       }
     },
+    "baseline": {
+      "lines": {
+        "end_line": 7,
+        "start_line": 7
+      },
+      "path": "sample.md",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

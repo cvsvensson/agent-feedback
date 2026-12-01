@@ -19,13 +19,10 @@ The owner uses the latest `.vsix` in their real workflow; its status bar tooltip
 - **Viewer (done):** `npm run test:viewer -w @agent-feedback/ui` (`packages/feedback-ui/scripts/test-viewer.mjs`) loads the real viewer bundle from `agent-feedback serve --http` in a headless Edge/Chrome/Chromium at 600×900 against a fresh demo workspace and checks, through the DevTools protocol with real mouse and keyboard input, what is drawn and clickable: CSP, strip counts, marker positions, cards, the right-click menu, the composer, region drags and crops, Incoming, stepping and Copy. It saves a screenshot per document in `packages/feedback-ui/dist/viewer-test/`. It covers the standalone transport only; the VS Code webview transport (stepping, copy and selection go through the extension) is not covered.
 - **Usability runs:** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1.
 
-## Phase 4 — Show Change
-On a to-review thread, one action opens the difference in the commented file since the comment was written, at the commented spot.
-
-## Phase 5 — Other Operating Systems
+## Phase 4 — Other Operating Systems
 Run the gates and build the `.vsix` on Windows, macOS and Linux in CI. Needs a hosted repository (owner's decision).
 
-## Phase 6 — Code-Health Cleanup
+## Phase 5 — Code-Health Cleanup
 After two discarded UIs, remove what the audit found:
 - dead code, CSS and tests left from earlier UIs;
 - layering violations (see [AGENTS.md](./AGENTS.md));

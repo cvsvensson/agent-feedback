@@ -13,6 +13,7 @@ import {
   formatThreadLocationLabel,
   resolveThreadReviewPosition,
   type ThreadSection,
+  threadContextValue,
   threadSection,
 } from "./feedback-view-model";
 import type { WorkspaceSession } from "./session";
@@ -60,12 +61,12 @@ const EXPANDED_SOURCE_MAX = 10;
 
 const SECTION_TREE_STYLE: Record<
   ThreadSection,
-  { status: string; contextValue: string; icon: string }
+  { status: string; icon: string }
 > = {
-  incoming: { status: "Incoming", contextValue: "incomingThread", icon: "mail" },
-  open: { status: "Open", contextValue: "openThread", icon: "comment" },
-  review: { status: "To review", contextValue: "reviewThread", icon: "eye" },
-  resolved: { status: "Resolved", contextValue: "resolvedThread", icon: "check" },
+  incoming: { status: "Incoming", icon: "mail" },
+  open: { status: "Open", icon: "comment" },
+  review: { status: "To review", icon: "eye" },
+  resolved: { status: "Resolved", icon: "check" },
 };
 
 function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
@@ -180,7 +181,7 @@ export class FeedbackTreeDataProvider
     item.description = preview;
     item.tooltip = buildThreadTooltip(detail);
     const style = SECTION_TREE_STYLE[threadSection(detail)];
-    item.contextValue = style.contextValue;
+    item.contextValue = `${threadContextValue(detail)}Thread`;
     item.iconPath = new vscode.ThemeIcon(style.icon);
     item.command = {
       command: "agentFeedback.openThread",

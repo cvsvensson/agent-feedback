@@ -13,9 +13,9 @@ use feedback_domain::{
     Geometry2D, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan,
     ListFeedbackQuery, ListFeedbackResponse, MarkdownBlockKind, MediaType, MessageId, NormRect,
     PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, SourceConfidence,
-    SourceHint, StatusCounts, TextQuote, ThreadId, ThreadOrigin, ThreadRef, ViewportInfo,
-    WorkspaceFileEntry,
+    ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, ShowChangeResponse,
+    SourceConfidence, SourceHint, StatusCounts, TextBaseline, TextQuote, ThreadId, ThreadOrigin,
+    ThreadRef, ViewportInfo, WorkspaceFileEntry,
 };
 use schemars::JsonSchema;
 use ts_rs::{Config, TypeVisitor, TS};
@@ -182,6 +182,7 @@ impl<'a> TsCollector<'a> {
         self.register::<AuthorKind>()?;
         self.register::<ThreadOrigin>()?;
         self.register::<CommentMessage>()?;
+        self.register::<TextBaseline>()?;
         self.register::<FeedbackItem>()?;
 
         // Wire Projections, Re-Anchoring, Diffs & Events
@@ -207,6 +208,7 @@ impl<'a> TsCollector<'a> {
         self.register::<ThreadRef>()?;
         self.register::<IncomingDecisionRequest>()?;
         self.register::<BlobUploadResponse>()?;
+        self.register::<ShowChangeResponse>()?;
 
         Ok(())
     }

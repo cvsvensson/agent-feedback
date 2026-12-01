@@ -43,6 +43,14 @@
         "sha256": "<sha256>"
       }
     },
+    "baseline": {
+      "lines": {
+        "end_line": 7,
+        "start_line": 7
+      },
+      "path": "typst/sample.typ",
+      "sha256": "<sha256>"
+    },
     "comments": [
       {
         "author": "user",

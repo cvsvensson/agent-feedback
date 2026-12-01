@@ -27,7 +27,7 @@ import {
 import {
   type PinnedWalk,
   resolveThreadReviewPosition,
-  threadSection,
+  threadContextValue,
 } from "./feedback-view-model";
 import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
@@ -1309,7 +1309,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     openDoc?: vscode.TextDocument
   ): void {
     thread.comments = toVsCodeComments(detail);
-    thread.contextValue = threadSection(detail);
+    thread.contextValue = threadContextValue(detail);
     thread.canReply = !detail.item.incoming;
     thread.state =
       detail.item.status === "resolved"

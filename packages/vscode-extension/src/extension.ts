@@ -2,10 +2,12 @@ import * as vscode from "vscode";
 import type {
   FeedbackDetail,
   HostEvent,
+  ShowChangeResponse,
   StatusCounts,
   ThreadId,
 } from "@agent-feedback/protocol";
 import { FeedbackCommentsManager, type ThreadActionTarget } from "./comments";
+import { BASELINE_SCHEME, BaselineDocuments, openShowChange } from "./show-change";
 import {
   resolvedSectionThreads,
   resolveThreadReviewPosition,
@@ -277,6 +279,22 @@ export function activate(
     });
   };
 
+  const baselineDocuments = new BaselineDocuments();
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(BASELINE_SCHEME, baselineDocuments)
+  );
+  const showChange = async (session: WorkspaceSession, id: ThreadId): Promise<void> => {
+    commentsManager.setActiveInspectedThread(session, id);
+    try {
+      const change = await session.rpc.request<ShowChangeResponse>("feedback.showChange", { id });
+      await openShowChange(session.workspaceRoot, change, baselineDocuments);
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `Failed to show the change: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  };
+
   webviewEditors = registerWebviewEditors(context, {
     extensionPath: context.extensionPath,
     resolveSessionForUri,
@@ -299,6 +317,7 @@ export function activate(
         expandCurrent: false,
       });
     },
+    onShowChange: showChange,
     onLog: log,
   });
 
@@ -543,6 +562,13 @@ export function activate(
       "agentFeedback.acceptThread",
       (target: vscode.CommentThread | ThreadActionTarget) =>
         commentsManager.acceptThread(target)
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.showChange",
+      async (target: vscode.CommentThread | ThreadActionTarget) => {
+        const resolved = commentsManager.resolveActionTarget(target);
+        if (resolved) await showChange(resolved.session, resolved.id);
+      }
     ),
     vscode.commands.registerCommand(
       "agentFeedback.reopenThread",

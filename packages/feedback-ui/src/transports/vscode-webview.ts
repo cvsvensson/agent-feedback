@@ -575,6 +575,11 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     });
   }
 
+  showChange(threadId: ThreadId): void {
+    if (this.disposed) return;
+    this.vscodeApi.postMessage({ type: "review.showChange", threadId });
+  }
+
   stepThread(direction: "prev" | "next", currentThreadId: ThreadId): void {
     if (this.disposed) return;
     this.vscodeApi.postMessage({

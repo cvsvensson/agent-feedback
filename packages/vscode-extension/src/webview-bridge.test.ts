@@ -78,6 +78,7 @@ test("webview bridge handles clipboard.copyThreadPrompt, review.stepThread, and 
       focused.push(id);
     },
     openSourceHint: async () => undefined,
+    showChange: async () => undefined,
     rpcRequest: async () => ({ ok: true }),
     formatRpcError: () => ({ code: "internal_error", message: "err" }),
     onLog: () => undefined,

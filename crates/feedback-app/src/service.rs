@@ -11,14 +11,14 @@ use feedback_domain::{
     FeedbackItem, FeedbackStatus, FeedbackSummary, GitDiffFileSummary, HostEvent,
     IncomingDecisionRequest, ListFeedbackQuery, ListFeedbackResponse, MediaType,
     ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath,
-    Sha256Hex, SourceHint, StatusCounts, ThreadId, WorkspaceFileEntry,
-    DEFAULT_QUOTE_CONTEXT_CHARS,
+    Sha256Hex, ShowChangeResponse, SourceHint, StatusCounts, TextBaseline, ThreadId,
+    WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_git::{CliGitProvider, GitAnchorReconciler};
 use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
     default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
-    DEFAULT_LOCK_TIMEOUT,
+    DEFAULT_LOCK_TIMEOUT, MAX_TEXT_BLOB_BYTES,
 };
 use ignore::WalkBuilder;
 use parking_lot::Mutex;
@@ -32,7 +32,7 @@ use crate::paths::{
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
-use crate::reanchor::{AnchorReconciler, CachedArtifactFile};
+use crate::reanchor::{relocate_lines, AnchorReconciler, CachedArtifactFile};
 use crate::watcher::{start_workspace_watcher_with_pdf_sync, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
@@ -511,6 +511,7 @@ impl FeedbackService {
     /// Creates a new `open` feedback thread, auto-populating `WorkspaceFile.sha256`,
     /// empty `TextQuote`s, and `SourceHint`s before domain validation.
     pub fn create_feedback(&self, mut req: CreateFeedbackRequest) -> Result<FeedbackDetail, AppError> {
+        let mut target_bytes = None;
         if let ArtifactTarget::WorkspaceFile {
             path,
             media_type,
@@ -540,7 +541,7 @@ impl FeedbackService {
             };
 
             if needs_quote && media_type.is_textual() {
-                let text = String::from_utf8(bytes).map_err(|_| {
+                let text = std::str::from_utf8(&bytes).map_err(|_| {
                     DomainError::validation_field(
                         "path",
                         format!("file `{path}` is not valid UTF-8 text"),
@@ -548,18 +549,19 @@ impl FeedbackService {
                 })?;
                 match &mut req.anchor.selector {
                     AnchorSelector::TextRange { lines, quote, .. } => {
-                        *quote = extract_text_quote(&text, lines, DEFAULT_QUOTE_CONTEXT_CHARS)?;
+                        *quote = extract_text_quote(text, lines, DEFAULT_QUOTE_CONTEXT_CHARS)?;
                     }
                     AnchorSelector::MarkdownBlock {
                         source_lines: Some(lines),
                         quote,
                         ..
                     } => {
-                        *quote = extract_text_quote(&text, lines, DEFAULT_QUOTE_CONTEXT_CHARS)?;
+                        *quote = extract_text_quote(text, lines, DEFAULT_QUOTE_CONTEXT_CHARS)?;
                     }
                     _ => {}
                 }
             }
+            target_bytes = Some(bytes);
         }
 
         req.anchor.validate()?;
@@ -581,17 +583,77 @@ impl FeedbackService {
             .resolve_hints(&self.canonical_workspace_root, &req.anchor);
         req.source_hints = merge_source_hints(req.source_hints, resolved_hints);
 
-        let item = FeedbackItem::create(
+        let mut item = FeedbackItem::create(
             req.anchor,
             req.body,
             req.author,
             req.source_hints,
             Utc::now(),
         )?;
+        item.baseline = self.save_baseline(&item, target_bytes)?;
 
         let saved = self.store.create(item)?;
         self.record_and_broadcast(saved.item.id, Some(saved.etag.clone()), "created");
         Ok(self.build_detail(saved.item, saved.etag))
+    }
+
+    /// Copies the commented text file into the store, unless it is missing, too large or not
+    /// UTF-8 text. `target_bytes` are the target file's bytes as already read.
+    fn save_baseline(
+        &self,
+        item: &FeedbackItem,
+        target_bytes: Option<Vec<u8>>,
+    ) -> Result<Option<TextBaseline>, AppError> {
+        let Some((path, lines)) = item.commented_text_file() else {
+            return Ok(None);
+        };
+        let bytes = match target_bytes.filter(|_| item.anchor.target.path() == Some(path)) {
+            Some(bytes) => bytes,
+            None => {
+                let Ok(abs_path) = self.resolve_jailed_path(path) else {
+                    return Ok(None);
+                };
+                let small_file = fs::metadata(&abs_path).is_ok_and(|meta| {
+                    meta.is_file() && meta.len() <= MAX_TEXT_BLOB_BYTES as u64
+                });
+                match fs::read(&abs_path) {
+                    Ok(bytes) if small_file => bytes,
+                    _ => return Ok(None),
+                }
+            }
+        };
+        match std::str::from_utf8(&bytes) {
+            Ok(text) if text.len() <= MAX_TEXT_BLOB_BYTES => Ok(Some(TextBaseline {
+                path: path.clone(),
+                sha256: self.blobs.write_text_blob(text)?,
+                lines,
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    /// What Show Change compares for a thread: the commented text file when the comment was
+    /// written, and the commented lines in the file now.
+    pub fn show_change(&self, id_or_prefix: &str) -> Result<ShowChangeResponse, AppError> {
+        let stored = self.get_visible(id_or_prefix)?;
+        let baseline = stored.item.baseline.ok_or_else(|| {
+            AppError::not_found("copy of the commented file", stored.item.id.to_string())
+        })?;
+        let baseline_text = self.blobs.get_text_blob(&baseline.sha256)?;
+        let abs_path = self.resolve_jailed_path(&baseline.path)?;
+        let current = read_workspace_bytes(&abs_path, baseline.path.as_str())?;
+        let changed = Sha256Hex::hash_bytes(&current) != baseline.sha256;
+        let lines = if changed {
+            relocate_lines(&baseline_text, &String::from_utf8_lossy(&current), baseline.lines)
+        } else {
+            baseline.lines
+        };
+        Ok(ShowChangeResponse {
+            path: baseline.path,
+            baseline_text,
+            lines,
+            changed,
+        })
     }
 
     /// Queries persisted feedback threads, returning status counts (scoped by `query.path`

@@ -32,6 +32,7 @@ export interface WebviewBridgeContext {
   onWebviewReady: () => void;
   onThreadFocused?: (threadId: ThreadId | null) => void;
   openSourceHint: (hint: SourceHint) => Promise<void>;
+  showChange: (threadId: ThreadId) => Promise<void>;
   rpcRequest: (method: string, params?: unknown) => Promise<unknown>;
   formatRpcError: (err: unknown) => {
     code: string;
@@ -128,6 +129,13 @@ export async function handleWebviewBridgeMessage(
 
   if (msg.type === "editor.openSourceHint") {
     await ctx.openSourceHint(msg.hint as SourceHint);
+    return;
+  }
+
+  if (msg.type === "review.showChange") {
+    if (typeof msg.threadId === "string" && msg.threadId.trim()) {
+      await ctx.showChange(msg.threadId.trim());
+    }
     return;
   }
 

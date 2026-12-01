@@ -289,6 +289,35 @@ const checks: Check[] = [
     },
   },
   {
+    name: "Show Change on a to-review comment",
+    checklist:
+      "Review: Show Change on sample.py:25 opens a diff at line 25 in which only the docstring changed; the image comment has no Show Change",
+    async run(api) {
+      await closeAllEditors();
+      const py = threadIn(api, "review", "sample.py:25");
+      assert.equal(py.item.contextValue, "reviewChangeThread");
+      assert.equal(threadIn(api, "review", "sample.png").item.contextValue, "reviewThread");
+      await vscode.commands.executeCommand("agentFeedback.showChange", py.node);
+      const diff = await waitFor("the Show Change diff editor", () => {
+        const input = activeTabInput();
+        return input instanceof vscode.TabInputTextDiff ? input : undefined;
+      });
+      assert.equal(diff.modified.fsPath, fileUri("sample.py").fsPath);
+      const before = (await vscode.workspace.openTextDocument(diff.original)).getText();
+      const now = (await vscode.workspace.openTextDocument(diff.modified)).getText();
+      assert.equal(
+        before.replace("measurements matching the chart fixtures.", "measurements, rounded to 3 digits."),
+        now
+      );
+      assert.ok(now.includes("round(point.items_per_second / peak, 4)"));
+      await waitFor("the commented line selected", () =>
+        vscode.window.activeTextEditor?.selection.start.line === 24
+      );
+      assert.equal(api.activeThreadId(), threadId(py));
+      await closeAllEditors();
+    },
+  },
+  {
     name: "Reopen and Accept to-review comments; reopen a resolved one with a note",
     checklist:
       "Review: Reopen on sample.py:25 moves it to Open; Accept on the image one moves it to Resolved",
