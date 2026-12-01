@@ -7,6 +7,7 @@ import type {
 } from "@agent-feedback/protocol";
 import { FeedbackCommentsManager, type ThreadActionTarget } from "./comments";
 import {
+  resolvedSectionThreads,
   resolveThreadReviewPosition,
   stepReviewThread,
 } from "./feedback-view-model";
@@ -338,6 +339,26 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  const clearResolved = async (): Promise<void> => {
+    const threads = resolvedSectionThreads(commentsManager.getAllThreads());
+    const n = threads.length;
+    if (n === 0) {
+      void vscode.window.showInformationMessage("There are no resolved comments.");
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `Delete ${n} resolved comment${n === 1 ? "" : "s"}?`,
+      {
+        modal: true,
+        detail: "They are deleted for good and do not come back.",
+      },
+      "Delete"
+    );
+    if (choice !== "Delete") return;
+    const skipped = await commentsManager.deleteThreadsPinned(threads);
+    treeProvider?.setSkipped("group:resolved", skipped);
+  };
+
   const getTargetSessions = (): WorkspaceSession[] => {
     const activeUri = getActiveResourceUri();
     const activeSession = activeUri ? resolveSessionForUri(activeUri) : undefined;
@@ -512,6 +533,7 @@ export function activate(context: vscode.ExtensionContext): void {
       (target: vscode.CommentThread | ThreadActionTarget) =>
         commentsManager.deleteThread(target)
     ),
+    vscode.commands.registerCommand("agentFeedback.clearResolved", clearResolved),
     vscode.commands.registerCommand(
       "agentFeedback.useIncoming",
       (target: IncomingTarget) => decideIncomingFromUi(target, "feedback.adopt")

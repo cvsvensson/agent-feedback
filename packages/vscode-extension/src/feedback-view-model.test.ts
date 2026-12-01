@@ -11,9 +11,11 @@ import {
   buildFeedbackTreeGroups,
   formatCommentPreview,
   formatThreadLocationLabel,
+  resolvedSectionThreads,
   resolveThreadReviewPosition,
   stepReviewThread,
 } from "./feedback-view-model";
+import { deleteThreads } from "./incoming";
 
 function makeDetail(partial: {
   id: ThreadId;
@@ -729,4 +731,40 @@ test("Incoming threads form a first section, grouped per PDF, and stepping stays
   });
   assert.equal(step.target?.detail.item.id, other.detail.item.id);
   assert.equal(step.total, 3);
+});
+
+test("Clearing Resolved deletes only accepted resolved threads, and a changed one does not stop the rest", async () => {
+  const thread = (n: number, status: "open" | "resolved", awaitingReview = false) => ({
+    detail: makeDetail({
+      id: `0000002${n}-0000-4000-8000-00000000002${n}`,
+      status,
+      awaitingReview,
+      createdAt: `2026-11-30T10:0${n}:00Z`,
+      body: "note",
+      target: { kind: "workspace_file", path: "src/a.rs", media_type: "text" },
+      selector: { kind: "whole_artifact" },
+    }),
+  });
+  const open = thread(1, "open");
+  const review = thread(2, "resolved", true);
+  const changed = thread(3, "resolved");
+  const accepted = thread(4, "resolved");
+  const incoming = thread(5, "resolved");
+  incoming.detail.item.incoming = true;
+
+  const deleted: string[] = [];
+  const request = async (_method: "feedback.delete", params: unknown) => {
+    const { id } = params as { id: string };
+    if (id === changed.detail.item.id) {
+      throw Object.assign(new Error("etag conflict"), { code: "etag_conflict" });
+    }
+    deleted.push(id);
+  };
+  const selected = resolvedSectionThreads([open, review, changed, accepted, incoming]);
+  const result = await deleteThreads(
+    request,
+    selected.map((t) => ({ id: t.detail.item.id, expected_etag: t.detail.etag }))
+  );
+  assert.deepEqual(deleted, [accepted.detail.item.id]);
+  assert.deepEqual(result.skipped, [changed.detail.item.id]);
 });

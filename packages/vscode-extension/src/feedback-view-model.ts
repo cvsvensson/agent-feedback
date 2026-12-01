@@ -252,6 +252,13 @@ function groupBySection<T extends { detail: FeedbackDetail }>(
   return { ...groups, incoming: sources.flatMap((s) => s.items), sources };
 }
 
+/** The threads of the `Resolved` section: resolved and accepted, never awaiting review or Incoming. */
+export function resolvedSectionThreads<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[]
+): T[] {
+  return groupBySection(entries).resolved;
+}
+
 /**
  * Groups threads into `Incoming (N)` (only when non-empty, split by source),
  * `Open (N)`, `To review (M)` (all expanded) and `Resolved (K)` (collapsed),

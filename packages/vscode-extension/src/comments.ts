@@ -11,13 +11,19 @@ import type {
   StatusCounts,
   TextQuote,
   ThreadId,
+  ThreadRef,
 } from "@agent-feedback/protocol";
 import {
   commentAuthorName,
   incomingNote,
   originTag,
 } from "@agent-feedback/protocol";
-import { decideIncoming, type IncomingDecision } from "./incoming";
+import {
+  decideIncoming,
+  deleteThreads,
+  type IncomingDecision,
+  type IncomingDecisionResult,
+} from "./incoming";
 import {
   type PinnedWalk,
   resolveThreadReviewPosition,
@@ -973,9 +979,26 @@ export class FeedbackCommentsManager implements vscode.Disposable {
    * Uses or dismisses Incoming threads, one request per workspace, pinned to the content
    * shown. Returns how many were skipped because they changed or could not be decided.
    */
-  async decideIncomingThreads(
+  decideIncomingThreads(
     targets: readonly (vscode.CommentThread | ThreadActionTarget)[],
     method: IncomingDecision
+  ): Promise<number> {
+    return this.forEachSession(targets, method, (session, refs) =>
+      decideIncoming((m, params) => session.rpc.request(m, params), method, refs)
+    );
+  }
+
+  /** Deletes threads pinned to the content shown; returns how many changed and were left. */
+  deleteThreadsPinned(targets: readonly ThreadActionTarget[]): Promise<number> {
+    return this.forEachSession(targets, "feedback.delete", (session, refs) =>
+      deleteThreads((m, params) => session.rpc.request(m, params), refs)
+    );
+  }
+
+  private async forEachSession(
+    targets: readonly (vscode.CommentThread | ThreadActionTarget)[],
+    method: IncomingDecision | "feedback.delete",
+    run: (session: WorkspaceSession, refs: ThreadRef[]) => Promise<IncomingDecisionResult>
   ): Promise<number> {
     const bySession = new Map<WorkspaceSession, ThreadId[]>();
     for (const target of targets) {
@@ -995,11 +1018,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           null,
       }));
       try {
-        const result = await decideIncoming(
-          (m, params) => session.rpc.request(m, params),
-          method,
-          refs
-        );
+        const result = await run(session, refs);
         if (result.skipped.length > 0) {
           this.options.onLog(
             `${method}: skipped ${result.skipped.length} changed thread(s): ${result.skipped.join(", ")}`

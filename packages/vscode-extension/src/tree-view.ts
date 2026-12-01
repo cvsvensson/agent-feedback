@@ -102,14 +102,17 @@ export class FeedbackTreeDataProvider
   readonly onDidChangeTreeData = this.emitter.event;
 
   private treeView: vscode.TreeView<FeedbackTreeNode> | null = null;
-  /** Threads of an Incoming source left out of its last Use or Dismiss because they changed. */
+  /**
+   * Threads of an Incoming source, or of a section (`group:<section>`), left out of its
+   * last group action because they changed.
+   */
   private readonly skippedBySource = new Map<string, number>();
 
   constructor(private readonly getThreads: () => readonly ManagedThreadRecord[]) {}
 
-  setSkipped(sourceKey: string, count: number): void {
-    if (count > 0) this.skippedBySource.set(sourceKey, count);
-    else this.skippedBySource.delete(sourceKey);
+  setSkipped(key: string, count: number): void {
+    if (count > 0) this.skippedBySource.set(key, count);
+    else this.skippedBySource.delete(key);
     this.refresh();
   }
 
@@ -136,7 +139,14 @@ export class FeedbackTreeDataProvider
           : vscode.TreeItemCollapsibleState.Collapsed
       );
       item.id = `group:${element.section}`;
-      item.contextValue = element.section === "open" ? "groupOpen" : undefined;
+      item.contextValue =
+        element.section === "open"
+          ? "groupOpen"
+          : element.section === "resolved" && element.count > 0
+            ? "groupResolved"
+            : undefined;
+      const skipped = this.skippedBySource.get(item.id);
+      if (skipped) item.description = `${skipped} changed, left as they are`;
       if (element.section === "incoming") {
         item.tooltip =
           "Annotations AgentFeedback found inside PDFs in the project. Agents see them only after you keep them.";
@@ -189,9 +199,12 @@ export class FeedbackTreeDataProvider
         detail: rec.detail,
       }));
       const groups = buildFeedbackTreeGroups(nodes);
-      const sourceKeys = new Set(groups.flatMap((g) => g.sources ?? []).map((s) => s.key));
+      const liveKeys = new Set([
+        ...groups.flatMap((g) => g.sources ?? []).map((s) => s.key),
+        ...groups.filter((g) => g.count > 0).map((g) => `group:${g.section}`),
+      ]);
       for (const key of this.skippedBySource.keys()) {
-        if (!sourceKeys.has(key)) this.skippedBySource.delete(key);
+        if (!liveKeys.has(key)) this.skippedBySource.delete(key);
       }
       return groups.map((group) => ({
         kind: "group",

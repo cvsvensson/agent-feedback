@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -78,6 +78,12 @@
         "command": "agentFeedback.deleteThread",
         "title": "Delete Comment",
         "icon": "$(trash)"
+      },
+      {
+        "command": "agentFeedback.clearResolved",
+        "title": "Delete All Resolved Comments",
+        "category": "AgentFeedback",
+        "icon": "$(clear-all)"
       },
       {
         "command": "agentFeedback.useIncoming",
@@ -225,6 +231,11 @@
         {
           "command": "agentFeedback.copyOpenForAgent",
           "when": "view == agentFeedback.threadsView && viewItem == groupOpen",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.clearResolved",
+          "when": "view == agentFeedback.threadsView && viewItem == groupResolved",
           "group": "inline@1"
         },
         {
