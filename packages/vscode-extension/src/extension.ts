@@ -99,6 +99,9 @@ export function activate(
   );
   statusBar.command = "agentFeedback.threadsView.focus";
   context.subscriptions.push(output, statusBar);
+  // Stamped into the packaged package.json by `xtask dist`; absent when run from source.
+  const build: unknown = context.extension.packageJSON.agentFeedbackBuild;
+  const buildNote = typeof build === "string" ? `\n\nAgentFeedback build ${build}` : "";
 
   const log = (line: string): void => {
     output.appendLine(`[${new Date().toISOString()}] ${line}`);
@@ -140,7 +143,8 @@ export function activate(
       statusBar.text = "$(warning) AgentFeedback";
       statusBar.command = "agentFeedback.threadsView.focus";
       statusBar.tooltip =
-        "agent-feedback binary not found. Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH.";
+        "agent-feedback binary not found. Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH." +
+        buildNote;
       statusBar.show();
       return;
     }
@@ -151,7 +155,7 @@ export function activate(
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
-      statusBar.tooltip = `${summary} Click to copy open feedback instructions for Antigravity or Claude Code.`;
+      statusBar.tooltip = `${summary} Click to copy open feedback instructions for Antigravity or Claude Code.${buildNote}`;
     } else {
       statusBar.text =
         toReview > 0
@@ -160,7 +164,7 @@ export function activate(
             ? `$(mail) ${incoming} incoming`
             : "$(comment) 0 open";
       statusBar.command = "agentFeedback.threadsView.focus";
-      statusBar.tooltip = `${summary} Click to open the Feedback sidebar.`;
+      statusBar.tooltip = `${summary} Click to open the Feedback sidebar.${buildNote}`;
     }
     statusBar.show();
   };

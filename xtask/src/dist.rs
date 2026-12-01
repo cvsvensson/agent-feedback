@@ -69,10 +69,12 @@ pub fn run() -> Result<()> {
         );
     }
 
-    // 5. Package pure-Rust .vsix archive matching packages/vscode-extension/package.json version.
+    // 5. Package pure-Rust .vsix archive under one fixed name, stamped with this build.
     let ext_version = read_extension_version(&ext_dir)?;
-    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}-{ext_version}.vsix"));
-    package_vsix(&ext_dir, &vsix_path, &ext_version)?;
+    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}.vsix"));
+    let stamp = build_stamp(&root)?;
+    package_vsix(&ext_dir, &vsix_path, &ext_version, &stamp)?;
+    println!("xtask dist: build {stamp}");
 
     let vsix_bytes = fs::metadata(&vsix_path)?.len();
     let bin_bytes = fs::metadata(&dist_bin)?.len();
@@ -195,7 +197,41 @@ fn read_extension_version(ext_dir: &Path) -> Result<String> {
     Ok(version.to_string())
 }
 
-fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str) -> Result<()> {
+/// Build date and short commit, e.g. `2026-12-01 14:32 (9399548)`, plus `modified` when the
+/// tree had uncommitted changes.
+fn build_stamp(root: &Path) -> Result<String> {
+    let git = |args: &[&str]| -> Result<String> {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .context("running git")?;
+        if !out.status.success() {
+            bail!("git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let commit = git(&["rev-parse", "--short", "HEAD"])?;
+    let modified = if git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        ""
+    } else {
+        ", modified"
+    };
+    let date = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    Ok(format!("{date} ({commit}{modified})"))
+}
+
+/// `package.json` with the build stamp the extension shows in its status bar tooltip.
+fn stamped_package_json(path: &Path, stamp: &str) -> Result<Vec<u8>> {
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(path)?)
+        .with_context(|| format!("parsing `{}`", path.display()))?;
+    pkg.as_object_mut()
+        .context("package.json is not an object")?
+        .insert("agentFeedbackBuild".into(), stamp.into());
+    Ok(serde_json::to_vec_pretty(&pkg)?)
+}
+
+fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str, stamp: &str) -> Result<()> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
     for required_file in ["package.json", "README.md"] {
@@ -228,8 +264,12 @@ fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str) -> Result<(
         zip.add_entry("extension.vsixmanifest", manifest.as_bytes(), false)?;
 
         for (archive_path, disk_path) in &entries {
-            let bytes = fs::read(disk_path)
-                .with_context(|| format!("reading `{}` for VSIX", disk_path.display()))?;
+            let bytes = if archive_path == "extension/package.json" {
+                stamped_package_json(disk_path, stamp)?
+            } else {
+                fs::read(disk_path)
+                    .with_context(|| format!("reading `{}` for VSIX", disk_path.display()))?
+            };
             let is_executable = archive_path.starts_with("extension/bin/");
             zip.add_entry(archive_path, &bytes, is_executable)?;
         }
