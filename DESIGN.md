@@ -233,7 +233,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 1. **Coordinate Math (`NormRect` $\to$ PDF `bp`):** Maps visual `[0, 1]` top-left coordinates on 1-based page with `ViewportInfo { width: W, height: H, rotation_deg }` through `0°/90°/180°/270°` unrotation into canonical PDF points; converts TeX scaled points via $1\text{ bp} = \frac{72.27}{72} \times 65536\text{ sp} = 65781.76\text{ sp}$.
 2. **Resolver Pipeline (`SourceResolver`):**
    - `MarkdownDomResolver` (`Deterministic`, Priority 10): Reads `data-source-line` / `data-source-end-line` from rendered Markdown AST.
-   - `SyncTeXResolver` (`Deterministic`, Priority 10): Pure-Rust `.synctex.gz` parser (`flate2`) with `synctex edit` CLI fallback.
+   - `SyncTeXResolver` (`Deterministic`, Priority 10): Pure-Rust `.synctex.gz` parser (`flate2`); never runs the `synctex` CLI.
    - `TypstResolver` (`typst-syntax` CST + `#include` graph, Priority 20; optional `typst-exact` feature).
    - `MarkdownQuartoResolver` (`.md`/`.qmd` AST + normalized quote matcher, Priority 20).
    - `HeuristicTextResolver` (trigram + sliding-window quote matcher across workspace text sources, Priority 30).

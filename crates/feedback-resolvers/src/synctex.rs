@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MediaType, SafeRelativePath,
@@ -398,24 +397,14 @@ fn parse_synctex_record(
 
 /// Deterministic SyncTeX inverse-search resolver (Priority 10).
 ///
-/// Uses pure-Rust `.synctex.gz`/`.synctex` parsing via `flate2`, with optional `synctex edit`
-/// CLI fallback if a sidecar couldn't be parsed directly.
+/// Parses `.synctex.gz`/`.synctex` sidecars in process; never runs the `synctex` CLI, whose
+/// `-x` command substitutes `Input:` paths from the (untrusted) sidecar into a shell command.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct SyncTeXResolver {
-    pub allow_cli_fallback: bool,
-}
+pub struct SyncTeXResolver;
 
 impl SyncTeXResolver {
-    pub fn new() -> Self {
-        Self {
-            allow_cli_fallback: true,
-        }
-    }
-
-    pub fn pure_rust_only() -> Self {
-        Self {
-            allow_cli_fallback: false,
-        }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -449,18 +438,10 @@ impl SourceResolver for SyncTeXResolver {
         };
         let pdf_dir = pdf_abs.parent().unwrap_or(&canonical_root);
 
-        if let Some(index) = load_synctex_index(&canonical_root, &pdf_abs, pdf_dir)? {
-            let hints = resolve_with_index(&index, &anchor.selector)?;
-            if !hints.is_empty() {
-                return Ok(hints);
-            }
+        match load_synctex_index(&canonical_root, &pdf_abs, pdf_dir)? {
+            Some(index) => resolve_with_index(&index, &anchor.selector),
+            None => Ok(Vec::new()),
         }
-
-        if self.allow_cli_fallback {
-            return resolve_with_cli_fallback(&canonical_root, &pdf_abs, pdf_dir, &anchor.selector);
-        }
-
-        Ok(Vec::new())
     }
 }
 
@@ -597,70 +578,4 @@ fn group_hits_to_source_hints(hits: Vec<(SafeRelativePath, u32)>) -> Vec<SourceH
             note: None,
         })
         .collect()
-}
-
-fn resolve_with_cli_fallback(
-    canonical_root: &Path,
-    pdf_abs: &Path,
-    pdf_dir: &Path,
-    selector: &AnchorSelector,
-) -> Result<Vec<SourceHint>, ResolverError> {
-    let Some(pdf_name) = pdf_abs.file_name().and_then(|n| n.to_str()) else {
-        return Ok(Vec::new());
-    };
-
-    let (page, pt) = match selector {
-        AnchorSelector::PdfText { segments, .. } => {
-            let Some(seg) = segments.first() else {
-                return Ok(Vec::new());
-            };
-            let Some(rect) = seg.rects.first() else {
-                return Ok(Vec::new());
-            };
-            let bp = unrotate_norm_rect(rect, &seg.viewport)?.center();
-            (seg.page, bp)
-        }
-        AnchorSelector::SpatialRegion {
-            page: Some(page),
-            geometry,
-            viewport,
-            ..
-        } => {
-            let pts = sample_points_for_geometry(geometry, viewport)?;
-            let Some(first) = pts.first().copied() else {
-                return Ok(Vec::new());
-            };
-            (*page, first)
-        }
-        _ => return Ok(Vec::new()),
-    };
-
-    // Pass relative PDF filename with `current_dir = pdf_dir` so Windows `C:` colons
-    // never interfere with SyncTeX's `-o page:x:y:file` colon delimiter.
-    let target_spec = format!("{page}:{:.2}:{:.2}:{pdf_name}", pt.x, pt.y);
-    let Ok(out) = Command::new("synctex")
-        .args(["edit", "-o", &target_spec, "-x", "echo %{input}:%{line}"])
-        .current_dir(pdf_dir)
-        .output()
-    else {
-        return Ok(Vec::new());
-    };
-
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut hits = Vec::new();
-    for line_str in stdout.lines() {
-        if let Some((raw_input, line_num_str)) = line_str.trim().rsplit_once(':') {
-            if let Ok(line_num) = line_num_str.trim().parse::<u32>() {
-                if let Some(rel) = jail_external_or_rel_path(canonical_root, pdf_dir, raw_input) {
-                    hits.push((rel, line_num));
-                }
-            }
-        }
-    }
-
-    Ok(group_hits_to_source_hints(hits))
 }

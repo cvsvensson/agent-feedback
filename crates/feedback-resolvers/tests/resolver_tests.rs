@@ -100,8 +100,49 @@ fn coords_unrotate_all_four_rotations_and_convert_sp_bp() {
 }
 
 #[test]
+fn synctex_resolver_never_runs_commands_from_a_crafted_synctex_file() {
+    let tmp = TempDir::new().unwrap();
+    fs::copy(fixtures_dir().join("sample.pdf"), tmp.path().join("t.pdf")).unwrap();
+    let synctex = "SyncTeX Version:1\n\
+        Input:1:../x.tex & echo pwned> injected.txt & echo\n\
+        Output:pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n!210\n{1\n\
+        [1,3:4736286,48462072:30785863,43725786,0\n\
+        [1,3:4736286,46889208:3278626,42152922,0\n\
+        (1,2:4736286,5391646:3278626,455111,0\n\
+        x1,2:6210849,5391646\ng1,2:6429302,5391646\nx1,2:6902618,5391646\n\
+        )\n]\n]\n!488\n}1\n!8\nPostamble:\nCount:8\n!23\nPost scriptum:\n";
+    fs::write(tmp.path().join("t.synctex"), synctex).unwrap();
+
+    let anchor = ArtifactAnchor {
+        target: ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("t.pdf").unwrap(),
+            media_type: MediaType::Pdf,
+            sha256: None,
+            git_head_oid: None,
+        },
+        selector: AnchorSelector::SpatialRegion {
+            page: Some(1),
+            diff_side: None,
+            geometry: Geometry2D::Rect {
+                x: 75.0 / 612.0,
+                y: 70.0 / 792.0,
+                w: 10.0 / 612.0,
+                h: 10.0 / 792.0,
+            },
+            viewport: letter_viewport(0),
+            snapshot: None,
+            context_snapshot: None,
+            nearby_text: None,
+            outline_path: Vec::new(),
+        },
+    };
+    SyncTeXResolver::new().resolve(tmp.path(), &anchor).unwrap();
+    assert!(!tmp.path().join("injected.txt").exists());
+}
+
+#[test]
 fn synctex_resolver_maps_sample_pdf_text_and_figure_to_sample_tex() {
-    let resolver = SyncTeXResolver::pure_rust_only();
+    let resolver = SyncTeXResolver::new();
     let workspace = fixtures_dir();
     let vp0 = letter_viewport(0);
 
@@ -696,7 +737,7 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
     assert_eq!(ft.subtype, PdfAnnotationSubtype::FreeText);
     assert_eq!(ft.body, "Verify & tighten summary");
 
-    let synctex = SyncTeXResolver::pure_rust_only();
+    let synctex = SyncTeXResolver::new();
     let fx = fixtures_dir();
     let sticky_hints = synctex.resolve(&fx, &sticky.anchor).unwrap();
     assert_eq!(sticky_hints.len(), 1);
