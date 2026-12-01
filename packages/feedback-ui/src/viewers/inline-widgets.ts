@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@agent-feedback/protocol";
 import type { DraftAnchorInput, ViewerCallbacks } from "@agent-feedback/protocol";
+import { commentAuthorName, incomingNote, originTag } from "@agent-feedback/protocol";
 import { createIcon } from "../icons.js";
 import { el, focusNoScroll } from "../ui/dom.js";
 import {
@@ -24,6 +25,8 @@ export interface ExtendedViewerCallbacks extends ViewerCallbacks {
   onCancelDraft?(): void;
   onOpenFilePath?(path: string): void;
   onCopyThreadPrompt?(threadId: ThreadId): Promise<void> | void;
+  onAdoptThread?(threadId: ThreadId): Promise<void>;
+  onDismissThread?(threadId: ThreadId): Promise<void>;
   onStepThread?(
     direction: "prev" | "next",
     currentThreadId: ThreadId
@@ -403,6 +406,8 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           : null,
       ]
     : [];
+  const tag = originTag(detail);
+  const originTagEl = tag ? el("span", { className: "af-origin-tag" }, tag) : null;
 
   const header = opts.floating
     ? el(
@@ -413,6 +418,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           { className: "af-drag-title-group" },
           el("span", { className: "af-drag-grip", "aria-hidden": "true" }, "::"),
           stepperEl,
+          originTagEl,
           ...driftBadges
         ),
         opts.onClosePopover
@@ -457,6 +463,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               )
             : null,
           stepperEl,
+          originTagEl,
           ...driftBadges,
           !expanded
             ? el("span", { className: "af-inline-preview-text" }, firstPreview)
@@ -529,8 +536,43 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     };
 
     const actionButtons: (HTMLElement | null)[] = [];
+    const note = incomingNote(detail);
+    const runOnce = (action: () => Promise<void>) => async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await action();
+      } finally {
+        busy = false;
+      }
+    };
 
-    if (!opts.readonly && !isResolved) {
+    if (note) {
+      if (!opts.readonly && ext.onAdoptThread && ext.onDismissThread) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-primary af-btn-xs",
+              title: "Keep this comment as your own",
+              onClick: runOnce(() => ext.onAdoptThread!(item.id)),
+            },
+            "Use"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-ghost-danger af-btn-xs",
+              title: "Delete this comment for good",
+              onClick: runOnce(() => ext.onDismissThread!(item.id)),
+            },
+            "Dismiss"
+          )
+        );
+      }
+    } else if (!opts.readonly && !isResolved) {
       if (callbacks.onReplyThread) {
         actionButtons.push(
           el(
@@ -652,7 +694,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       actionButtons.push(copyBtn);
     }
 
-    if (!opts.readonly && callbacks.onDeleteThread) {
+    if (!note && !opts.readonly && callbacks.onDeleteThread) {
       actionButtons.push(
         el(
           "button",
@@ -704,10 +746,13 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     bodyEl = el(
       "div",
       { className: "af-inline-thread-body" },
+      note ? el("div", { className: "af-origin-note" }, note) : null,
       el(
         "div",
         { className: "af-msg-list" },
-        ...item.comments.map((m) => renderCommentEntry(m))
+        ...item.comments.map((m) =>
+          renderCommentEntry(m, commentAuthorName(detail, m.author))
+        )
       ),
       sourceHints.length > 0
         ? el(
@@ -719,7 +764,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           )
         : null,
       cropToggleEl,
-      !opts.readonly
+      !opts.readonly && !note
         ? el(
             "div",
             { className: "af-inline-reply-box" },
@@ -737,7 +782,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     {
       className: [
         "af-inline-thread-card",
-        `af-inline-card-${item.status}`,
+        `af-inline-card-${detail.incoming ? "incoming" : item.status}`,
         selected ? "af-inline-card-selected" : "",
         opts.floating ? "af-popover-card" : "",
       ]

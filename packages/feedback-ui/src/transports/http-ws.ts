@@ -9,6 +9,7 @@ import type {
   FeedbackStatus,
   GitDiffFileSummary,
   HostEvent,
+  IncomingDecisionRequest,
   ListFeedbackQuery,
   ListFeedbackResponse,
   ReopenFeedbackRequest,
@@ -425,6 +426,7 @@ export class HttpWsTransport implements FeedbackTransport {
     if (query?.path) params.set("path", query.path);
     if (query?.kind) params.set("kind", query.kind);
     if (query?.search) params.set("search", query.search);
+    if (query?.include_incoming) params.set("include_incoming", "true");
     if (query?.limit !== undefined && query.limit !== null) {
       params.set("limit", String(query.limit));
     }
@@ -502,6 +504,14 @@ export class HttpWsTransport implements FeedbackTransport {
 
   async refreshFeedback(input?: RefreshFeedbackInput): Promise<void> {
     await this.requestVoid("POST", "/api/feedback/refresh", input ?? {});
+  }
+
+  async adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]> {
+    return this.requestJson<FeedbackDetail[]>("POST", "/api/feedback/adopt", input);
+  }
+
+  async dismissFeedback(input: IncomingDecisionRequest): Promise<void> {
+    await this.requestVoid("POST", "/api/feedback/dismiss", input);
   }
 
   subscribe(listener: (event: HostEvent) => void): Unsubscribe {

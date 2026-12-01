@@ -108,6 +108,15 @@ export function mountApp(
     },
   }) as HTMLButtonElement;
 
+  const incomingCountBtn = el("button", {
+    type: "button",
+    className: "af-strip-open-btn af-strip-incoming-btn hidden",
+    title: "Show the next comment that is not yet used",
+    onClick: () => {
+      void store.cycleIncomingThread();
+    },
+  }) as HTMLButtonElement;
+
   const resolvedToggleBtn = el("button", {
     type: "button",
     className: "af-strip-resolved-btn hidden",
@@ -131,6 +140,7 @@ export function mountApp(
       { className: "af-top-strip-right" },
       openCountBtn,
       reviewCountBtn,
+      incomingCountBtn,
       resolvedToggleBtn
     )
   );
@@ -194,7 +204,7 @@ export function mountApp(
       explicitDetail ??
       snap.threadsById.get(threadId) ??
       (await transport.getFeedback(threadId).catch(() => null));
-    if (!detail) return;
+    if (!detail || detail.incoming) return;
     const promptText = formatThreadPromptForAgent(detail, {
       workspaceName: snap.workspaceName,
       workspaceRoot: snap.workspaceRoot,
@@ -235,6 +245,12 @@ export function mountApp(
     },
     async onDeleteThread(threadId) {
       await store.deleteThread(threadId);
+    },
+    async onAdoptThread(threadId) {
+      await store.adoptThread(threadId);
+    },
+    async onDismissThread(threadId) {
+      await store.dismissThread(threadId);
     },
     async onCopyThreadPrompt(threadId) {
       await copyPromptForThread(threadId);
@@ -349,7 +365,9 @@ export function mountApp(
     }
 
     const counts = store.getDocumentCounts();
+    const incoming = counts.incoming ?? 0;
     const accepted = counts.resolved - counts.awaiting_review;
+    setCountButton(incomingCountBtn, incoming, `${incoming} incoming`);
     setCountButton(openCountBtn, counts.open, `${counts.open} open`);
     setCountButton(
       reviewCountBtn,
@@ -369,7 +387,7 @@ export function mountApp(
 
     const hasViewerControls = viewerLeftHost.childNodes.length > 0;
     const anyStripItem =
-      showFilePicker || hasViewerControls || counts.total > 0;
+      showFilePicker || hasViewerControls || counts.total + incoming > 0;
     topStrip.classList.toggle("hidden", !anyStripItem);
   }
 

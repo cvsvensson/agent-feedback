@@ -8,6 +8,7 @@ import type {
   FeedbackDetail,
   GitDiffFileSummary,
   HostEvent,
+  IncomingDecisionRequest,
   ListFeedbackQuery,
   ListFeedbackResponse,
   ReopenFeedbackRequest,
@@ -548,6 +549,14 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
 
   async refreshFeedback(input?: RefreshFeedbackInput): Promise<void> {
     await this.rpc<{ ok: boolean }>("feedback.refresh", input ?? {});
+  }
+
+  async adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]> {
+    return this.rpc<FeedbackDetail[]>("feedback.adopt", input);
+  }
+
+  async dismissFeedback(input: IncomingDecisionRequest): Promise<void> {
+    await this.rpc<{ dismissed: number }>("feedback.dismiss", input);
   }
 
   openSourceHint(hint: SourceHint): void {

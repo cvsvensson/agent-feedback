@@ -17,8 +17,12 @@ export function statusSlug(status: FeedbackStatus): string {
   return status === "open" ? "open" : "resolved";
 }
 
-/** Like `statusSlug`, but `review` for a resolved thread awaiting the user's review. */
+/**
+ * Like `statusSlug`, but `incoming` for an Incoming thread and `review` for a resolved
+ * thread awaiting the user's review.
+ */
 export function markerSlug(detail: FeedbackDetail): string {
+  if (detail.incoming) return "incoming";
   return detail.item.awaiting_review ? "review" : statusSlug(detail.item.status);
 }
 
@@ -119,7 +123,10 @@ export function renderSourceHintChip(
  * Renders a flat, unnested message row separated by 1px hairlines.
  * Exact timestamps appear on hover tooltip rather than inline clutter.
  */
-export function renderCommentEntry(msg: CommentMessage): HTMLElement {
+export function renderCommentEntry(
+  msg: CommentMessage,
+  authorName: string = authorLabel(msg.author)
+): HTMLElement {
   const isAgent = msg.author === "agent";
   const exactTime = formatExactTimestamp(msg.created_at);
   return el(
@@ -134,7 +141,7 @@ export function renderCommentEntry(msg: CommentMessage): HTMLElement {
         className: `af-comment-author ${isAgent ? "af-author-agent" : "af-author-user"}`,
         title: exactTime,
       },
-      `${authorLabel(msg.author)}:`
+      `${authorName}:`
     ),
     " ",
     el("span", { className: "af-comment-body" }, msg.body)

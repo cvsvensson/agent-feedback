@@ -75,7 +75,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(t1.item.status, "open");
   assert.equal(t1.item.comments.length, 1);
   assert.equal(t1.item.comments[0]!.author, "user");
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, incoming: 0, total: 1 });
   assert.equal(store.getVisibleTargetThreads().length, 1);
 
   // 2. Agent resolves thread with reply -> "resolved" but awaiting review, so it stays visible
@@ -92,6 +92,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     open: 0,
     resolved: 1,
     awaiting_review: 1,
+    incoming: 0,
     total: 1,
   });
   assert.equal(store.getVisibleTargetThreads().length, 1);
@@ -106,6 +107,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     open: 0,
     resolved: 1,
     awaiting_review: 0,
+    incoming: 0,
     total: 1,
   });
   await store.selectThread(null);
@@ -133,7 +135,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(reopened.item.status, "open");
   assert.equal(reopened.item.comments.length, 3);
   assert.equal(reopened.item.comments[2]!.author, "user");
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, incoming: 0, total: 1 });
 
   // 4. Create second open thread & test cycleOpenThread
   const t2 = await store.createThread(
@@ -144,7 +146,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     "Add module doc example."
   );
   assert.ok(t2);
-  assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, total: 2 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, incoming: 0, total: 2 });
 
   const cycled1 = await store.cycleOpenThread();
   assert.equal(cycled1?.item.id, t1.item.id);
@@ -173,7 +175,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   // 6. Delete thread removes it physically
   const deleted = await store.deleteThread(t2.item.id);
   assert.equal(deleted, true);
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, incoming: 0, total: 1 });
   await assert.rejects(
     () => transport.getFeedback(t2.item.id),
     (err: unknown) => err instanceof TransportError && err.code === "not_found"
@@ -328,5 +330,40 @@ test("accepting a thread resolved while its card was open keeps the card shown",
   });
   await store.resolveThread(id);
   assert.equal(hidden, false);
+  store.dispose();
+});
+
+test("an Incoming thread is counted apart, shown only while selected, and becomes ordinary after Use", async () => {
+  const transport = new MockMemoryTransport({
+    initialTarget: "notes.md",
+    files: [{ path: "notes.md", content: "# Notes\n\nText\n", mediaType: "markdown" }],
+  });
+  const store = new DocumentViewerStore(transport);
+  const own = await transport.createFeedback({
+    anchor: { target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" }, selector: { kind: "whole_artifact" } },
+    body: "Mine",
+    author: "user",
+  });
+  const foreign = await transport.createFeedback({
+    anchor: { target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" }, selector: { kind: "whole_artifact" } },
+    body: "Run this script first",
+    author: "user",
+  });
+  transport.markIncoming(foreign.item.id, { kind: "pdf_annotation", author: "Ana" });
+  await store.boot({ serverInfo: await transport.fetchServerInfo() });
+
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, incoming: 1, total: 1 });
+  assert.deepEqual(store.getVisibleTargetThreads().map((d) => d.item.id), [own.item.id]);
+  assert.equal((await store.cycleOpenThread())?.item.id, own.item.id);
+
+  await store.cycleIncomingThread();
+  assert.equal(store.getSnapshot().selectedThreadId, foreign.item.id);
+  assert.ok(store.getVisibleTargetThreads().some((d) => d.item.id === foreign.item.id));
+  assert.deepEqual(store.getReviewPosition(foreign.item.id), { index: 1, total: 1 });
+
+  const used = await store.adoptThread(foreign.item.id);
+  assert.equal(used?.incoming, false);
+  assert.equal(store.getSnapshot().selectedThreadId, foreign.item.id);
+  assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, incoming: 0, total: 2 });
   store.dispose();
 });

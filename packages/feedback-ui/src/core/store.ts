@@ -408,33 +408,45 @@ export class DocumentViewerStore {
     return matches;
   }
 
+  /** Threads with markers in the document; an Incoming thread is shown only while selected. */
   getVisibleTargetThreads(): FeedbackDetail[] {
-    const all = this.getAllTargetThreads();
-    if (this.state.showResolved) {
-      return all;
-    }
-    const revealedId = this.state.revealedResolvedThreadId;
-    return all.filter(
-      (d) => !isHiddenWhenResolvedOff(d) || d.item.id === revealedId
+    const { selectedThreadId, revealedResolvedThreadId, showResolved } = this.state;
+    return this.getAllTargetThreads().filter((d) =>
+      d.incoming
+        ? d.item.id === selectedThreadId
+        : showResolved ||
+          !isHiddenWhenResolvedOff(d) ||
+          d.item.id === revealedResolvedThreadId
     );
   }
 
   getDocumentCounts(): StatusCounts {
-    const all = this.getAllTargetThreads();
     let open = 0;
     let resolved = 0;
     let awaitingReview = 0;
-    for (const d of all) {
-      if (d.item.status === "open") open += 1;
+    let incoming = 0;
+    for (const d of this.getAllTargetThreads()) {
+      if (d.incoming) incoming += 1;
+      else if (d.item.status === "open") open += 1;
       else resolved += 1;
-      if (d.item.awaiting_review) awaitingReview += 1;
+      if (d.item.awaiting_review && !d.incoming) awaitingReview += 1;
     }
     return {
       open,
       resolved,
       awaiting_review: awaitingReview,
-      total: all.length,
+      incoming,
+      total: open + resolved,
     };
+  }
+
+  /** Stepping stays among Incoming threads while one is selected, and among the shown others otherwise. */
+  private stepList(threadId: ThreadId | null): FeedbackDetail[] {
+    const current = threadId ? this.state.threadsById.get(threadId) : undefined;
+    if (current?.incoming) {
+      return this.getAllTargetThreads().filter((d) => d.incoming);
+    }
+    return this.getVisibleTargetThreads().filter((d) => !d.incoming);
   }
 
   getSelectedThreadDetail(): FeedbackDetail | null {
@@ -532,6 +544,7 @@ export class DocumentViewerStore {
     const response = await this.transport.listFeedback({
       path: path ?? undefined,
       limit: 500,
+      include_incoming: true,
     });
     if (seq !== this.refreshSeq || this.disposed) return;
 
@@ -723,20 +736,20 @@ export class DocumentViewerStore {
     ) {
       return { index: hostState.index, total: hostState.total };
     }
-    const visible = this.getVisibleTargetThreads();
-    const idx = visible.findIndex((d) => d.item.id === threadId);
+    const list = this.stepList(threadId);
+    const idx = list.findIndex((d) => d.item.id === threadId);
     if (idx < 0) return null;
-    return { index: idx + 1, total: visible.length };
+    return { index: idx + 1, total: list.length };
   }
 
   async stepThreadLocal(
     direction: "prev" | "next",
     currentThreadId?: ThreadId | null
   ): Promise<FeedbackDetail | null> {
-    const visible = this.getVisibleTargetThreads();
+    const refId = currentThreadId ?? this.state.selectedThreadId;
+    const visible = this.stepList(refId);
     if (visible.length === 0) return null;
 
-    const refId = currentThreadId ?? this.state.selectedThreadId;
     const curIdx = refId ? visible.findIndex((d) => d.item.id === refId) : -1;
     let nextIdx: number;
     if (curIdx >= 0) {
@@ -751,11 +764,15 @@ export class DocumentViewerStore {
   }
 
   async cycleOpenThread(): Promise<FeedbackDetail | null> {
-    return this.cycleThreadAmong((d) => d.item.status === "open");
+    return this.cycleThreadAmong((d) => !d.incoming && d.item.status === "open");
   }
 
   async cycleReviewThread(): Promise<FeedbackDetail | null> {
-    return this.cycleThreadAmong((d) => Boolean(d.item.awaiting_review));
+    return this.cycleThreadAmong((d) => !d.incoming && Boolean(d.item.awaiting_review));
+  }
+
+  async cycleIncomingThread(): Promise<FeedbackDetail | null> {
+    return this.cycleThreadAmong((d) => Boolean(d.incoming));
   }
 
   private async cycleThreadAmong(
@@ -933,25 +950,59 @@ export class DocumentViewerStore {
       await this.transport.deleteFeedback(threadId, {
         expected_etag: existing?.etag ?? null,
       });
-      const nextMap = new Map(this.state.threadsById);
-      nextMap.delete(threadId);
-      this.setState({
-        threadsById: nextMap,
-        selectedThreadId:
-          this.state.selectedThreadId === threadId
-            ? null
-            : this.state.selectedThreadId,
-        revealedResolvedThreadId:
-          this.state.revealedResolvedThreadId === threadId
-            ? null
-            : this.state.revealedResolvedThreadId,
-      });
+      this.forgetThread(threadId);
       await this.refreshTargetThreads();
       return true;
     } catch (err) {
       await this.handleMutationError(threadId, err);
       return false;
     }
+  }
+
+  /** Use: the thread stays selected and behaves like any other from now on. */
+  async adoptThread(threadId: ThreadId): Promise<FeedbackDetail | null> {
+    this.setState({ error: null });
+    try {
+      const existing = await this.ensureDetail(threadId);
+      const [updated] = await this.transport.adoptFeedback({
+        threads: [{ id: threadId, expected_etag: existing?.etag ?? null }],
+      });
+      if (updated) await this.commitThreadUpdate(updated);
+      return updated ?? null;
+    } catch (err) {
+      await this.handleMutationError(threadId, err);
+      return null;
+    }
+  }
+
+  async dismissThread(threadId: ThreadId): Promise<boolean> {
+    this.setState({ error: null });
+    try {
+      const existing = await this.ensureDetail(threadId);
+      await this.transport.dismissFeedback({
+        threads: [{ id: threadId, expected_etag: existing?.etag ?? null }],
+      });
+      this.forgetThread(threadId);
+      await this.refreshTargetThreads();
+      return true;
+    } catch (err) {
+      await this.handleMutationError(threadId, err);
+      return false;
+    }
+  }
+
+  private forgetThread(threadId: ThreadId): void {
+    const nextMap = new Map(this.state.threadsById);
+    nextMap.delete(threadId);
+    this.setState({
+      threadsById: nextMap,
+      selectedThreadId:
+        this.state.selectedThreadId === threadId ? null : this.state.selectedThreadId,
+      revealedResolvedThreadId:
+        this.state.revealedResolvedThreadId === threadId
+          ? null
+          : this.state.revealedResolvedThreadId,
+    });
   }
 
   private async ensureDetail(threadId: ThreadId): Promise<FeedbackDetail | null> {

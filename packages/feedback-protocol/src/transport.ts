@@ -8,6 +8,7 @@ import type {
   FeedbackDetail,
   GitDiffFileSummary,
   HostEvent,
+  IncomingDecisionRequest,
   ListFeedbackQuery,
   ListFeedbackResponse,
   ReopenFeedbackRequest,
@@ -134,6 +135,10 @@ export interface FeedbackTransport {
     input?: DeleteFeedbackRequest
   ): Promise<void>;
   refreshFeedback?(input?: RefreshFeedbackInput): Promise<void>;
+  /** Use: Incoming threads stop being Incoming and keep their origin. */
+  adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]>;
+  /** Dismiss: deletes Incoming threads for good. */
+  dismissFeedback(input: IncomingDecisionRequest): Promise<void>;
 
   // Live host synchronization
   subscribe(listener: (event: HostEvent) => void): Unsubscribe;

@@ -266,6 +266,11 @@ body,
   color: var(--af-status-review);
 }
 
+.af-strip-incoming-btn {
+  background: color-mix(in srgb, var(--af-text-muted) 14%, transparent);
+  color: var(--af-text-muted);
+}
+
 .af-strip-resolved-btn {
   display: inline-flex;
   align-items: center;
@@ -755,6 +760,22 @@ body,
   border-left: 3px solid var(--af-status-resolved);
 }
 
+.af-inline-card-incoming {
+  border-left: 3px dotted var(--af-text-muted);
+}
+
+.af-origin-note {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--af-text-muted);
+}
+
+.af-origin-tag {
+  font-size: 11px;
+  color: var(--af-text-muted);
+  white-space: nowrap;
+}
+
 .af-inline-thread-header {
   display: flex;
   align-items: center;
@@ -1153,6 +1174,10 @@ body,
   border-left: 3px dashed var(--af-status-review);
 }
 
+.af-md-block-incoming {
+  border-left: 3px dotted var(--af-text-muted);
+}
+
 .af-md-block-selected {
   box-shadow: 0 0 0 2px var(--af-accent-soft);
 }
@@ -1415,6 +1440,12 @@ body,
   box-shadow: inset 0 0 0 1.5px var(--af-status-review), 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 
+.af-spatial-tag.af-spatial-incoming {
+  color: var(--af-text-muted);
+  background: var(--af-bg);
+  box-shadow: inset 0 0 0 1.5px var(--af-text-muted), 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
 .af-spatial-tag.is-selected {
   color: #ffffff;
   background: var(--af-accent);
@@ -1456,6 +1487,12 @@ body,
   fill: color-mix(in srgb, var(--af-status-review) 10%, transparent);
   stroke: var(--af-status-review);
   stroke-dasharray: 6 3;
+}
+
+.af-spatial-box.af-spatial-incoming {
+  fill: none;
+  stroke: var(--af-text-muted);
+  stroke-dasharray: 2 3;
 }
 
 .af-spatial-box.af-spatial-draft,
@@ -1503,6 +1540,17 @@ body,
 
 .af-spatial-review .af-spatial-pin-dot {
   fill: var(--af-status-review);
+}
+
+.af-spatial-incoming .af-spatial-pin-halo {
+  fill: none;
+  stroke: var(--af-text-muted);
+  stroke-dasharray: 0.004 0.004;
+  stroke-width: 0.002;
+}
+
+.af-spatial-incoming .af-spatial-pin-dot {
+  fill: var(--af-text-muted);
 }
 
 .af-spatial-pin-group.is-selected .af-spatial-pin-dot,
@@ -1634,6 +1682,14 @@ body,
   stroke: var(--af-status-review);
   stroke-width: 1px;
   stroke-dasharray: 4 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.af-pdf-text-highlight.af-spatial-incoming {
+  fill: none;
+  stroke: var(--af-text-muted);
+  stroke-width: 1px;
+  stroke-dasharray: 2 2;
   vector-effect: non-scaling-stroke;
 }
 

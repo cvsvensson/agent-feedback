@@ -10,6 +10,7 @@ import type {
   FeedbackSummary,
   GitDiffFileSummary,
   HostEvent,
+  IncomingDecisionRequest,
   ListFeedbackQuery,
   ListFeedbackResponse,
   MediaType,
@@ -20,6 +21,7 @@ import type {
   Sha256Hex,
   StatusCounts,
   ThreadId,
+  ThreadOrigin,
   WorkspaceFileEntry,
 } from "@agent-feedback/protocol";
 import type {
@@ -225,6 +227,8 @@ export class MockMemoryTransport implements FeedbackTransport {
     { bytes: Uint8Array; ref: BlobRef }
   >();
   private readonly items = new Map<ThreadId, FeedbackItem>();
+  private readonly origins = new Map<ThreadId, ThreadOrigin>();
+  private readonly incomingIds = new Set<ThreadId>();
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private idSeq = 1;
   private clockMs = Date.parse("2026-11-30T08:00:00.000Z");
@@ -386,12 +390,21 @@ export class MockMemoryTransport implements FeedbackTransport {
     return { status: { kind: "exact" }, confidence: "deterministic" };
   }
 
+  /** Makes a thread Incoming with the given origin, as if it arrived from outside. */
+  markIncoming(id: ThreadId, origin: ThreadOrigin): void {
+    this.findItemOrThrow(id);
+    this.origins.set(id, origin);
+    this.incomingIds.add(id);
+  }
+
   private toDetail(item: FeedbackItem): FeedbackDetail {
     const clone = structuredClone(item);
     return {
       item: clone,
       etag: this.computeEtag(clone),
       resolution: this.resolveAnchor(clone),
+      origin: this.origins.get(item.id) ?? { kind: "local" },
+      incoming: this.incomingIds.has(item.id),
     };
   }
 
@@ -451,6 +464,8 @@ export class MockMemoryTransport implements FeedbackTransport {
       created_at: item.created_at,
       updated_at: item.updated_at,
       drift_status: resolution.status,
+      origin: this.origins.get(item.id) ?? { kind: "local" },
+      incoming: this.incomingIds.has(item.id),
     };
   }
 
@@ -676,14 +691,16 @@ export class MockMemoryTransport implements FeedbackTransport {
       });
     }
 
+    const trusted = pathScoped.filter((i) => !this.incomingIds.has(i.id));
     const counts: StatusCounts = {
-      open: pathScoped.filter((i) => i.status === "open").length,
-      resolved: pathScoped.filter((i) => i.status === "resolved").length,
-      awaiting_review: pathScoped.filter((i) => i.awaiting_review).length,
-      total: pathScoped.length,
+      open: trusted.filter((i) => i.status === "open").length,
+      resolved: trusted.filter((i) => i.status === "resolved").length,
+      awaiting_review: trusted.filter((i) => i.awaiting_review).length,
+      incoming: pathScoped.length - trusted.length,
+      total: trusted.length,
     };
 
-    let filtered = pathScoped;
+    let filtered = query?.include_incoming ? pathScoped : trusted;
     if (query?.status && query.status.length > 0) {
       const set = new Set(query.status);
       filtered = filtered.filter((i) => set.has(i.status));
@@ -886,6 +903,28 @@ export class MockMemoryTransport implements FeedbackTransport {
 
   async refreshFeedback(_input?: RefreshFeedbackInput): Promise<void> {
     this.emitEvent({ event: "store.updated", action: "refreshed" });
+  }
+
+  async adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]> {
+    return input.threads.map((ref) => {
+      const item = this.findItemOrThrow(ref.id);
+      this.assertEtag(item, ref.expected_etag);
+      this.incomingIds.delete(item.id);
+      const detail = this.toDetail(item);
+      this.emitEvent({
+        event: "store.updated",
+        thread_id: item.id,
+        etag: detail.etag,
+        action: "adopted",
+      });
+      return detail;
+    });
+  }
+
+  async dismissFeedback(input: IncomingDecisionRequest): Promise<void> {
+    for (const ref of input.threads) {
+      await this.deleteFeedback(ref.id, { expected_etag: ref.expected_etag });
+    }
   }
 
   subscribe(listener: (event: HostEvent) => void): Unsubscribe {
