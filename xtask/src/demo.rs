@@ -146,6 +146,8 @@ fn annotated_pdf(sample_pdf: &[u8]) -> Result<Vec<u8>> {
         "Type" => "Annot",
         "Subtype" => "Highlight",
         "Rect" => vec![72.into(), 676.into(), 212.into(), 696.into()],
+        // Without a colour, viewers paint the highlight black over the text.
+        "C" => vec![1.0.into(), 0.9.into(), 0.3.into()],
         "QuadPoints" => vec![
             72.into(), 696.into(), 212.into(), 696.into(),
             72.into(), 676.into(), 212.into(), 676.into(),
