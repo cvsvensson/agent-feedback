@@ -1,24 +1,34 @@
 import * as vscode from "vscode";
 import type {
-  FeedbackSummary,
+  FeedbackDetail,
   HostEvent,
-  ListFeedbackResponse,
   StatusCounts,
+  ThreadId,
 } from "@agent-feedback/protocol";
 import { FeedbackCommentsManager, type ThreadActionTarget } from "./comments";
 import {
-  buildSendOpenFeedbackPrompt,
   resolveChatOpenCandidates,
+  resolveThreadReviewPosition,
+  stepReviewThread,
 } from "./feedback-view-model";
+import {
+  formatMultiWorkspaceOpenPromptForAgent,
+  formatThreadPromptForAgent,
+  type WorkspacePromptSectionInput,
+} from "./prompt-format";
 import { StdioRpcClient } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {
   FeedbackTreeDataProvider,
   type FeedbackTreeThreadNode,
   openFeedbackThreadNode,
+  revealFeedbackThread,
 } from "./tree-view";
-import { formatOpenFeedbackForAgent, parseGitUriQuery } from "./uri-anchor";
-import { registerWebviewEditors } from "./webview-editors";
+import { parseGitUriQuery } from "./uri-anchor";
+import {
+  registerWebviewEditors,
+  type WebviewEditorsController,
+} from "./webview-editors";
 
 function getConfiguredBinaryPath(): string {
   return (
@@ -42,6 +52,25 @@ function getWorkspaceFolderForUri(
   return vscode.workspace.getWorkspaceFolder(uri);
 }
 
+function getActiveResourceUri(): vscode.Uri | undefined {
+  if (vscode.window.activeTextEditor?.document.uri) {
+    return vscode.window.activeTextEditor.document.uri;
+  }
+  const activeTab = vscode.window.tabGroups.activeTabGroup?.activeTab;
+  if (!activeTab) return undefined;
+  const input = activeTab.input;
+  if (input instanceof vscode.TabInputText) {
+    return input.uri;
+  }
+  if (input instanceof vscode.TabInputCustom) {
+    return input.uri;
+  }
+  if (input instanceof vscode.TabInputTextDiff) {
+    return input.modified;
+  }
+  return undefined;
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("AgentFeedback");
   const sessions = new Map<string, WorkspaceSession>();
@@ -49,7 +78,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.StatusBarAlignment.Right,
     100
   );
-  statusBar.command = "agentFeedback.sendOpenToAgent";
+  statusBar.command = "agentFeedback.threadsView.focus";
   context.subscriptions.push(output, statusBar);
 
   const log = (line: string): void => {
@@ -58,6 +87,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const updateStatusBar = (): void => {
     if (sessions.size === 0) {
+      void vscode.commands.executeCommand(
+        "setContext",
+        "agentFeedback.hasComments",
+        false
+      );
       statusBar.hide();
       return;
     }
@@ -73,19 +107,30 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }
 
+    void vscode.commands.executeCommand(
+      "setContext",
+      "agentFeedback.hasComments",
+      open + resolved > 0
+    );
+
     if (missingBinary) {
       statusBar.text = "$(warning) AgentFeedback";
+      statusBar.command = "agentFeedback.threadsView.focus";
       statusBar.tooltip =
         "agent-feedback binary not found. Set agentFeedback.binaryPath or install agent-feedback on PATH.";
       statusBar.show();
       return;
     }
 
-    statusBar.text =
-      open > 0
-        ? `$(send) Send ${open} Feedback${open === 1 ? "" : "s"} to Agent`
-        : "$(comment) 0 Open Feedback";
-    statusBar.tooltip = `AgentFeedback: ${open} open, ${resolved} resolved thread(s). Click to send open feedback to AI agent.`;
+    if (open > 0) {
+      statusBar.text = `$(clippy) Copy ${open} open`;
+      statusBar.command = "agentFeedback.copyOpenForAgent";
+      statusBar.tooltip = `AgentFeedback: ${open} open, ${resolved} resolved thread(s). Click to copy open feedback instructions for Antigravity or Claude Code.`;
+    } else {
+      statusBar.text = "$(comment) 0 open";
+      statusBar.command = "agentFeedback.threadsView.focus";
+      statusBar.tooltip = `AgentFeedback: 0 open, ${resolved} resolved thread(s). Click to open Feedback sidebar.`;
+    }
     statusBar.show();
   };
 
@@ -103,14 +148,18 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   let treeProvider: FeedbackTreeDataProvider | null = null;
+  let webviewEditors: WebviewEditorsController | null = null;
+
   const commentsManager = new FeedbackCommentsManager({
     resolveSessionForUri,
     onCountsUpdated: updateStatusBar,
     onThreadsUpdated: () => {
       treeProvider?.refresh();
+      webviewEditors?.syncReviewStates();
     },
     onLog: log,
   });
+
   treeProvider = new FeedbackTreeDataProvider(() =>
     commentsManager.getAllThreads()
   );
@@ -121,11 +170,153 @@ export function activate(context: vscode.ExtensionContext): void {
   treeProvider.attachTreeView(treeView);
   context.subscriptions.push(commentsManager, treeProvider, treeView);
 
-  const webviewEditors = registerWebviewEditors(context, {
+  const stepWorkspaceComment = async (
+    direction: "prev" | "next",
+    explicitCurrent?:
+      | vscode.CommentThread
+      | ThreadActionTarget
+      | { currentThreadId?: ThreadId }
+  ): Promise<void> => {
+    if (!webviewEditors) {
+      return;
+    }
+
+    let currentThreadId: ThreadId | null = null;
+    if (explicitCurrent) {
+      if ("currentThreadId" in explicitCurrent) {
+        currentThreadId = explicitCurrent.currentThreadId ?? null;
+      } else {
+        currentThreadId =
+          commentsManager.resolveActionTarget(
+            explicitCurrent as vscode.CommentThread | ThreadActionTarget
+          )?.id ?? null;
+      }
+    }
+
+    if (!currentThreadId) {
+      const activeWebview = webviewEditors.getActiveWebviewThread();
+      if (activeWebview) {
+        currentThreadId = activeWebview.threadId;
+      }
+    }
+
+    if (!currentThreadId) {
+      const inspected = commentsManager.getActiveInspectedThread();
+      if (inspected) {
+        currentThreadId = inspected.detail.item.id;
+      }
+    }
+
+    if (!currentThreadId) {
+      const activeEditor = vscode.window.activeTextEditor;
+      if (activeEditor) {
+        const nearby = commentsManager.findThreadAtPosition(
+          activeEditor.document.uri,
+          activeEditor.selection.active
+        );
+        if (nearby) {
+          currentThreadId = nearby.detail.item.id;
+        }
+      }
+    }
+
+    const step = stepReviewThread(commentsManager.getAllThreads(), {
+      direction,
+      currentThreadId,
+      pinnedThreadIds: commentsManager.getPinnedReviewThreadIds(),
+    });
+
+    if (!step.target) {
+      void vscode.window.showInformationMessage(
+        "No AgentFeedback comments to step through."
+      );
+      return;
+    }
+
+    commentsManager.setPinnedReviewThreadIds(step.pinnedThreadIds);
+    await revealFeedbackThread(step.target.session, step.target.detail, {
+      commentsManager,
+      webviewEditors,
+      onLog: log,
+      reviewPosition: { index: step.index, total: step.total },
+    });
+  };
+
+  webviewEditors = registerWebviewEditors(context, {
     extensionPath: context.extensionPath,
     resolveSessionForUri,
+    getThreadDetail: (session, threadId) =>
+      commentsManager.getThreadDetail(session, threadId),
+    getReviewPosition: (_session, threadId) => {
+      const pos = resolveThreadReviewPosition(
+        commentsManager.getAllThreads(),
+        threadId,
+        commentsManager.getPinnedReviewThreadIds()
+      );
+      return { index: pos.index, total: pos.total };
+    },
+    onStepThread: async (_session, direction, currentThreadId) => {
+      await stepWorkspaceComment(direction, { currentThreadId });
+    },
+    onWebviewThreadFocused: (session, threadId) => {
+      commentsManager.setActiveInspectedThread(session, threadId, {
+        collapsePreviousResolved: true,
+        expandCurrent: false,
+      });
+    },
     onLog: log,
   });
+
+  const copySingleThreadPrompt = async (
+    session: WorkspaceSession,
+    detail: FeedbackDetail,
+    noticeMessage: string
+  ): Promise<void> => {
+    const prompt = formatThreadPromptForAgent(detail, {
+      workspaceName: session.workspaceName,
+      workspaceRoot: session.workspaceRoot,
+      binaryPath: session.rpc.getResolvedBinaryPath(),
+    });
+    await vscode.env.clipboard.writeText(prompt);
+    vscode.window.setStatusBarMessage(noticeMessage, 2500);
+    void vscode.window.showInformationMessage(noticeMessage);
+  };
+
+  const getTargetSessions = (): WorkspaceSession[] => {
+    const activeUri = getActiveResourceUri();
+    const activeSession = activeUri ? resolveSessionForUri(activeUri) : undefined;
+    return activeSession ? [activeSession] : [...sessions.values()];
+  };
+
+  const collectOpenSections = async (
+    targetSessions: readonly WorkspaceSession[]
+  ): Promise<{ sections: WorkspacePromptSectionInput[]; totalOpen: number }> => {
+    const sections: WorkspacePromptSectionInput[] = [];
+    let totalOpen = 0;
+
+    for (const session of targetSessions) {
+      try {
+        const details = await commentsManager.fetchOpenDetails(session);
+        if (details.length > 0) {
+          totalOpen += details.length;
+          sections.push({
+            workspaceName: session.workspaceName,
+            workspaceRoot: session.workspaceRoot,
+            binaryPath: session.rpc.getResolvedBinaryPath(),
+            details,
+          });
+        }
+      } catch (err) {
+        log(
+          `[${session.workspaceName}] Failed to fetch open feedback: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
+
+    return { sections, totalOpen };
+  };
 
   const startSessionForFolder = (folder: vscode.WorkspaceFolder): void => {
     const key = folder.uri.fsPath;
@@ -219,6 +410,20 @@ export function activate(context: vscode.ExtensionContext): void {
       (reply: vscode.CommentReply) => commentsManager.submitComment(reply)
     ),
     vscode.commands.registerCommand(
+      "agentFeedback.submitAndCopyComment",
+      async (reply: vscode.CommentReply) => {
+        const saved = await commentsManager.submitComment(reply);
+        if (!saved) {
+          return;
+        }
+        await copySingleThreadPrompt(
+          saved.session,
+          saved.detail,
+          "Saved & copied — paste into Antigravity or Claude Code"
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
       "agentFeedback.cancelComment",
       (arg: vscode.CommentReply | vscode.CommentThread) =>
         commentsManager.cancelComment(arg)
@@ -239,9 +444,68 @@ export function activate(context: vscode.ExtensionContext): void {
         commentsManager.deleteThread(target)
     ),
     vscode.commands.registerCommand(
+      "agentFeedback.copyThreadInstructions",
+      async (target?: vscode.CommentThread | ThreadActionTarget) => {
+        const resolved = commentsManager.resolveActionTarget(target);
+        if (!resolved) {
+          const active = commentsManager.getActiveInspectedThread();
+          if (!active) {
+            void vscode.window.showInformationMessage(
+              "Select a feedback comment to copy instructions."
+            );
+            return;
+          }
+          const detail =
+            (await commentsManager.getThreadDetail(
+              active.session,
+              active.detail.item.id
+            )) ?? active.detail;
+          await copySingleThreadPrompt(
+            active.session,
+            detail,
+            "Copied comment instructions — paste into Antigravity or Claude Code"
+          );
+          return;
+        }
+
+        const detail =
+          (await commentsManager.getThreadDetail(resolved.session, resolved.id)) ??
+          (target && "detail" in target ? target.detail : null);
+        if (!detail) {
+          void vscode.window.showWarningMessage(
+            "Could not load feedback comment details."
+          );
+          return;
+        }
+        await copySingleThreadPrompt(
+          resolved.session,
+          detail,
+          "Copied comment instructions — paste into Antigravity or Claude Code"
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.prevThread",
+      async (target?: vscode.CommentThread | ThreadActionTarget) => {
+        await stepWorkspaceComment("prev", target);
+      }
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.nextThread",
+      async (target?: vscode.CommentThread | ThreadActionTarget) => {
+        await stepWorkspaceComment("next", target);
+      }
+    ),
+    vscode.commands.registerCommand(
       "agentFeedback.openThread",
-      (node: FeedbackTreeThreadNode | undefined) =>
-        openFeedbackThreadNode(node, webviewEditors, log)
+      (node: FeedbackTreeThreadNode | undefined) => {
+        if (!webviewEditors) return;
+        return openFeedbackThreadNode(node, {
+          commentsManager,
+          webviewEditors,
+          onLog: log,
+        });
+      }
     ),
     vscode.commands.registerCommand("agentFeedback.refresh", async () => {
       if (sessions.size === 0) {
@@ -261,14 +525,36 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     }),
     vscode.commands.registerCommand(
+      "agentFeedback.copyOpenForAgent",
+      async () => {
+        const targetSessions = getTargetSessions();
+        if (targetSessions.length === 0) {
+          void vscode.window.showInformationMessage(
+            "Open a workspace folder to copy open AgentFeedback comments."
+          );
+          return;
+        }
+
+        const { sections, totalOpen } =
+          await collectOpenSections(targetSessions);
+        if (totalOpen === 0) {
+          void vscode.window.showInformationMessage(
+            "No open feedback comments to copy."
+          );
+          return;
+        }
+
+        const prompt = formatMultiWorkspaceOpenPromptForAgent(sections);
+        await vscode.env.clipboard.writeText(prompt);
+        const notice = `Copied ${totalOpen} open comment(s) — paste into Antigravity or Claude Code`;
+        vscode.window.setStatusBarMessage(notice, 2500);
+        void vscode.window.showInformationMessage(notice);
+      }
+    ),
+    vscode.commands.registerCommand(
       "agentFeedback.sendOpenToAgent",
       async () => {
-        const activeUri = vscode.window.activeTextEditor?.document.uri;
-        const targetSessions =
-          activeUri && resolveSessionForUri(activeUri)
-            ? [resolveSessionForUri(activeUri)!]
-            : [...sessions.values()];
-
+        const targetSessions = getTargetSessions();
         if (targetSessions.length === 0) {
           void vscode.window.showInformationMessage(
             "Open a workspace folder to send AgentFeedback comments."
@@ -276,34 +562,16 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
 
-        const openItems: FeedbackSummary[] = [];
-        for (const session of targetSessions) {
-          try {
-            const resp = await session.rpc.request<ListFeedbackResponse>(
-              "feedback.list",
-              { status: ["open"], limit: 200 }
-            );
-            openItems.push(...resp.items);
-          } catch (err) {
-            log(
-              `[${session.workspaceName}] Failed to list open feedback: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
-          }
-        }
-
-        if (openItems.length === 0) {
+        const { sections, totalOpen } =
+          await collectOpenSections(targetSessions);
+        if (totalOpen === 0) {
           void vscode.window.showInformationMessage(
             "No open feedback comments to send."
           );
           return;
         }
 
-        const prompt = buildSendOpenFeedbackPrompt(
-          openItems,
-          commentsManager.getDetailsMap()
-        );
+        const prompt = formatMultiWorkspaceOpenPromptForAgent(sections);
         await vscode.env.clipboard.writeText(prompt);
 
         const availableCommands = await vscode.commands.getCommands(true);
@@ -345,60 +613,7 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showInformationMessage(
           chatDispatched
             ? "Feedback prompt sent (also copied to clipboard — Ctrl+V if needed)"
-            : "Feedback prompt copied to clipboard — Ctrl+V in your AI chat to send"
-        );
-      }
-    ),
-    vscode.commands.registerCommand(
-      "agentFeedback.copyOpenForAgent",
-      async () => {
-        const activeUri = vscode.window.activeTextEditor?.document.uri;
-        const targetSessions =
-          activeUri && resolveSessionForUri(activeUri)
-            ? [resolveSessionForUri(activeUri)!]
-            : [...sessions.values()];
-
-        if (targetSessions.length === 0) {
-          void vscode.window.showInformationMessage(
-            "Open a workspace folder to copy open AgentFeedback threads."
-          );
-          return;
-        }
-
-        const sections: string[] = [];
-        let totalOpen = 0;
-
-        for (const session of targetSessions) {
-          try {
-            const resp = await session.rpc.request<ListFeedbackResponse>(
-              "feedback.list",
-              { status: ["open"], limit: 200 }
-            );
-            if (resp.items.length > 0) {
-              totalOpen += resp.items.length;
-              sections.push(
-                formatOpenFeedbackForAgent(session.workspaceName, resp.items)
-              );
-            }
-          } catch (err) {
-            log(
-              `[${session.workspaceName}] Failed to list open feedback: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
-          }
-        }
-
-        if (totalOpen === 0) {
-          void vscode.window.showInformationMessage(
-            "No open AgentFeedback threads to copy."
-          );
-          return;
-        }
-
-        await vscode.env.clipboard.writeText(sections.join("\n\n---\n\n"));
-        void vscode.window.showInformationMessage(
-          `Copied ${totalOpen} open AgentFeedback thread(s) to clipboard.`
+            : "Feedback prompt copied to clipboard — paste into Antigravity or Claude Code"
         );
       }
     ),

@@ -3,28 +3,29 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import type {
+  CommentMessage,
   FeedbackDetail,
-  FeedbackSummary,
   ThreadId,
 } from "@agent-feedback/protocol";
 import {
   buildFeedbackTreeGroups,
-  buildSendOpenFeedbackPrompt,
   formatCommentPreview,
   formatThreadLocationLabel,
   resolveChatOpenCandidates,
+  resolveThreadReviewPosition,
+  stepReviewThread,
 } from "./feedback-view-model";
 
-function makeDetail(
-  partial: {
-    id: ThreadId;
-    status: "open" | "resolved";
-    createdAt: string;
-    body: string;
-    target: FeedbackDetail["item"]["anchor"]["target"];
-    selector: FeedbackDetail["item"]["anchor"]["selector"];
-  }
-): FeedbackDetail {
+function makeDetail(partial: {
+  id: ThreadId;
+  status: "open" | "resolved";
+  createdAt: string;
+  updatedAt?: string;
+  body: string;
+  comments?: CommentMessage[];
+  target: FeedbackDetail["item"]["anchor"]["target"];
+  selector: FeedbackDetail["item"]["anchor"]["selector"];
+}): FeedbackDetail {
   return {
     etag: "a".repeat(64),
     resolution: null,
@@ -38,8 +39,8 @@ function makeDetail(
       },
       source_hints: [],
       created_at: partial.createdAt,
-      updated_at: partial.createdAt,
-      comments: [
+      updated_at: partial.updatedAt ?? partial.createdAt,
+      comments: partial.comments ?? [
         {
           id: "99999999-0000-4000-8000-000000000001",
           author: "user",
@@ -143,7 +144,7 @@ test("formatThreadLocationLabel formats code, markdown, diff, PDF, and image anc
   assert.equal(formatThreadLocationLabel(diffOldDetail), "lib.rs:-12-14");
 });
 
-test("buildFeedbackTreeGroups returns empty when none and groups Open (expanded) + Resolved (collapsed)", () => {
+test("buildFeedbackTreeGroups sorts Open asc by created_at and Resolved desc by updated_at", () => {
   assert.deepEqual(buildFeedbackTreeGroups([]), []);
 
   const open1 = makeDetail({
@@ -171,12 +172,32 @@ test("buildFeedbackTreeGroups returns empty when none and groups Open (expanded)
       viewport: { width: 612, height: 792, rotation_deg: 0 },
     },
   });
-  const resolved1 = makeDetail({
+
+  const resolvedOldest = makeDetail({
     id: "00000003-0000-4000-8000-000000000003",
     status: "resolved",
-    createdAt: "2026-11-30T10:02:00Z",
-    body: "Done",
+    createdAt: "2026-11-30T09:00:00Z",
+    updatedAt: "2026-11-30T10:02:00Z",
+    body: "Oldest resolved",
     target: { kind: "workspace_file", path: "c.png", media_type: "raster_image" },
+    selector: { kind: "whole_artifact" },
+  });
+  const resolvedMiddle = makeDetail({
+    id: "00000004-0000-4000-8000-000000000004",
+    status: "resolved",
+    createdAt: "2026-11-30T08:00:00Z",
+    updatedAt: "2026-11-30T10:15:00.250Z",
+    body: "Middle resolved",
+    target: { kind: "workspace_file", path: "d.rs", media_type: "text" },
+    selector: { kind: "whole_artifact" },
+  });
+  const resolvedNewest = makeDetail({
+    id: "00000005-0000-4000-8000-000000000005",
+    status: "resolved",
+    createdAt: "2026-11-30T07:00:00Z",
+    updatedAt: "2026-11-30T10:15:01Z",
+    body: "Newest resolved",
+    target: { kind: "workspace_file", path: "e.pdf", media_type: "pdf" },
     selector: { kind: "whole_artifact" },
   });
 
@@ -184,8 +205,10 @@ test("buildFeedbackTreeGroups returns empty when none and groups Open (expanded)
 
   const groups = buildFeedbackTreeGroups([
     { detail: open1 },
-    { detail: resolved1 },
+    { detail: resolvedOldest },
     { detail: open2 },
+    { detail: resolvedMiddle },
+    { detail: resolvedNewest },
   ]);
 
   assert.equal(groups.length, 2);
@@ -196,107 +219,237 @@ test("buildFeedbackTreeGroups returns empty when none and groups Open (expanded)
     [open2.item.id, open1.item.id]
   );
 
-  assert.equal(groups[1]!.label, "Resolved (1)");
+  assert.equal(groups[1]!.label, "Resolved (3)");
   assert.equal(groups[1]!.expandedByDefault, false);
   assert.deepEqual(
     groups[1]!.items.map((i) => i.detail.item.id),
-    [resolved1.item.id]
+    [resolvedNewest.item.id, resolvedMiddle.item.id, resolvedOldest.item.id]
   );
 });
 
-test("buildSendOpenFeedbackPrompt formats concise agent prompt across files", () => {
-  const mdDetail = makeDetail({
-    id: "11111111-0000-4000-8000-000000000001",
+test("formatCommentPreview front-loads '↳ Agent: ' when latest reply is from agent", () => {
+  const withAgentReply = makeDetail({
+    id: "10000001-0000-4000-8000-000000000001",
+    status: "resolved",
+    createdAt: "2026-11-30T10:00:00Z",
+    updatedAt: "2026-11-30T10:05:00Z",
+    body: "Legend overlaps the curve",
+    comments: [
+      {
+        id: "m1",
+        author: "user",
+        body: "The legend overlaps the validation curve near epoch 40",
+        created_at: "2026-11-30T10:00:00Z",
+      },
+      {
+        id: "m2",
+        author: "agent",
+        body: "Moved legend to lower right\nwith extra padding",
+        created_at: "2026-11-30T10:05:00Z",
+      },
+    ],
+    target: { kind: "workspace_file", path: "loss.png", media_type: "raster_image" },
+    selector: { kind: "whole_artifact" },
+  });
+
+  assert.equal(
+    formatCommentPreview(withAgentReply),
+    "↳ Agent: Moved legend to lower right with extra padding"
+  );
+  assert.equal(
+    formatCommentPreview(withAgentReply, 24),
+    "↳ Agent: Moved legend..."
+  );
+
+  const reopenedByUser = makeDetail({
+    id: "10000002-0000-4000-8000-000000000002",
     status: "open",
     createdAt: "2026-11-30T10:00:00Z",
-    body: "Clarify heading",
-    target: {
-      kind: "workspace_file",
-      path: "fixtures/artifacts/sample.md",
-      media_type: "markdown",
-    },
-    selector: {
-      kind: "markdown_block",
-      heading_path: ["Title"],
-      block_kind: "paragraph",
-      block_ordinal: 1,
-      quote: { exact: "text", prefix: "", suffix: "" },
-      source_lines: { start_line: 17, end_line: 17 },
-    },
+    updatedAt: "2026-11-30T10:06:00Z",
+    body: "Axis clipped",
+    comments: [
+      {
+        id: "m1",
+        author: "user",
+        body: "Axis clipped",
+        created_at: "2026-11-30T10:00:00Z",
+      },
+      {
+        id: "m2",
+        author: "agent",
+        body: "Widened xlim",
+        created_at: "2026-11-30T10:04:00Z",
+      },
+      {
+        id: "m3",
+        author: "user",
+        body: "Still clipped on right",
+        created_at: "2026-11-30T10:06:00Z",
+      },
+    ],
+    target: { kind: "workspace_file", path: "paper.pdf", media_type: "pdf" },
+    selector: { kind: "whole_artifact" },
   });
 
-  const pdfDetail = makeDetail({
-    id: "22222222-0000-4000-8000-000000000002",
+  assert.equal(formatCommentPreview(reopenedByUser), "Still clipped on right");
+});
+
+test("stepReviewThread steps and wraps across mixed open/resolved & multi-file threads", () => {
+  assert.deepEqual(
+    stepReviewThread([], { direction: "next" }),
+    { target: null, index: 0, total: 0, list: [], pinnedThreadIds: null }
+  );
+
+  const openCode = makeDetail({
+    id: "00000001-0000-4000-8000-000000000001",
+    status: "open",
+    createdAt: "2026-11-30T10:00:00Z",
+    body: "Open 1",
+    target: { kind: "workspace_file", path: "src/main.rs", media_type: "text" },
+    selector: {
+      kind: "text_range",
+      lines: { start_line: 10, end_line: 10 },
+      quote: { exact: "x", prefix: "", suffix: "" },
+    },
+  });
+  const openMd = makeDetail({
+    id: "00000002-0000-4000-8000-000000000002",
     status: "open",
     createdAt: "2026-11-30T10:01:00Z",
-    body: "Fix overlapping legend",
-    target: {
-      kind: "workspace_file",
-      path: "fixtures/artifacts/sample.pdf",
-      media_type: "pdf",
-    },
-    selector: {
-      kind: "spatial_region",
-      page: 1,
-      geometry: { kind: "point", x: 0.4, y: 0.5 },
-      viewport: { width: 612, height: 792, rotation_deg: 0 },
-    },
+    body: "Open 2",
+    target: { kind: "workspace_file", path: "README.md", media_type: "markdown" },
+    selector: { kind: "whole_artifact" },
   });
 
-  const summaries: FeedbackSummary[] = [
-    {
-      id: mdDetail.item.id,
-      short_id: "11111111",
-      etag: "a".repeat(64),
-      status: "open",
-      selector_kind: "markdown_block",
-      target_summary: "fixtures/artifacts/sample.md",
-      target_path: "fixtures/artifacts/sample.md",
-      best_source_hint: null,
-      quote_excerpt: "text",
-      has_snapshot: false,
-      snapshot_rel_path: null,
-      first_comment: "Clarify heading",
-      last_comment: null,
-      comment_count: 1,
-      created_at: "2026-11-30T10:00:00Z",
-      updated_at: "2026-11-30T10:00:00Z",
-      drift_status: null,
+  const resImg = makeDetail({
+    id: "00000003-0000-4000-8000-000000000003",
+    status: "resolved",
+    createdAt: "2026-11-30T09:00:00Z",
+    updatedAt: "2026-11-30T10:40:00Z",
+    body: "Resolved 1 (img)",
+    target: { kind: "workspace_file", path: "fig.png", media_type: "raster_image" },
+    selector: { kind: "whole_artifact" },
+  });
+  const resPy = makeDetail({
+    id: "00000004-0000-4000-8000-000000000004",
+    status: "resolved",
+    createdAt: "2026-11-30T09:01:00Z",
+    updatedAt: "2026-11-30T10:30:00Z",
+    body: "Resolved 2 (py)",
+    target: { kind: "workspace_file", path: "model.py", media_type: "text" },
+    selector: {
+      kind: "text_range",
+      lines: { start_line: 42, end_line: 42 },
+      quote: { exact: "y", prefix: "", suffix: "" },
     },
-    {
-      id: pdfDetail.item.id,
-      short_id: "22222222",
-      etag: "b".repeat(64),
-      status: "open",
-      selector_kind: "spatial_region",
-      target_summary: "fixtures/artifacts/sample.pdf",
-      target_path: "fixtures/artifacts/sample.pdf",
-      best_source_hint: null,
-      quote_excerpt: null,
-      has_snapshot: true,
-      snapshot_rel_path: null,
-      first_comment: "Fix overlapping legend",
-      last_comment: null,
-      comment_count: 1,
-      created_at: "2026-11-30T10:01:00Z",
-      updated_at: "2026-11-30T10:01:00Z",
-      drift_status: null,
-    },
+  });
+  const resPdf3 = makeDetail({
+    id: "00000005-0000-4000-8000-000000000005",
+    status: "resolved",
+    createdAt: "2026-11-30T09:02:00Z",
+    updatedAt: "2026-11-30T10:20:00Z",
+    body: "Resolved 3 (pdf p3)",
+    target: { kind: "workspace_file", path: "paper.pdf", media_type: "pdf" },
+    selector: { kind: "whole_artifact" },
+  });
+  const resPdf6 = makeDetail({
+    id: "00000006-0000-4000-8000-000000000006",
+    status: "resolved",
+    createdAt: "2026-11-30T09:03:00Z",
+    updatedAt: "2026-11-30T10:10:00Z",
+    body: "Resolved 4 (pdf p6)",
+    target: { kind: "workspace_file", path: "paper.pdf", media_type: "pdf" },
+    selector: { kind: "whole_artifact" },
+  });
+
+  const mixed = [
+    { detail: openMd },
+    { detail: resPdf6 },
+    { detail: openCode },
+    { detail: resImg },
+    { detail: resPdf3 },
+    { detail: resPy },
   ];
 
-  const detailsMap = new Map<ThreadId, FeedbackDetail>([
-    [mdDetail.item.id, mdDetail],
-    [pdfDetail.item.id, pdfDetail],
-  ]);
+  // 1. Fresh start with open threads present picks first/last open thread
+  const startNext = stepReviewThread(mixed, { direction: "next" });
+  assert.equal(startNext.target?.detail.item.id, openCode.item.id);
+  assert.equal(startNext.index, 1);
+  assert.equal(startNext.total, 2);
 
-  const prompt = buildSendOpenFeedbackPrompt(summaries, detailsMap);
-  assert.ok(
-    prompt.startsWith(
-      "Please address my 2 open feedback comment(s) in this workspace (inspect full details/crops via agent-feedback list/get and mark each resolved via agent-feedback resolve <id> --reply \"...\" when fixed):"
-    )
+  const startPrev = stepReviewThread(mixed, { direction: "prev" });
+  assert.equal(startPrev.target?.detail.item.id, openMd.item.id);
+  assert.equal(startPrev.index, 2);
+  assert.equal(startPrev.total, 2);
+
+  // 2. Wrap within open threads
+  const openWrap = stepReviewThread(mixed, {
+    direction: "next",
+    currentThreadId: openMd.item.id,
+  });
+  assert.equal(openWrap.target?.detail.item.id, openCode.item.id);
+  assert.equal(openWrap.index, 1);
+  assert.equal(openWrap.total, 2);
+
+  // 3. Stepping across 4 resolved comments in order (1/4 -> 2/4 -> 3/4 -> 4/4 -> 1/4)
+  const r1 = resolveThreadReviewPosition(mixed, resImg.item.id);
+  assert.equal(r1.index, 1);
+  assert.equal(r1.total, 4);
+
+  const step2 = stepReviewThread(mixed, {
+    direction: "next",
+    currentThreadId: resImg.item.id,
+  });
+  assert.equal(step2.target?.detail.item.id, resPy.item.id);
+  assert.equal(step2.index, 2);
+  assert.equal(step2.total, 4);
+
+  const step3 = stepReviewThread(mixed, {
+    direction: "next",
+    currentThreadId: resPy.item.id,
+    pinnedThreadIds: step2.pinnedThreadIds,
+  });
+  assert.equal(step3.target?.detail.item.id, resPdf3.item.id);
+  assert.equal(step3.index, 3);
+  assert.equal(step3.total, 4);
+
+  // Simulate user reopening comment 3/4 mid-walkthrough!
+  const reopenedResPdf3: FeedbackDetail = {
+    ...resPdf3,
+    item: { ...resPdf3.item, status: "open" },
+  };
+  const mixedAfterReopen = mixed.map((m) =>
+    m.detail.item.id === resPdf3.item.id ? { detail: reopenedResPdf3 } : m
   );
-  assert.match(prompt, /- \[11111111\] fixtures\/artifacts\/sample\.md:17 — Clarify heading/);
-  assert.match(prompt, /- \[22222222\] fixtures\/artifacts\/sample\.pdf \(p\.1\) — Fix overlapping legend/);
+  const step4 = stepReviewThread(mixedAfterReopen, {
+    direction: "next",
+    currentThreadId: resPdf3.item.id,
+    pinnedThreadIds: step3.pinnedThreadIds,
+  });
+  assert.equal(step4.target?.detail.item.id, resPdf6.item.id);
+  assert.equal(step4.index, 4);
+  assert.equal(step4.total, 4);
+
+  // Wrap prev from 1/4 -> 4/4
+  const wrapPrev = stepReviewThread(mixed, {
+    direction: "prev",
+    currentThreadId: resImg.item.id,
+  });
+  assert.equal(wrapPrev.target?.detail.item.id, resPdf6.item.id);
+  assert.equal(wrapPrev.index, 4);
+  assert.equal(wrapPrev.total, 4);
+
+  // 4. Fresh start when 0 open threads starts at resolved 1/4
+  const resolvedOnly = [
+    { detail: resPdf6 },
+    { detail: resImg },
+    { detail: resPdf3 },
+    { detail: resPy },
+  ];
+  const resolvedStart = stepReviewThread(resolvedOnly, { direction: "next" });
+  assert.equal(resolvedStart.target?.detail.item.id, resImg.item.id);
+  assert.equal(resolvedStart.index, 1);
+  assert.equal(resolvedStart.total, 4);
 });
 
 test("resolveChatOpenCandidates prioritizes workbench.action.chat.open and IDE chat fallbacks", () => {
@@ -319,7 +472,7 @@ test("resolveChatOpenCandidates prioritizes workbench.action.chat.open and IDE c
   ]);
 });
 
-test("vscode-extension package.json contributes Sidebar view, Send to Agent actions, and optional PDF viewer", () => {
+test("vscode-extension package.json contributes clipboard-first menus, Save & Copy, and stepping buttons/keybindings", () => {
   const pkgPath = path.resolve("package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
     contributes: {
@@ -327,6 +480,7 @@ test("vscode-extension package.json contributes Sidebar view, Send to Agent acti
       views: Record<string, Array<{ id: string; name: string }>>;
       customEditors: Array<{ viewType: string; priority: string }>;
       menus: Record<string, Array<{ command: string; when?: string; group?: string }>>;
+      keybindings: Array<{ command: string; key: string; when?: string }>;
     };
   };
 
@@ -356,11 +510,85 @@ test("vscode-extension package.json contributes Sidebar view, Send to Agent acti
         m.when === "resourceExtname == .pdf"
     )
   );
+
+  // Clipboard-first sidebar header + Open (N) group row; sendOpenToAgent demoted from view/title
   assert.ok(
     pkg.contributes.menus["view/title"]?.some(
       (m) =>
-        m.command === "agentFeedback.sendOpenToAgent" &&
+        m.command === "agentFeedback.copyOpenForAgent" &&
         m.group === "navigation@1"
+    )
+  );
+  assert.ok(
+    !pkg.contributes.menus["view/title"]?.some(
+      (m) => m.command === "agentFeedback.sendOpenToAgent"
+    )
+  );
+  assert.ok(
+    pkg.contributes.menus["view/item/context"]?.some(
+      (m) =>
+        m.command === "agentFeedback.copyOpenForAgent" &&
+        m.when?.includes("groupOpen")
+    )
+  );
+  assert.ok(
+    pkg.contributes.menus["view/item/context"]?.some(
+      (m) =>
+        m.command === "agentFeedback.copyThreadInstructions" &&
+        m.when?.includes("openThread") &&
+        m.when?.includes("resolvedThread")
+    )
+  );
+
+  // Native composer Save & Copy beside Save Comment
+  assert.ok(
+    pkg.contributes.menus["comments/commentThread/context"]?.some(
+      (m) =>
+        m.command === "agentFeedback.submitAndCopyComment" &&
+        m.when === "commentController == agent-feedback" &&
+        m.group === "inline@2"
+    )
+  );
+  assert.ok(
+    pkg.contributes.menus["comments/commentThread/context"]?.some(
+      (m) =>
+        m.command === "agentFeedback.cancelComment" &&
+        m.group === "inline@3"
+    )
+  );
+
+  // Native thread header stepping + copy buttons
+  assert.ok(
+    pkg.contributes.menus["comments/commentThread/title"]?.some(
+      (m) =>
+        m.command === "agentFeedback.prevThread" &&
+        m.when === "commentController == agent-feedback"
+    )
+  );
+  assert.ok(
+    pkg.contributes.menus["comments/commentThread/title"]?.some(
+      (m) =>
+        m.command === "agentFeedback.nextThread" &&
+        m.when === "commentController == agent-feedback"
+    )
+  );
+  assert.ok(
+    pkg.contributes.menus["comments/commentThread/title"]?.some(
+      (m) =>
+        m.command === "agentFeedback.copyThreadInstructions" &&
+        m.when?.includes("commentController == agent-feedback")
+    )
+  );
+
+  // Keybindings alt+[ and alt+]
+  assert.ok(
+    pkg.contributes.keybindings.some(
+      (k) => k.command === "agentFeedback.prevThread" && k.key === "alt+["
+    )
+  );
+  assert.ok(
+    pkg.contributes.keybindings.some(
+      (k) => k.command === "agentFeedback.nextThread" && k.key === "alt+]"
     )
   );
 });

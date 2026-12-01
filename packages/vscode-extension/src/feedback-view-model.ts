@@ -2,7 +2,6 @@ import * as path from "node:path";
 import type {
   FeedbackDetail,
   FeedbackStatus,
-  FeedbackSummary,
   LineSpan,
   ThreadId,
 } from "@agent-feedback/protocol";
@@ -15,6 +14,26 @@ export interface FeedbackTreeGroupData<T extends { detail: FeedbackDetail }> {
   count: number;
   expandedByDefault: boolean;
   items: T[];
+}
+
+export interface ReviewPositionResult<T extends { detail: FeedbackDetail }> {
+  list: T[];
+  index: number;
+  total: number;
+}
+
+export interface StepReviewOptions {
+  direction: "prev" | "next";
+  currentThreadId?: ThreadId | null;
+  pinnedThreadIds?: readonly ThreadId[] | null;
+}
+
+export interface StepReviewResult<T extends { detail: FeedbackDetail }> {
+  target: T | null;
+  index: number;
+  total: number;
+  list: T[];
+  pinnedThreadIds: ThreadId[] | null;
 }
 
 function getTargetRelPath(detail: FeedbackDetail): string {
@@ -33,6 +52,52 @@ function formatLineSuffix(span: LineSpan): string {
   return span.end_line > span.start_line
     ? `${span.start_line}-${span.end_line}`
     : `${span.start_line}`;
+}
+
+function compareIsoTimestampsAsc(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+    return ta - tb;
+  }
+  return a.localeCompare(b);
+}
+
+function compareIsoTimestampsDesc(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+    return tb - ta;
+  }
+  return b.localeCompare(a);
+}
+
+function sortOpenEntries<T extends { detail: FeedbackDetail }>(
+  items: T[]
+): T[] {
+  return items.sort((a, b) => {
+    const cmp = compareIsoTimestampsAsc(
+      a.detail.item.created_at,
+      b.detail.item.created_at
+    );
+    return cmp !== 0
+      ? cmp
+      : a.detail.item.id.localeCompare(b.detail.item.id);
+  });
+}
+
+function sortResolvedEntries<T extends { detail: FeedbackDetail }>(
+  items: T[]
+): T[] {
+  return items.sort((a, b) => {
+    const cmp = compareIsoTimestampsDesc(
+      a.detail.item.updated_at,
+      b.detail.item.updated_at
+    );
+    return cmp !== 0
+      ? cmp
+      : a.detail.item.id.localeCompare(b.detail.item.id);
+  });
 }
 
 /**
@@ -79,13 +144,28 @@ export function formatThreadLocationLabel(
 }
 
 /**
- * Formats the first comment body into a compact single-line preview for tree rows.
+ * Formats a compact single-line preview for tree rows, front-loading `"↳ Agent: "`
+ * when the latest reply is from the agent so narrow `260px` sidebars show it first.
  */
 export function formatCommentPreview(
   detail: FeedbackDetail,
   maxLen = 84
 ): string {
-  const raw = detail.item.comments[0]?.body ?? "";
+  const comments = detail.item.comments;
+  const latest =
+    comments.length > 0 ? comments[comments.length - 1] : undefined;
+
+  if (comments.length > 1 && latest?.author === "agent") {
+    const replyNormalized =
+      latest.body.replace(/\s+/g, " ").trim() || "(empty reply)";
+    const prefixed = `↳ Agent: ${replyNormalized}`;
+    if (prefixed.length <= maxLen) {
+      return prefixed;
+    }
+    return `${prefixed.slice(0, Math.max(1, maxLen - 3))}...`;
+  }
+
+  const raw = latest?.body ?? comments[0]?.body ?? "";
   const normalized = raw.replace(/\s+/g, " ").trim();
   if (!normalized) {
     return "(empty comment)";
@@ -97,7 +177,8 @@ export function formatCommentPreview(
 }
 
 /**
- * Groups threads into `Open (N)` (expanded by default) and `Resolved (M)` (collapsed by default),
+ * Groups threads into `Open (N)` (expanded by default, chronological) and
+ * `Resolved (M)` (collapsed by default, newest `updated_at` first),
  * returning an empty list when no threads exist.
  */
 export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
@@ -118,17 +199,8 @@ export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
     }
   }
 
-  const byCreatedAt = (a: T, b: T): number => {
-    const cmp = a.detail.item.created_at.localeCompare(
-      b.detail.item.created_at
-    );
-    return cmp !== 0
-      ? cmp
-      : a.detail.item.id.localeCompare(b.detail.item.id);
-  };
-
-  openItems.sort(byCreatedAt);
-  resolvedItems.sort(byCreatedAt);
+  sortOpenEntries(openItems);
+  sortResolvedEntries(resolvedItems);
 
   return [
     {
@@ -150,46 +222,134 @@ export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
   ];
 }
 
-function formatSummaryLocation(
-  item: FeedbackSummary,
-  detail: FeedbackDetail | undefined
-): string {
-  if (detail) {
-    return formatThreadLocationLabel(detail, { fullPath: true });
+function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[],
+  currentThreadId?: ThreadId | null,
+  pinnedThreadIds?: readonly ThreadId[] | null
+): { list: T[]; pinnedThreadIds: ThreadId[] | null } {
+  if (entries.length === 0) {
+    return { list: [], pinnedThreadIds: null };
   }
-  const base = item.target_path || item.target_summary;
-  if (item.best_source_hint) {
-    const hintLoc = `${item.best_source_hint.path}:${formatLineSuffix(item.best_source_hint.lines)}`;
-    if (item.best_source_hint.path === item.target_path) {
-      return hintLoc;
+
+  const openItems: T[] = [];
+  const resolvedItems: T[] = [];
+  const byId = new Map<ThreadId, T>();
+
+  for (const entry of entries) {
+    byId.set(entry.detail.item.id, entry);
+    if (entry.detail.item.status === "open") {
+      openItems.push(entry);
+    } else {
+      resolvedItems.push(entry);
     }
-    return `${base} (source: ${hintLoc})`;
   }
-  return base;
+
+  sortOpenEntries(openItems);
+  sortResolvedEntries(resolvedItems);
+
+  if (currentThreadId && byId.has(currentThreadId)) {
+    if (pinnedThreadIds && pinnedThreadIds.includes(currentThreadId)) {
+      const pinnedRecords: T[] = [];
+      for (const id of pinnedThreadIds) {
+        const rec = byId.get(id);
+        if (rec) {
+          pinnedRecords.push(rec);
+        }
+      }
+      if (pinnedRecords.length > 0) {
+        return {
+          list: pinnedRecords,
+          pinnedThreadIds: pinnedRecords.map((r) => r.detail.item.id),
+        };
+      }
+    }
+
+    const current = byId.get(currentThreadId)!;
+    if (current.detail.item.status === "open") {
+      return { list: openItems, pinnedThreadIds: null };
+    }
+    return {
+      list: resolvedItems,
+      pinnedThreadIds: resolvedItems.map((r) => r.detail.item.id),
+    };
+  }
+
+  if (openItems.length > 0) {
+    return { list: openItems, pinnedThreadIds: null };
+  }
+
+  return {
+    list: resolvedItems,
+    pinnedThreadIds: resolvedItems.map((r) => r.detail.item.id),
+  };
 }
 
 /**
- * Builds the concise 1-click prompt sent to the IDE AI chat / clipboard by `agentFeedback.sendOpenToAgent`.
+ * Computes the 1-based `(index, total)` position of a thread inside its active
+ * review list (`Open` threads, `Resolved` threads, or a pinned walkthrough).
  */
-export function buildSendOpenFeedbackPrompt(
-  items: readonly FeedbackSummary[],
-  detailsById?: ReadonlyMap<ThreadId, FeedbackDetail>
-): string {
-  if (items.length === 0) {
-    return "No open feedback comments to send.";
+export function resolveThreadReviewPosition<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[],
+  threadId: ThreadId,
+  pinnedThreadIds?: readonly ThreadId[] | null
+): ReviewPositionResult<T> {
+  const { list } = resolveReviewListForScope(
+    entries,
+    threadId,
+    pinnedThreadIds
+  );
+  const idx = list.findIndex((r) => r.detail.item.id === threadId);
+  return {
+    list,
+    index: idx >= 0 ? idx + 1 : 0,
+    total: list.length,
+  };
+}
+
+/**
+ * Steps workspace-wide to the next or previous review comment across all files
+ * (code, diffs, Markdown, PDFs, and images), wrapping smoothly at boundaries.
+ */
+export function stepReviewThread<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[],
+  options: StepReviewOptions
+): StepReviewResult<T> {
+  const { list, pinnedThreadIds } = resolveReviewListForScope(
+    entries,
+    options.currentThreadId,
+    options.pinnedThreadIds
+  );
+
+  if (list.length === 0) {
+    return {
+      target: null,
+      index: 0,
+      total: 0,
+      list: [],
+      pinnedThreadIds: null,
+    };
   }
 
-  const lines: string[] = [
-    `Please address my ${items.length} open feedback comment(s) in this workspace (inspect full details/crops via agent-feedback list/get and mark each resolved via agent-feedback resolve <id> --reply "..." when fixed):`,
-  ];
+  const currentIdx = options.currentThreadId
+    ? list.findIndex((r) => r.detail.item.id === options.currentThreadId)
+    : -1;
 
-  for (const item of items) {
-    const loc = formatSummaryLocation(item, detailsById?.get(item.id));
-    const comment = item.first_comment.replace(/\s+/g, " ").trim();
-    lines.push(`- [${item.short_id}] ${loc} — ${comment}`);
-  }
+  const nextIdx =
+    currentIdx === -1
+      ? options.direction === "next"
+        ? 0
+        : list.length - 1
+      : options.direction === "next"
+        ? (currentIdx + 1) % list.length
+        : (currentIdx - 1 + list.length) % list.length;
 
-  return lines.join("\n");
+  return {
+    target: list[nextIdx]!,
+    index: nextIdx + 1,
+    total: list.length,
+    list,
+    pinnedThreadIds,
+  };
 }
 
 const KNOWN_FALLBACK_CHAT_COMMANDS = [

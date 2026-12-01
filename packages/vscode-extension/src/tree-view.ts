@@ -1,10 +1,11 @@
 import * as vscode from "vscode";
 import type { FeedbackDetail, FeedbackStatus } from "@agent-feedback/protocol";
-import type { ManagedThreadRecord } from "./comments";
+import type { FeedbackCommentsManager, ManagedThreadRecord } from "./comments";
 import {
   buildFeedbackTreeGroups,
   formatCommentPreview,
   formatThreadLocationLabel,
+  resolveThreadReviewPosition,
 } from "./feedback-view-model";
 import type { WorkspaceSession } from "./session";
 import {
@@ -150,22 +151,50 @@ export class FeedbackTreeDataProvider
   }
 }
 
-/**
- * Opens a sidebar feedback item directly in its matching editor/custom viewer
- * and reveals/highlights the anchored line, block, pin, or highlight.
- */
-export async function openFeedbackThreadNode(
-  node: FeedbackTreeThreadNode | undefined,
-  webviewEditors: WebviewEditorsController,
-  onLog: (line: string) => void
-): Promise<void> {
-  if (!node || node.kind !== "thread") {
-    return;
-  }
+export interface RevealThreadDeps {
+  commentsManager: FeedbackCommentsManager;
+  webviewEditors: WebviewEditorsController;
+  onLog: (line: string) => void;
+  reviewPosition?: { index: number; total: number };
+}
 
-  const { session, detail } = node;
+/**
+ * Reveals and focuses any feedback thread across code, Git diffs, Markdown,
+ * PDFs, or images—always expanding native VS Code threads (even `resolved`)
+ * and marking `activeInspectedThreadId` so background sync never collapses them.
+ */
+export async function revealFeedbackThread(
+  session: WorkspaceSession,
+  detail: FeedbackDetail,
+  deps: RevealThreadDeps
+): Promise<void> {
+  const { commentsManager, webviewEditors, onLog } = deps;
   const target = detail.item.anchor.target;
   const sel = effectiveSelector(detail);
+
+  const existingPinned = commentsManager.getPinnedReviewThreadIds();
+  if (!existingPinned || !existingPinned.includes(detail.item.id)) {
+    if (detail.item.status === "open") {
+      commentsManager.setPinnedReviewThreadIds(null);
+    } else {
+      const posScope = resolveThreadReviewPosition(
+        commentsManager.getAllThreads(),
+        detail.item.id
+      );
+      commentsManager.setPinnedReviewThreadIds(
+        posScope.list.map((r) => r.detail.item.id)
+      );
+    }
+  }
+
+  commentsManager.setActiveInspectedThread(session, detail.item.id);
+  const pos =
+    deps.reviewPosition ??
+    resolveThreadReviewPosition(
+      commentsManager.getAllThreads(),
+      detail.item.id,
+      commentsManager.getPinnedReviewThreadIds()
+    );
 
   try {
     if (
@@ -185,7 +214,8 @@ export async function openFeedbackThreadNode(
       await webviewEditors.openAndSelectThread(
         uri,
         "agentFeedback.pdfViewer",
-        detail.item.id
+        detail.item.id,
+        pos
       );
       return;
     }
@@ -201,13 +231,25 @@ export async function openFeedbackThreadNode(
       await webviewEditors.openAndSelectThread(
         uri,
         "agentFeedback.imageViewer",
-        detail.item.id
+        detail.item.id,
+        pos
       );
       return;
     }
 
     const commentTarget = detailToCommentTarget(detail, session.workspaceRoot);
     if (!commentTarget) {
+      if (target.kind === "workspace_file" && isMarkdownPath(target.path)) {
+        const uri = vscode.Uri.file(
+          joinWorkspaceRelPath(session.workspaceRoot, target.path)
+        );
+        await webviewEditors.notifyOpenMarkdownPreviewThread(
+          uri,
+          detail.item.id,
+          pos,
+          { openIfClosed: true, revealIfOpen: true }
+        );
+      }
       return;
     }
 
@@ -249,13 +291,19 @@ export async function openFeedbackThreadNode(
       range,
       vscode.TextEditorRevealType.InCenterIfOutsideViewport
     );
+    commentsManager.expandThread(session, detail.item.id);
 
     if (
       commentTarget.scheme === "file" &&
       target.kind === "workspace_file" &&
       isMarkdownPath(target.path)
     ) {
-      webviewEditors.notifyOpenMarkdownPreviewThread(uri, detail.item.id);
+      await webviewEditors.notifyOpenMarkdownPreviewThread(
+        uri,
+        detail.item.id,
+        pos,
+        { revealIfOpen: true, openIfClosed: false }
+      );
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -264,4 +312,18 @@ export async function openFeedbackThreadNode(
       `Could not open feedback comment: ${msg}`
     );
   }
+}
+
+/**
+ * Opens a sidebar feedback item directly in its matching editor/custom viewer
+ * and reveals/expands the anchored thread.
+ */
+export async function openFeedbackThreadNode(
+  node: FeedbackTreeThreadNode | undefined,
+  deps: RevealThreadDeps
+): Promise<void> {
+  if (!node || node.kind !== "thread") {
+    return;
+  }
+  await revealFeedbackThread(node.session, node.detail, deps);
 }

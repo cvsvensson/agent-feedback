@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type {
   ArtifactTarget,
+  FeedbackDetail,
   HostEvent,
   MediaType,
   SourceHint,
@@ -21,27 +22,17 @@ import {
   uriToWorkspaceRelativePath,
 } from "./uri-anchor";
 import {
+  buildReviewStateMessage,
+  buildSelectThreadMessage,
+  handleWebviewBridgeMessage,
+  type PendingWebviewSelection,
+  type WebviewReviewPosition,
+} from "./webview-bridge";
+import {
   buildWebviewErrorHtml,
   buildWebviewHtml,
   resolveUiDistDir,
 } from "./webview-html";
-
-interface WebviewRpcRequestMessage {
-  type: "rpc.request";
-  id: string | number;
-  method: string;
-  params?: unknown;
-}
-
-interface WebviewOpenSourceHintMessage {
-  type: "editor.openSourceHint";
-  hint: SourceHint;
-}
-
-type WebviewIncomingMessage =
-  | WebviewRpcRequestMessage
-  | WebviewOpenSourceHintMessage
-  | { type: string; [key: string]: unknown };
 
 class ReadonlyArtifactDocument implements vscode.CustomDocument {
   constructor(readonly uri: vscode.Uri) {}
@@ -54,6 +45,23 @@ class ReadonlyArtifactDocument implements vscode.CustomDocument {
 export interface WebviewEditorsOptions {
   extensionPath: string;
   resolveSessionForUri: (uri: vscode.Uri) => WorkspaceSession | undefined;
+  getThreadDetail?: (
+    session: WorkspaceSession,
+    threadId: ThreadId
+  ) => Promise<FeedbackDetail | null>;
+  getReviewPosition?: (
+    session: WorkspaceSession,
+    threadId: ThreadId
+  ) => WebviewReviewPosition;
+  onStepThread?: (
+    session: WorkspaceSession,
+    direction: "prev" | "next",
+    currentThreadId: ThreadId
+  ) => Promise<void>;
+  onWebviewThreadFocused?: (
+    session: WorkspaceSession,
+    threadId: ThreadId | null
+  ) => void;
   onLog: (line: string) => void;
 }
 
@@ -61,14 +69,27 @@ export interface WebviewEditorsController {
   openAndSelectThread(
     uri: vscode.Uri,
     viewType: "agentFeedback.pdfViewer" | "agentFeedback.imageViewer",
-    threadId: ThreadId
+    threadId: ThreadId,
+    reviewPosition?: WebviewReviewPosition
   ): Promise<void>;
-  notifyOpenMarkdownPreviewThread(uri: vscode.Uri, threadId: ThreadId): void;
+  notifyOpenMarkdownPreviewThread(
+    uri: vscode.Uri,
+    threadId: ThreadId,
+    reviewPosition?: WebviewReviewPosition,
+    options?: { revealIfOpen?: boolean; openIfClosed?: boolean }
+  ): Promise<void>;
+  syncReviewStates(): void;
+  getActiveWebviewThread(): {
+    session: WorkspaceSession;
+    threadId: ThreadId;
+  } | null;
 }
 
 interface TrackedPanelEntry {
   panel: vscode.WebviewPanel;
+  session: WorkspaceSession;
   ready: boolean;
+  activeThreadId: ThreadId | null;
 }
 
 function panelKeyForUri(
@@ -85,15 +106,59 @@ function panelKeyForUri(
   return uri.toString();
 }
 
+function postThreadSelection(
+  panel: vscode.WebviewPanel,
+  threadId: ThreadId,
+  pos: WebviewReviewPosition
+): void {
+  void panel.webview.postMessage(buildSelectThreadMessage(threadId, pos));
+  void panel.webview.postMessage(buildReviewStateMessage(threadId, pos));
+}
+
+async function resolveDetailFallback(
+  session: WorkspaceSession,
+  threadId: ThreadId,
+  options: WebviewEditorsOptions
+): Promise<FeedbackDetail | null> {
+  if (options.getThreadDetail) {
+    const fromCallback = await options.getThreadDetail(session, threadId);
+    if (fromCallback) {
+      return fromCallback;
+    }
+  }
+  try {
+    return await session.rpc.request<FeedbackDetail>("feedback.get", {
+      id: threadId,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function resolveReviewPos(
+  session: WorkspaceSession,
+  threadId: ThreadId,
+  options: WebviewEditorsOptions,
+  explicit?: WebviewReviewPosition
+): WebviewReviewPosition {
+  if (explicit && explicit.total > 0 && explicit.index > 0) {
+    return explicit;
+  }
+  if (options.getReviewPosition) {
+    return options.getReviewPosition(session, threadId);
+  }
+  return { index: 0, total: 0 };
+}
+
 async function mountArtifactWebview(
   panel: vscode.WebviewPanel,
   uri: vscode.Uri,
   explicitMediaType: MediaType | undefined,
   options: WebviewEditorsOptions,
-  tracking?: {
+  tracking: {
     panelKey: string;
     panels: Map<string, TrackedPanelEntry>;
-    pendingSelectByKey: Map<string, ThreadId>;
+    pendingSelectByKey: Map<string, PendingWebviewSelection>;
   }
 ): Promise<void> {
   const session = options.resolveSessionForUri(uri);
@@ -119,8 +184,20 @@ async function mountArtifactWebview(
     return;
   }
 
+  let disposed = false;
+  const entry: TrackedPanelEntry = {
+    panel,
+    session,
+    ready: false,
+    activeThreadId: null,
+  };
+  tracking.panels.set(tracking.panelKey, entry);
+
   const uiDistDir = resolveUiDistDir(options.extensionPath);
   if (!uiDistDir) {
+    if (tracking.panels.get(tracking.panelKey) === entry) {
+      tracking.panels.delete(tracking.panelKey);
+    }
     panel.webview.options = { enableScripts: false };
     panel.webview.html = buildWebviewErrorHtml({
       title: "AgentFeedback UI Not Built",
@@ -135,6 +212,9 @@ async function mountArtifactWebview(
   try {
     indexHtml = await fs.readFile(path.join(uiDistDir, "index.html"), "utf8");
   } catch (err) {
+    if (tracking.panels.get(tracking.panelKey) === entry) {
+      tracking.panels.delete(tracking.panelKey);
+    }
     const msg = err instanceof Error ? err.message : String(err);
     panel.webview.options = { enableScripts: false };
     panel.webview.html = buildWebviewErrorHtml({
@@ -142,6 +222,10 @@ async function mountArtifactWebview(
       message: "Unable to read index.html from UI asset directory.",
       detail: msg,
     });
+    return;
+  }
+
+  if (disposed) {
     return;
   }
 
@@ -173,98 +257,87 @@ async function mountArtifactWebview(
     },
   });
 
-  let disposed = false;
-  const entry: TrackedPanelEntry = { panel, ready: false };
-  if (tracking) {
-    tracking.panels.set(tracking.panelKey, entry);
-  }
-
   const unsubscribeEvents = session.rpc.onEvent((event: HostEvent) => {
     if (disposed) return;
     void panel.webview.postMessage({ type: "host.event", event });
   });
 
   const messageDisposable = panel.webview.onDidReceiveMessage(
-    async (raw: WebviewIncomingMessage) => {
-      if (disposed || !raw || typeof raw !== "object") {
+    async (raw: unknown) => {
+      if (disposed) {
         return;
       }
 
-      if (raw.type === "webview.ready") {
-        entry.ready = true;
-        if (tracking) {
-          const pendingThread = tracking.pendingSelectByKey.get(tracking.panelKey);
-          if (pendingThread) {
-            tracking.pendingSelectByKey.delete(tracking.panelKey);
-            void panel.webview.postMessage({
-              type: "webview.selectThread",
-              threadId: pendingThread,
-            });
-          }
-        }
-        return;
-      }
-
-      if (raw.type === "rpc.request") {
-        const req = raw as WebviewRpcRequestMessage;
-        if (typeof req.method !== "string" || req.method.length === 0) {
-          void panel.webview.postMessage({
-            type: "rpc.response",
-            id: req.id,
-            error: {
-              code: "validation_error",
-              message: "RPC method must be a non-empty string",
-            },
-          });
-          return;
-        }
-
-        try {
-          const result = await session.rpc.request(req.method, req.params);
+      await handleWebviewBridgeMessage(raw, {
+        workspaceName: session.workspaceName,
+        workspaceRoot: session.workspaceRoot,
+        binaryPath: session.rpc.getResolvedBinaryPath(),
+        postMessage: (msg) => {
           if (!disposed) {
-            void panel.webview.postMessage({
-              type: "rpc.response",
-              id: req.id,
-              result,
-            });
+            void panel.webview.postMessage(msg);
           }
-        } catch (err) {
-          if (disposed) return;
+        },
+        copyToClipboard: async (text) => {
+          await vscode.env.clipboard.writeText(text);
+        },
+        showInformationMessage: (msg) => {
+          void vscode.window.showInformationMessage(msg);
+        },
+        getThreadDetail: (threadId) =>
+          resolveDetailFallback(session, threadId, options),
+        getReviewPosition: (threadId) =>
+          resolveReviewPos(session, threadId, options),
+        onStepThread: async (direction, currentThreadId) => {
+          if (options.onStepThread) {
+            await options.onStepThread(session, direction, currentThreadId);
+          }
+        },
+        onWebviewReady: () => {
+          entry.ready = true;
+          const pending = tracking.pendingSelectByKey.get(tracking.panelKey);
+          if (pending) {
+            tracking.pendingSelectByKey.delete(tracking.panelKey);
+            entry.activeThreadId = pending.threadId;
+            const livePos = resolveReviewPos(
+              session,
+              pending.threadId,
+              options,
+              pending.reviewIndex && pending.reviewTotal
+                ? { index: pending.reviewIndex, total: pending.reviewTotal }
+                : undefined
+            );
+            postThreadSelection(panel, pending.threadId, livePos);
+          }
+        },
+        onThreadFocused: (threadId) => {
+          entry.activeThreadId = threadId;
+          options.onWebviewThreadFocused?.(session, threadId);
+        },
+        openSourceHint: (hint) =>
+          openSourceHintInEditor(session, hint, options.onLog),
+        rpcRequest: (method, params) => session.rpc.request(method, params),
+        formatRpcError: (err) => {
           if (err instanceof RpcClientError) {
-            void panel.webview.postMessage({
-              type: "rpc.response",
-              id: req.id,
-              error: {
-                code: err.code,
-                rpcCode: err.rpcCode,
-                message: err.message,
-                details: err.details,
-              },
-            });
-          } else {
-            void panel.webview.postMessage({
-              type: "rpc.response",
-              id: req.id,
-              error: {
-                code: "internal_error",
-                message: err instanceof Error ? err.message : String(err),
-              },
-            });
+            return {
+              code: err.code,
+              rpcCode: err.rpcCode,
+              message: err.message,
+              details: err.details,
+            };
           }
-        }
-        return;
-      }
-
-      if (raw.type === "editor.openSourceHint") {
-        const msg = raw as WebviewOpenSourceHintMessage;
-        await openSourceHintInEditor(session, msg.hint, options.onLog);
-      }
+          return {
+            code: "internal_error",
+            message: err instanceof Error ? err.message : String(err),
+          };
+        },
+        onLog: options.onLog,
+      });
     }
   );
 
   panel.onDidDispose(() => {
     disposed = true;
-    if (tracking && tracking.panels.get(tracking.panelKey) === entry) {
+    if (tracking.panels.get(tracking.panelKey) === entry) {
       tracking.panels.delete(tracking.panelKey);
     }
     unsubscribeEvents();
@@ -296,8 +369,7 @@ async function openSourceHintInEditor(
     const existingEditor = vscode.window.visibleTextEditors.find(
       (ed) => ed.document.uri.toString() === fileUri.toString()
     );
-    const targetColumn =
-      existingEditor?.viewColumn ?? vscode.ViewColumn.One;
+    const targetColumn = existingEditor?.viewColumn ?? vscode.ViewColumn.One;
 
     const rangeLike = lineSpanToRange(
       hint.lines,
@@ -319,7 +391,10 @@ async function openSourceHintInEditor(
       selection: range,
       preserveFocus: false,
     });
-    editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    editor.revealRange(
+      range,
+      vscode.TextEditorRevealType.InCenterIfOutsideViewport
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     onLog(`Failed to open source hint ${hint.path}: ${msg}`);
@@ -336,7 +411,7 @@ class AgentFeedbackCustomEditorProvider
     private readonly mediaResolver: (relPath: string) => MediaType,
     private readonly options: WebviewEditorsOptions,
     private readonly panels: Map<string, TrackedPanelEntry>,
-    private readonly pendingSelectByKey: Map<string, ThreadId>
+    private readonly pendingSelectByKey: Map<string, PendingWebviewSelection>
   ) {}
 
   openCustomDocument(uri: vscode.Uri): ReadonlyArtifactDocument {
@@ -397,9 +472,9 @@ export function registerWebviewEditors(
   context: vscode.ExtensionContext,
   options: WebviewEditorsOptions
 ): WebviewEditorsController {
-  const markdownPanels = new Map<string, vscode.WebviewPanel>();
+  const markdownPanels = new Map<string, TrackedPanelEntry>();
   const customPanels = new Map<string, TrackedPanelEntry>();
-  const pendingSelectByKey = new Map<string, ThreadId>();
+  const pendingSelectByKey = new Map<string, PendingWebviewSelection>();
 
   const pdfProvider = new AgentFeedbackCustomEditorProvider(
     () => "pdf",
@@ -477,7 +552,7 @@ export function registerWebviewEditors(
         const panelKey = `${session.workspaceRoot}::${relPath}`;
         const existing = markdownPanels.get(panelKey);
         if (existing) {
-          existing.reveal(vscode.ViewColumn.Beside, false);
+          existing.panel.reveal(vscode.ViewColumn.Beside, false);
           return;
         }
 
@@ -492,14 +567,11 @@ export function registerWebviewEditors(
           }
         );
 
-        markdownPanels.set(panelKey, panel);
-        panel.onDidDispose(() => {
-          if (markdownPanels.get(panelKey) === panel) {
-            markdownPanels.delete(panelKey);
-          }
+        await mountArtifactWebview(panel, uri, "markdown", options, {
+          panelKey,
+          panels: markdownPanels,
+          pendingSelectByKey,
         });
-
-        await mountArtifactWebview(panel, uri, "markdown", options);
       }
     ),
     vscode.commands.registerCommand(
@@ -544,8 +616,8 @@ export function registerWebviewEditors(
     ),
     {
       dispose: () => {
-        for (const panel of markdownPanels.values()) {
-          panel.dispose();
+        for (const entry of markdownPanels.values()) {
+          entry.panel.dispose();
         }
         markdownPanels.clear();
         customPanels.clear();
@@ -555,40 +627,114 @@ export function registerWebviewEditors(
   );
 
   return {
-    async openAndSelectThread(uri, viewType, threadId) {
+    async openAndSelectThread(uri, viewType, threadId, reviewPosition) {
+      const session = options.resolveSessionForUri(uri);
       const panelKey = panelKeyForUri(uri, options.resolveSessionForUri);
-      pendingSelectByKey.set(panelKey, threadId);
+      const pos = session
+        ? resolveReviewPos(session, threadId, options, reviewPosition)
+        : (reviewPosition ?? { index: 0, total: 0 });
 
       const existing = customPanels.get(panelKey);
       if (existing?.ready) {
         pendingSelectByKey.delete(panelKey);
-        void existing.panel.webview.postMessage({
-          type: "webview.selectThread",
-          threadId,
-        });
+        existing.activeThreadId = threadId;
+        postThreadSelection(existing.panel, threadId, pos);
+        existing.panel.reveal(existing.panel.viewColumn, false);
+        return;
       }
+
+      pendingSelectByKey.set(panelKey, {
+        threadId,
+        reviewIndex: pos.index,
+        reviewTotal: pos.total,
+      });
 
       await vscode.commands.executeCommand("vscode.openWith", uri, viewType);
 
       const active = customPanels.get(panelKey);
-      if (active?.ready && pendingSelectByKey.get(panelKey) === threadId) {
+      if (active?.ready && pendingSelectByKey.get(panelKey)?.threadId === threadId) {
         pendingSelectByKey.delete(panelKey);
-        void active.panel.webview.postMessage({
-          type: "webview.selectThread",
+        active.activeThreadId = threadId;
+        const latestPos = session
+          ? resolveReviewPos(session, threadId, options, reviewPosition)
+          : pos;
+        postThreadSelection(active.panel, threadId, latestPos);
+      }
+    },
+
+    async notifyOpenMarkdownPreviewThread(
+      uri,
+      threadId,
+      reviewPosition,
+      navOpts
+    ) {
+      const session = options.resolveSessionForUri(uri);
+      const panelKey = panelKeyForUri(uri, options.resolveSessionForUri);
+      const pos = session
+        ? resolveReviewPos(session, threadId, options, reviewPosition)
+        : (reviewPosition ?? { index: 0, total: 0 });
+
+      if (!markdownPanels.has(panelKey) && navOpts?.openIfClosed) {
+        await vscode.commands.executeCommand(
+          "agentFeedback.openMarkdownPreview",
+          uri
+        );
+      }
+
+      const existing = markdownPanels.get(panelKey);
+      if (!existing) {
+        return;
+      }
+
+      existing.activeThreadId = threadId;
+      if (navOpts?.revealIfOpen) {
+        existing.panel.reveal(existing.panel.viewColumn, false);
+      }
+
+      if (existing.ready) {
+        pendingSelectByKey.delete(panelKey);
+        postThreadSelection(existing.panel, threadId, pos);
+      } else {
+        pendingSelectByKey.set(panelKey, {
           threadId,
+          reviewIndex: pos.index,
+          reviewTotal: pos.total,
         });
       }
     },
 
-    notifyOpenMarkdownPreviewThread(uri, threadId) {
-      const panelKey = panelKeyForUri(uri, options.resolveSessionForUri);
-      const existing = markdownPanels.get(panelKey);
-      if (existing) {
-        void existing.webview.postMessage({
-          type: "webview.selectThread",
-          threadId,
-        });
+    syncReviewStates() {
+      const syncMap = (map: Map<string, TrackedPanelEntry>) => {
+        for (const entry of map.values()) {
+          if (!entry.ready || !entry.activeThreadId) {
+            continue;
+          }
+          const pos = resolveReviewPos(
+            entry.session,
+            entry.activeThreadId,
+            options
+          );
+          void entry.panel.webview.postMessage(
+            buildReviewStateMessage(entry.activeThreadId, pos)
+          );
+        }
+      };
+      syncMap(customPanels);
+      syncMap(markdownPanels);
+    },
+
+    getActiveWebviewThread() {
+      for (const entry of customPanels.values()) {
+        if (entry.panel.active && entry.activeThreadId) {
+          return { session: entry.session, threadId: entry.activeThreadId };
+        }
       }
+      for (const entry of markdownPanels.values()) {
+        if (entry.panel.active && entry.activeThreadId) {
+          return { session: entry.session, threadId: entry.activeThreadId };
+        }
+      }
+      return null;
     },
   };
 }

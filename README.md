@@ -12,14 +12,14 @@ Threads live in `.agent-feedback/threads/<uuid>.json` (with PNG crops in `.agent
 
 ### Install from VSIX
 
-Build or download `dist/agent-feedback-vscode-0.2.0.vsix`:
+Build or download `dist/agent-feedback-vscode-0.3.0.vsix`:
 
 ```bash
 cargo run -p xtask -- dist
 ```
 
 Then in VS Code / Antigravity:
-1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode-0.2.0.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
+1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode-0.3.0.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
 2. The `.vsix` bundles the `agent-feedback` binary and viewer assets automatically (or set `agentFeedback.binaryPath` to override).
 
 ### How to Comment

@@ -1,0 +1,272 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { FeedbackDetail } from "@agent-feedback/protocol";
+import {
+  formatAllOpenPromptForAgent,
+  formatCliBinaryInvocation,
+  formatThreadPromptForAgent,
+} from "./prompt-format";
+
+test("formatCliBinaryInvocation quotes paths with spaces and leaves simple paths unquoted", () => {
+  assert.equal(formatCliBinaryInvocation(null), "agent-feedback");
+  assert.equal(
+    formatCliBinaryInvocation("C:\\tools\\agent-feedback.exe"),
+    "C:\\tools\\agent-feedback.exe"
+  );
+  assert.equal(
+    formatCliBinaryInvocation("C:\\Program Files\\AgentFeedback\\agent-feedback.exe"),
+    '"C:\\Program Files\\AgentFeedback\\agent-feedback.exe"'
+  );
+});
+
+test("formatThreadPromptForAgent preserves full untruncated comments, replies, crops, source hints, binary path, and resolve instructions", () => {
+  const longBody = "A".repeat(420) + " — ensure legend moves outside the plot and never truncates.";
+  const reply1 = "Moved legend once, checking overlap.";
+  const reply2 = "Still overlaps near epoch 40 when zoomed.";
+  const tightSha = "9".repeat(64);
+  const contextSha = "3".repeat(64);
+
+  const spatialDetail: FeedbackDetail = {
+    etag: "a".repeat(64),
+    resolution: null,
+    item: {
+      schema_version: 1,
+      id: "a1b2c3d4-1111-4000-8000-000000000001",
+      status: "open",
+      anchor: {
+        target: {
+          kind: "workspace_file",
+          path: "figures/loss_curve.png",
+          media_type: "raster_image",
+        },
+        selector: {
+          kind: "spatial_region",
+          page: null,
+          geometry: { kind: "rect", x: 0.62, y: 0.14, w: 0.29, h: 0.24 },
+          viewport: { width: 1200, height: 800, rotation_deg: 0 },
+          snapshot: {
+            sha256: tightSha,
+            media_type: "image/png",
+            width: 348,
+            height: 192,
+            byte_size: 1024,
+          },
+          context_snapshot: {
+            sha256: contextSha,
+            media_type: "image/png",
+            width: 600,
+            height: 400,
+            byte_size: 2048,
+          },
+          nearby_text: "Validation loss (epoch 40)",
+        },
+      },
+      source_hints: [
+        {
+          path: "scripts/plot_loss.py",
+          lines: { start_line: 42, end_line: 55 },
+          confidence: "heuristic",
+          resolver: "python-plot-matcher",
+        },
+        {
+          path: "scripts/train.py",
+          lines: { start_line: 120, end_line: 120 },
+          confidence: "heuristic",
+          resolver: "callsite",
+        },
+      ],
+      created_at: "2026-12-01T08:00:00Z",
+      updated_at: "2026-12-01T08:10:00Z",
+      comments: [
+        {
+          id: "c1",
+          author: "user",
+          body: longBody,
+          created_at: "2026-12-01T08:00:00Z",
+        },
+        {
+          id: "c2",
+          author: "agent",
+          body: reply1,
+          created_at: "2026-12-01T08:05:00Z",
+        },
+        {
+          id: "c3",
+          author: "user",
+          body: reply2,
+          created_at: "2026-12-01T08:10:00Z",
+        },
+      ],
+    },
+  };
+
+  const prompt = formatThreadPromptForAgent(spatialDetail, {
+    workspaceName: "AgentFeedback",
+    workspaceRoot: "C:\\Users\\svens\\Projects\\AgentFeedback",
+    binaryPath: "C:\\Users\\svens\\Projects\\AgentFeedback\\target\\debug\\agent-feedback.exe",
+  });
+
+  assert.match(prompt, /workspace `AgentFeedback` \(`C:\\Users\\svens\\Projects\\AgentFeedback`\)/);
+  assert.match(
+    prompt,
+    /- \[a1b2c3d4\] `figures\/loss_curve\.png` \(spatial region, x=0\.62\.\.0\.91 y=0\.14\.\.0\.38\)/
+  );
+  assert.ok(
+    prompt.includes(
+      `.agent-feedback/blobs/${tightSha}.png\` (context: \`.agent-feedback/blobs/${contextSha}.png\`)`
+    )
+  );
+  assert.ok(prompt.includes("scripts/plot_loss.py:42-55"));
+  assert.ok(prompt.includes("scripts/train.py:120"));
+  assert.ok(prompt.includes("Nearby text: Validation loss (epoch 40)"));
+  assert.ok(prompt.includes(longBody));
+  assert.ok(prompt.includes(`Reply (Agent): ${reply1}`));
+  assert.ok(prompt.includes(`Reply (User): ${reply2}`));
+  assert.ok(prompt.includes("MCP `resolve_feedback`"));
+  assert.ok(
+    prompt.includes(
+      '`C:\\Users\\svens\\Projects\\AgentFeedback\\target\\debug\\agent-feedback.exe resolve a1b2c3d4 --reply "Summary of fix"`'
+    )
+  );
+});
+
+test("formatAllOpenPromptForAgent groups threads cleanly by file without truncating quotes or comments", () => {
+  const code1: FeedbackDetail = {
+    etag: "a".repeat(64),
+    resolution: {
+      status: { kind: "shifted" },
+      confidence: "high",
+      resolved_selector: {
+        kind: "text_range",
+        lines: { start_line: 14, end_line: 16 },
+        quote: { exact: "fn alpha() {\n    todo!()\n}", prefix: "", suffix: "" },
+      },
+    },
+    item: {
+      schema_version: 1,
+      id: "11111111-0000-4000-8000-000000000001",
+      status: "open",
+      anchor: {
+        target: { kind: "workspace_file", path: "src/lib.rs", media_type: "text" },
+        selector: {
+          kind: "text_range",
+          lines: { start_line: 10, end_line: 12 },
+          quote: { exact: "fn alpha() {\n    todo!()\n}", prefix: "", suffix: "" },
+        },
+      },
+      source_hints: [],
+      created_at: "2026-12-01T08:00:00Z",
+      updated_at: "2026-12-01T08:00:00Z",
+      comments: [
+        {
+          id: "m1",
+          author: "user",
+          body: "Implement alpha()\nwith proper error handling",
+          created_at: "2026-12-01T08:00:00Z",
+        },
+      ],
+    },
+  };
+
+  const code2: FeedbackDetail = {
+    etag: "b".repeat(64),
+    resolution: null,
+    item: {
+      schema_version: 1,
+      id: "22222222-0000-4000-8000-000000000002",
+      status: "open",
+      anchor: {
+        target: { kind: "workspace_file", path: "src/lib.rs", media_type: "text" },
+        selector: {
+          kind: "text_range",
+          lines: { start_line: 30, end_line: 30 },
+          quote: { exact: "let raw = input;", prefix: "", suffix: "" },
+        },
+      },
+      source_hints: [],
+      created_at: "2026-12-01T08:01:00Z",
+      updated_at: "2026-12-01T08:01:00Z",
+      comments: [
+        {
+          id: "m2",
+          author: "user",
+          body: "Validate input before parsing",
+          created_at: "2026-12-01T08:01:00Z",
+        },
+      ],
+    },
+  };
+
+  const pdfThread: FeedbackDetail = {
+    etag: "c".repeat(64),
+    resolution: null,
+    item: {
+      schema_version: 1,
+      id: "33333333-0000-4000-8000-000000000003",
+      status: "open",
+      anchor: {
+        target: { kind: "workspace_file", path: "docs/paper.pdf", media_type: "pdf" },
+        selector: {
+          kind: "pdf_text",
+          segments: [
+            {
+              page: 3,
+              viewport: { width: 612, height: 792, rotation_deg: 0 },
+              rects: [{ x: 0.12, y: 0.3, w: 0.33, h: 0.04 }],
+            },
+          ],
+          quote: { exact: "baseline outperforms", prefix: "", suffix: "" },
+        },
+      },
+      source_hints: [
+        {
+          path: "docs/paper.tex",
+          lines: { start_line: 88, end_line: 92 },
+          confidence: "deterministic",
+          resolver: "synctex",
+        },
+      ],
+      created_at: "2026-12-01T08:02:00Z",
+      updated_at: "2026-12-01T08:02:00Z",
+      comments: [
+        {
+          id: "m3",
+          author: "user",
+          body: "Add exact percentage gain",
+          created_at: "2026-12-01T08:02:00Z",
+        },
+      ],
+    },
+  };
+
+  const allPrompt = formatAllOpenPromptForAgent([code1, pdfThread, code2], {
+    workspaceName: "DemoRepo",
+    workspaceRoot: "/workspace/demo",
+    binaryPath: "/usr/local/bin/agent-feedback",
+  });
+
+  // Grouped by file (`src/lib.rs` appears once with both threads inside)
+  const libHeadingMatches = allPrompt.match(/### `src\/lib\.rs`/g) ?? [];
+  assert.equal(libHeadingMatches.length, 1);
+  assert.ok(allPrompt.includes("### `docs/paper.pdf`"));
+
+  // Shifted lines & multiline quote + comment preserved intact
+  assert.ok(allPrompt.includes("- [11111111] `src/lib.rs:14-16`"));
+  assert.ok(allPrompt.includes("Anchor status: shifted"));
+  assert.ok(allPrompt.includes("    todo!()"));
+  assert.ok(allPrompt.includes("    with proper error handling"));
+  assert.ok(allPrompt.includes("- [22222222] `src/lib.rs:30`"));
+  assert.ok(allPrompt.includes("Quote: `let raw = input;`"));
+
+  // PDF text + source hint + per-thread resolve CLI + MCP mention
+  assert.ok(allPrompt.includes("- [33333333] `docs/paper.pdf (p.3)` (PDF text, x=0.12..0.45 y=0.30..0.34)"));
+  assert.ok(allPrompt.includes("docs/paper.tex:88-92"));
+  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 11111111 --reply \"Summary of fix\"`"));
+  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 33333333 --reply \"Summary of fix\"`"));
+  assert.ok(allPrompt.includes("MCP `resolve_feedback`"));
+
+  assert.equal(
+    formatAllOpenPromptForAgent([], { workspaceName: "DemoRepo" }),
+    "No open feedback comments in workspace `DemoRepo`."
+  );
+});

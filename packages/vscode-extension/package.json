@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -42,6 +42,10 @@
         "title": "Save Comment"
       },
       {
+        "command": "agentFeedback.submitAndCopyComment",
+        "title": "Save & Copy"
+      },
+      {
         "command": "agentFeedback.cancelComment",
         "title": "Cancel"
       },
@@ -59,6 +63,23 @@
         "command": "agentFeedback.deleteThread",
         "title": "Delete Comment",
         "icon": "$(trash)"
+      },
+      {
+        "command": "agentFeedback.copyThreadInstructions",
+        "title": "Copy Instructions for Agent",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "agentFeedback.prevThread",
+        "title": "Previous Feedback Comment",
+        "category": "AgentFeedback",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "agentFeedback.nextThread",
+        "title": "Next Feedback Comment",
+        "category": "AgentFeedback",
+        "icon": "$(chevron-right)"
       },
       {
         "command": "agentFeedback.openMarkdownPreview",
@@ -96,7 +117,7 @@
       },
       {
         "command": "agentFeedback.copyOpenForAgent",
-        "title": "Copy Open Feedback for Agent",
+        "title": "Copy Open Feedback Instructions",
         "category": "AgentFeedback",
         "icon": "$(clippy)"
       }
@@ -172,7 +193,7 @@
       ],
       "view/title": [
         {
-          "command": "agentFeedback.sendOpenToAgent",
+          "command": "agentFeedback.copyOpenForAgent",
           "when": "view == agentFeedback.threadsView",
           "group": "navigation@1"
         },
@@ -184,19 +205,29 @@
       ],
       "view/item/context": [
         {
+          "command": "agentFeedback.copyOpenForAgent",
+          "when": "view == agentFeedback.threadsView && viewItem == groupOpen",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.copyThreadInstructions",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == resolvedThread)",
+          "group": "inline@1"
+        },
+        {
           "command": "agentFeedback.resolveThread",
           "when": "view == agentFeedback.threadsView && viewItem == openThread",
-          "group": "inline@1"
+          "group": "inline@2"
         },
         {
           "command": "agentFeedback.reopenThread",
           "when": "view == agentFeedback.threadsView && viewItem == resolvedThread",
-          "group": "inline@1"
+          "group": "inline@2"
         },
         {
           "command": "agentFeedback.deleteThread",
           "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == resolvedThread)",
-          "group": "inline@2"
+          "group": "inline@3"
         }
       ],
       "comments/commentThread/context": [
@@ -206,26 +237,46 @@
           "group": "inline@1"
         },
         {
+          "command": "agentFeedback.submitAndCopyComment",
+          "when": "commentController == agent-feedback",
+          "group": "inline@2"
+        },
+        {
           "command": "agentFeedback.cancelComment",
           "when": "commentController == agent-feedback && commentThread != open && commentThread != resolved",
-          "group": "inline@2"
+          "group": "inline@3"
         }
       ],
       "comments/commentThread/title": [
         {
+          "command": "agentFeedback.prevThread",
+          "when": "commentController == agent-feedback",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.nextThread",
+          "when": "commentController == agent-feedback",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentFeedback.copyThreadInstructions",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread == resolved)",
+          "group": "inline@3"
+        },
+        {
           "command": "agentFeedback.resolveThread",
           "when": "commentController == agent-feedback && commentThread == open",
-          "group": "inline@1"
+          "group": "inline@4"
         },
         {
           "command": "agentFeedback.reopenThread",
           "when": "commentController == agent-feedback && commentThread == resolved",
-          "group": "inline@1"
+          "group": "inline@4"
         },
         {
           "command": "agentFeedback.deleteThread",
           "when": "commentController == agent-feedback && (commentThread == open || commentThread == resolved)",
-          "group": "inline@2"
+          "group": "inline@5"
         }
       ],
       "commandPalette": [
@@ -234,6 +285,10 @@
           "when": "false"
         },
         {
+          "command": "agentFeedback.submitAndCopyComment",
+          "when": "false"
+        },
+        {
           "command": "agentFeedback.cancelComment",
           "when": "false"
         },
@@ -247,6 +302,10 @@
         },
         {
           "command": "agentFeedback.deleteThread",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.copyThreadInstructions",
           "when": "false"
         },
         {
@@ -261,6 +320,18 @@
         "key": "ctrl+alt+c",
         "mac": "cmd+alt+c",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "agentFeedback.prevThread",
+        "key": "alt+[",
+        "mac": "alt+[",
+        "when": "agentFeedback.hasComments && !inlineSuggestionVisible"
+      },
+      {
+        "command": "agentFeedback.nextThread",
+        "key": "alt+]",
+        "mac": "alt+]",
+        "when": "agentFeedback.hasComments && !inlineSuggestionVisible"
       }
     ],
     "customEditors": [

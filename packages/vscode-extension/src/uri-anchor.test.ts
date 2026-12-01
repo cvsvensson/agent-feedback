@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { FeedbackDetail, FeedbackSummary } from "@agent-feedback/protocol";
+import type { FeedbackDetail } from "@agent-feedback/protocol";
 import {
   detailToCommentTarget,
   extractQuoteFromText,
-  formatOpenFeedbackForAgent,
   inferMediaTypeFromPath,
   lineSpanToRange,
   normalizeToWorkspaceRelativePath,
@@ -419,39 +418,4 @@ test("detailToCommentTarget tracks shifted lines and skips spatial/pdf selectors
     fsPath: "/repo/src/main.rs",
     span: { start_line: 20, end_line: 22 },
   });
-});
-
-test("formatOpenFeedbackForAgent formats concise handoff prompt", () => {
-  const items: FeedbackSummary[] = [
-    {
-      id: "00000000-0000-4000-8000-000000000001",
-      short_id: "00000000",
-      etag: "b".repeat(64),
-      status: "open",
-      selector_kind: "spatial_region",
-      target_summary: "paper.pdf",
-      target_path: "paper.pdf",
-      best_source_hint: {
-        path: "sections/intro.tex",
-        lines: { start_line: 42, end_line: 45 },
-        confidence: "deterministic",
-        resolver: "synctex",
-      },
-      quote_excerpt: null,
-      has_snapshot: true,
-      snapshot_rel_path: ".agent-feedback/blobs/" + "c".repeat(64) + ".png",
-      first_comment: "Fix overlapping axis label",
-      last_comment: null,
-      comment_count: 1,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-      drift_status: null,
-    },
-  ];
-
-  const text = formatOpenFeedbackForAgent("demo-repo", items);
-  assert.match(text, /\[00000000\]/);
-  assert.match(text, /sections\/intro\.tex:42-45/);
-  assert.match(text, /\.agent-feedback\/blobs\/c{64}\.png/);
-  assert.match(text, /Fix overlapping axis label/);
 });

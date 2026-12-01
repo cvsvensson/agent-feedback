@@ -7,7 +7,6 @@ import type {
   DiffChangeKind,
   DiffSide,
   FeedbackDetail,
-  FeedbackSummary,
   GitDiffFileSummary,
   LineSpan,
   MediaType,
@@ -779,45 +778,4 @@ export function detailToCommentTarget(
   }
 
   return null;
-}
-
-/**
- * Formats open feedback threads into a concise, actionable prompt for AI coding agents.
- */
-export function formatOpenFeedbackForAgent(
-  workspaceName: string,
-  items: readonly FeedbackSummary[]
-): string {
-  if (items.length === 0) {
-    return `No open AgentFeedback threads in ${workspaceName}.`;
-  }
-
-  const lines: string[] = [
-    `Please address the ${items.length} open AgentFeedback thread(s) in workspace \`${workspaceName}\`:`,
-    "",
-  ];
-
-  for (const item of items) {
-    const location = item.best_source_hint
-      ? `${item.best_source_hint.path}:${item.best_source_hint.lines.start_line}-${item.best_source_hint.lines.end_line}`
-      : item.target_summary;
-    lines.push(`- **[${item.short_id}]** \`${location}\` (${item.selector_kind})`);
-    if (item.quote_excerpt) {
-      const singleLineQuote = item.quote_excerpt.replace(/\s+/g, " ").trim();
-      lines.push(`  - Quote: \`${singleLineQuote}\``);
-    }
-    if (item.snapshot_rel_path) {
-      lines.push(`  - Snapshot: \`${item.snapshot_rel_path}\``);
-    }
-    lines.push(`  - User comment: ${item.first_comment}`);
-    if (item.last_comment && item.comment_count > 1) {
-      lines.push(`  - Latest reply: ${item.last_comment}`);
-    }
-  }
-
-  lines.push("");
-  lines.push(
-    "Use `get_feedback` / `resolve_feedback` (MCP) or `agent-feedback get` / `agent-feedback resolve` (CLI) as you fix each item."
-  );
-  return lines.join("\n");
 }
