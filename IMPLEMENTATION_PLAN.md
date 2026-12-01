@@ -9,7 +9,7 @@ Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.
 The owner uses the 0.5.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
 
 ## Phase 2 — Open Review Items
-- Review the provenance / Incoming code (trust record, adopt, dismiss, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.
+- Review the Incoming code (keep, delete, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.
 - Clean/smudge filters set in a repository's own Git config can still run during `git status`.
 - Load the standalone viewer in a real browser to confirm it works under its Content-Security-Policy.
 

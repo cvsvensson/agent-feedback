@@ -4,7 +4,7 @@
 
 Highlight code, Git diffs, rendered Markdown blocks, compiled PDFs, or images/plots -> right-click **Add Feedback Comment** -> tell your AI agent *"fix my comments"* -> the agent inspects the exact context (including `source_hints` and PNG visual crops), applies fixes, and resolves each thread.
 
-Threads live in `.agent-feedback/threads/<uuid>.json` (with PNG crops in `.agent-feedback/blobs/<sha256>.png`) using a 2-state lifecycle: **`open` | `resolved`**.
+Threads use a 2-state lifecycle: **`open` | `resolved`**. They are meant to be short-lived and leave no traces in the project: threads and PNG crops live in your per-user data directory (`%LOCALAPPDATA%\agent-feedback`, `~/Library/Application Support/agent-feedback` or `~/.local/share/agent-feedback`, overridable with `AGENT_FEEDBACK_DATA_DIR`), one folder per workspace, and are not shared through git.
 
 ---
 
@@ -25,7 +25,7 @@ Then in VS Code / Antigravity:
 ### How to Comment
 - **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
 - **PDFs & Images/Plots:** Open any `.pdf` via **Open With... -> AgentFeedback PDF Viewer** (or click the **Annotate PDF in AgentFeedback** title bar icon) and open `.png`/`.jpg`/`.webp`/`.gif`/`.svg` via **Open With... -> AgentFeedback Image Annotator**. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
-- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Preview, Acrobat, Skim, Okular, Zotero) are automatically ingested into `.agent-feedback/threads/` with SyncTeX / Typst `source_hints`.
+- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Preview, Acrobat, Skim, Okular, Zotero) are imported as Incoming comments with SyncTeX / Typst `source_hints`; agents see them once you keep them.
 - **Markdown:** Click the **Open Annotated Preview** icon in the `.md` / `.qmd` / `.mdx` editor title bar to comment on rendered paragraphs, headings, tables, math, or code blocks.
 - **Feedback Sidebar & 1-Click Send to Agent (`➤`):** Browse open/resolved threads in the **Feedback** Activity Bar sidebar and click **`➤` (Send Open Feedback to Agent)** to dispatch threads directly to your AI coding agent or copy the handoff prompt (`agentFeedback.copyOpenForAgent`).
 
@@ -83,6 +83,5 @@ agent-feedback init-skill --target generic       # SKILL.md
   agent-feedback resolve <id> --reply "Fixed and tested" --as agent
   agent-feedback reopen <id> --reply "Check edge case"
   agent-feedback delete <id>
-  agent-feedback init --private   # hides .agent-feedback/ in .git/info/exclude
-  agent-feedback doctor
+  agent-feedback doctor           # shows where the workspace's comments are stored
   ```

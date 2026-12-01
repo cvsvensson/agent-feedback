@@ -19,7 +19,7 @@ These rules apply to all agents modifying `AgentFeedback`:
    - Extend via `ArtifactTarget` + `AnchorSelector`, `ViewerRegistry`, `FeedbackTransport`, and `ResolverPipeline` rather than ad-hoc branching.
    - Generate `schemas/` and `packages/feedback-protocol/src/generated/` solely via `cargo run -p xtask -- codegen`. Never hand-edit generated outputs.
    - Never introduce C/C++ FFI Rust dependencies (`git2`, `openssl-sys`, `pdfium-render`, `synctex-sys`).
-   - Keep `.agent-feedback/threads/<uuid>.json` anchors immutable; compute re-anchoring ephemerally; physically delete `<uuid>.json` on `delete`.
+   - Keep thread anchors (`threads/<uuid>.json` in the per-user store) immutable; compute re-anchoring ephemerally; physically delete `<uuid>.json` on `delete`.
 
 4. **Verification Before Handoff:**
    - Verify `cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, and `npm test` as applicable to your task.

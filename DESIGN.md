@@ -17,6 +17,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 - **Standalone / Other-Editor UX:**
   - Any editor (Neovim, Zed, Helix, Emacs) can spawn `agent-feedback serve --stdio-rpc` over `stdin`/`stdout` with zero VS Code lock-in.
   - `agent-feedback open <file>` launches a loopback HTTP/WS server serving the exact same chrome-free single-file viewer in any browser.
+- **Short-lived comments, no traces:** AgentFeedback is for quickly telling the agent simple things, dealing with the comments and being done with them; it is not a replacement for GitHub. It writes nothing into the project: comments live in the user's data directory (§4.1) and are not shared through git.
 - **Explicit Non-Goals (Dropped in v3):**
   - Not a GitHub PR / team project-management clone: no `NeedsClarification`/`Addressed` workflow gates, no `Severity`/`tags`/author-profile forms, no `bulk-resolve`, no 3-pane Browser Studio file tree or right-hand inspector drawer, no `j`/`k`/`a`/`r` triage dashboard, and no standalone `.html` collaborator export/import bundles.
 
@@ -27,7 +28,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
    - Agent (or user) fixes the issue and calls `resolve_feedback` with an optional short `reply` note explaining the change -> appends comment (if `reply` is non-empty) and sets `status = "resolved"`.
    - A thread resolved by the agent is `awaiting_review` until the user accepts it (resolves it as `user`) or reopens it; a thread the user resolves is accepted directly.
    - Replying as `user` on a `resolved` thread—or calling `reopen`—sets `status = "open"`.
-   - Deleting (`delete`) physically removes `.agent-feedback/threads/<uuid>.json` from disk.
+   - Deleting (`delete`) physically removes the thread file from the store (§4.1).
 3. **Polymorphic Without Special-Casing:** Anchors factor cleanly into **what** (`ArtifactTarget`) and **where** (`AnchorSelector`), routed uniformly through `ViewerRegistry`, `FeedbackTransport`, `GitProvider`, `AnchorReconciler`, and `SourceResolver`.
 4. **100% Pure-Rust Build:** Zero C/C++ FFI dependencies (`git2`, `openssl-sys`, `pdfium-render`, `synctex-sys`).
 5. **Immutable Anchors + Ephemeral Live Re-Anchoring:** Persisted thread JSON never mutates on unrelated file edits; drift (`AnchorResolution`) is computed dynamically on read.
@@ -72,7 +73,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 ### 2.1 Process & Transport Protocols
 1. **`agent-feedback serve --stdio-rpc`** (Primary editor protocol):
    - Speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (diagnostics strictly to `stderr`); exits cleanly on `stdin` EOF.
-   - Watches `.agent-feedback/threads/`, workspace files, and `.git/` via `notify` (~60 ms debounce with self-echo suppression) and pushes `{"jsonrpc":"2.0","method":"host.event","params":<HostEvent>}\n` lines serialized behind an async writer mutex.
+   - Watches the store's `threads/` directory (from the moment it exists), workspace files, and `.git/` via `notify` (~60 ms debounce with self-echo suppression) and pushes `{"jsonrpc":"2.0","method":"host.event","params":<HostEvent>}\n` lines serialized behind an async writer mutex.
    - RPC methods:
      - `server.info` -> `{ workspace_root, workspace_name, initial_target, capabilities }`
      - `files.list` (`{ prefix? }`) -> `WorkspaceFileEntry[]`
@@ -153,6 +154,11 @@ pub struct FeedbackItem {
     /// Resolved, and the agent acted last; waits for the user to accept or reopen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_review: bool,
+    /// Where the thread came from (§3.5); `local` is omitted from the file.
+    pub origin: ThreadOrigin,
+    /// Imported and not yet kept by the user (§3.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incoming: bool,
     pub anchor: ArtifactAnchor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_hints: Vec<SourceHint>,
@@ -172,7 +178,7 @@ pub struct FeedbackItem {
 | `resolved` | `agent` | `reply(body, agent)` | `resolved` | Appends follow-up `CommentMessage`; stays `resolved` and sets `awaiting_review`. |
 | `open` \| `resolved` | `user` \| `agent` | `resolve(reply?, author)` | **`resolved`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = resolved` and `awaiting_review = (author == agent)`. Resolving as `user` is how a thread under review is accepted. |
 | `open` \| `resolved` | `user` \| `agent` | `reopen(reply?, author)` | **`open`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = open` and clears `awaiting_review`. |
-| `open` \| `resolved` | `user` \| `agent` | `delete` | *(deleted)* | Physically deletes `.agent-feedback/threads/<uuid>.json` from disk. |
+| `open` \| `resolved` | `user` \| `agent` | `delete` | *(deleted)* | Physically deletes the thread file from the store. |
 
 Thread files without `awaiting_review` (written before it existed) load as accepted.
 
@@ -191,7 +197,8 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 
 ### 3.4 Wire Projections & Requests (`protocol.rs`)
 - `StatusCounts { open: u32, resolved: u32, awaiting_review: u32, incoming: u32, total: u32 }` (`awaiting_review` counts resolved threads awaiting review, so it is part of `resolved`; Incoming threads count only in `incoming`)
-- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `awaiting_review`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_rel_path`, `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`, `origin`, `incoming`. `FeedbackDetail` also carries `origin` and `incoming`.
+- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `awaiting_review`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_path` (absolute path of the crop PNG), `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`, `origin`, `incoming`.
+- `FeedbackDetail { item, etag, resolution?, snapshot_path?, context_snapshot_path? }`, the paths being absolute paths of the crop PNGs.
 - `ListFeedbackQuery.include_incoming` also lists Incoming threads; `IncomingDecisionRequest { threads: ThreadRef[] }` with `ThreadRef { id, expected_etag? }`.
 - `WorkspaceFileEntry { path, media_type, size_bytes, open_count, resolved_count, total_count }`
 - `GitDiffFileSummary { new_path, old_path?, change_kind, media_type, basis, additions, deletions, is_binary, open_count, resolved_count, total_count }`
@@ -202,35 +209,32 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 - `DeleteFeedbackRequest { expected_etag? }`
 
 ### 3.5 Provenance & Incoming
-- **Trust boundary:** only the user's own input carries the user's authority. Thread files, PDF annotations and everything else in the workspace can be written by someone else, so the tool records what it vouches for outside the workspace.
-- **`ThreadOrigin`:** `local` (created here by the user or an agent), `pdf_annotation { author? }` (imported; `author` is the annotation's `/T`), or `repository` (a thread file this installation did not write).
-- **Trust record:** `<data dir>/workspaces/<sha256 of the canonical workspace path>.json`, where the data dir is `AGENT_FEEDBACK_DATA_DIR`, else `%LOCALAPPDATA%\agent-feedback`, `~/Library/Application Support/agent-feedback` or `$XDG_DATA_HOME` (`~/.local/share`)`/agent-feedback`. It maps thread id to origin, the `etag` of the content it vouches for, and `adopted`, plus the ids of dismissed or deleted threads. A record inside the workspace, or none at all, is ignored and every thread reads as Incoming.
-- **Rule:** a thread is trusted only while its current `etag` equals the recorded one and it is local or adopted; otherwise it is **Incoming**, and content the record does not vouch for counts as `repository`. The origin applies to the whole thread, so a forged `user` reply makes its thread Incoming again. Writes by this installation carry the trust along.
-- **Incoming is not a status.** Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`. The user adopts (**Use**) or dismisses them over stdio RPC, HTTP or CLI; dismiss deletes the file and the id stays hidden even if the file returns. Deleting any thread works the same way.
+- **Trust boundary:** only the user's own input carries the user's authority. The store lies outside the workspace, so every thread in it was written by this installation, by the user or by an agent through it. Workspace content reaches the store only as imported PDF annotations, which another person may have written.
+- **`ThreadOrigin`:** `local` (created here by the user or an agent) or `pdf_annotation { author? }` (imported; `author` is the annotation's `/T`), stored with the thread.
+- **Incoming:** an imported annotation is Incoming until the user keeps it; an annotation that changes in the PDF rewrites the imported comments and makes its thread Incoming again. Incoming is not a status. Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`. The user keeps (`feedback.adopt`) or deletes (`feedback.dismiss`) them over stdio RPC, HTTP or CLI. A deleted imported thread leaves a marker in the store, so it does not come back on the next scan.
 
 ---
 
 ## 4. Storage, PNG Blobs & Re-Anchoring (`feedback-store` & `feedback-git`)
 
-### 4.1 `.agent-feedback/` Disk Layout
+### 4.1 Store Layout
+The tool writes nothing into the workspace. Each workspace has a store in the per-user data directory: `AGENT_FEEDBACK_DATA_DIR`, else `%LOCALAPPDATA%\agent-feedback` (Windows), `~/Library/Application Support/agent-feedback` (macOS) or `$XDG_DATA_HOME` (default `~/.local/share`)`/agent-feedback`. The store is created by the first comment or imported annotation; opening a workspace creates nothing. A `.agent-feedback/` folder inside a workspace is ordinary project content to this tool: it is not read, migrated or deleted.
+
 ```text
-.agent-feedback/
-├── .gitignore                 # Ignores /.cache/, /.locks/, *.tmp*
-├── .gitattributes             # `threads/*.json text eol=lf`, `blobs/* binary`
-├── config.json                # Schema version
+<data dir>/workspaces/<sha256 of the canonical workspace path>/
 ├── threads/
 │   └── <thread-uuid>.json     # Deterministic 2-space LF JSON per thread (hard-deleted on delete)
 ├── blobs/
 │   └── <sha256>.png           # Content-addressed PNG crops (`1..=2048` px, `<= 2 MiB`)
-├── .cache/                    # Disposable local caches (never committed)
-└── .locks/                    # OS advisory lockfiles (`fd-lock`, never committed)
-    └── threads/<thread-uuid>.lock
+├── deleted/
+│   └── <thread-uuid>          # Empty marker: a deleted imported annotation stays deleted
+└── locks/
+    └── <thread-uuid>.lock     # OS advisory lockfiles (`fd-lock`)
 ```
 
-- **Advisory Locks + `etag` CAS:** Writers lock `.locks/threads/<uuid>.lock`, check optional `expected_etag = sha256(canonical_json_bytes)`, and atomically write `.tmp` -> `sync_data()` -> `rename()` with bounded Windows retry.
+- **Advisory Locks + `etag` CAS:** Writers lock `locks/<uuid>.lock`, check optional `expected_etag = sha256(canonical_json_bytes)`, and atomically write `.tmp` -> `sync_data()` -> `rename()` with bounded Windows retry.
 - **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot` and `context_snapshot` refs and removes orphaned `.png` files older than 10 minutes; it refuses to run while a thread file is corrupt. Creating a thread fails if a referenced blob is missing.
-- **Untrusted Store Contents:** The store refuses a store directory that is a symlink or junction or lies outside the workspace, and never serves a blob that is not a regular PNG file. A thread file that fails to parse or validate, or whose `id` differs from its file name, is skipped by listings and reported by `doctor`. Fields unknown to this version are kept when a thread is rewritten. A missing, empty or unparsable `config.json` counts as the default and is rewritten atomically.
-- **Git Diff Self-Pollution Guard:** Every `git` invocation in `feedback-git` passes `-- . ':!.agent-feedback'`; `agent-feedback init --private` adds `.agent-feedback/` to `.git/info/exclude`.
+- **Robustness:** A thread file that fails to parse or validate, or whose `id` differs from its file name, is skipped by listings and reported by `doctor`. Fields unknown to this version are kept when a thread is rewritten. A blob that is not a PNG file is not served.
 - **Git Never Runs Repository-Configured Programs:** `git` runs with `core.fsmonitor=false`, `protocol.allow=never`, `GIT_NO_LAZY_FETCH=1`, `--no-ext-diff --no-textconv`, and `:(literal)` pathspecs for named files. Clean/smudge filters in repository config are not neutralized.
 
 ### 4.2 Ephemeral Re-Anchoring (`AnchorResolution`)
@@ -251,7 +255,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
    - `TypstResolver` (`typst-syntax` CST + `#include` graph, Priority 20; optional `typst-exact` feature).
    - `MarkdownQuartoResolver` (`.md`/`.qmd` AST + normalized quote matcher, Priority 20).
    - `HeuristicTextResolver` (trigram + sliding-window quote matcher across workspace text sources, Priority 30).
-3. **External PDF Annotations (`pdf_annots.rs` + `feedback-app` `pdf_sync.rs`):** On reads and watcher events, workspace PDFs are scanned with `lopdf` for shown markup annotations (notes, text markup, shapes, ink; Hidden/NoView skipped); each becomes an Incoming `open` thread with origin `pdf_annotation`. Its id comes from the annotation's `/NM` name when present (otherwise position and text), so edits and moves map to the same thread; reader replies (`/IRT`) become further comments. A changed annotation rewrites the imported comments and makes the thread Incoming again. Dismissed or deleted imports stay gone. PDFs over 64 MiB, more than 2000 annotations, parse failures and parser panics are skipped without failing the listing.
+3. **External PDF Annotations (`pdf_annots.rs` + `feedback-app` `pdf_sync.rs`):** On reads and watcher events, workspace PDFs are scanned with `lopdf` for shown markup annotations (notes, text markup, shapes, ink; Hidden/NoView skipped); each becomes an Incoming `open` thread with origin `pdf_annotation`. Its id comes from the annotation's `/NM` name when present (otherwise position and text), so edits and moves map to the same thread; reader replies (`/IRT`) become further comments. A changed annotation rewrites the imported comments and makes the thread Incoming again. Deleted imports stay gone. PDFs over 64 MiB, more than 2000 annotations, parse failures and parser panics are skipped without failing the listing.
 4. **Bounded Reads:** resolvers read at most 64 MiB per file (sources, sidecars, SyncTeX after decompression) and visit at most 4096 files per walk or Typst include graph. Paths named by workspace content are checked lexically against the workspace root before the filesystem is touched, and UNC paths are rejected.
 
 ---
@@ -269,7 +273,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 - **Creating Comments:** Right-click opens a small menu: with a text selection it offers `Copy`, `Add Feedback Comment`, and on PDFs `Add Feedback Comment on Region...`; otherwise `Add Feedback Comment` (plus `Add Feedback Comment on Region...` on PDFs and images). `Add Feedback Comment on Whole File` is always last. `Add Feedback Comment on Region...` arms a one-shot crosshair drag; `Shift`+drag draws a region directly. In the code and diff viewers, clicking or dragging over line numbers selects a line range.
 - **Composer:** A textarea with `Cancel`, `Save` (`Ctrl+Enter`) and `Save & Copy` (`Ctrl+Shift+Enter`, saves and copies the agent prompt). Saving closes the composer; `Escape` cancels.
 - **Markers:** Regions are drawn as outlined boxes with a `#N` corner tag and PDF text comments as highlights; both are pass-through, so text inside them can still be selected and copied. Markers of comments awaiting review have their own colour and a dashed outline. An Incoming comment has no marker until it is shown (from the sidebar, `N incoming` or stepping), and then a grey dotted one. Clicking a box edge, tag, pin or highlight opens its card.
-- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?", "This comment was found in the project's files, not written on this computer. Keep it?"), does not attribute its comments to the user (PDF author or `Unknown author`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` / `from project files` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
+- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?"), does not attribute its comments to the user (PDF author or `PDF annotation`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
 - **Transports (`packages/feedback-protocol`):**
   - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `adoptFeedback`, `dismissFeedback`, `subscribe`.
   - Implementations: `HttpWsTransport` (`agent-feedback open`), `VsCodeWebviewTransport` (`postMessage` relayed to `--stdio-rpc`; also delegates copy, stepping and source-hint navigation to the extension), and `MockMemoryTransport` (tests).
@@ -282,11 +286,11 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 
 ### 6.3 `packages/vscode-extension` (Thin Native IDE UX)
 - Spawns `agent-feedback serve --stdio-rpc` per workspace folder (`StdioRpcClient` with clean `stdin` EOF shutdown and `host.event` subscription).
-- **Text & Diff Comments:** `vscode.CommentController` threads in file and Git diff editors, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty AgentFeedback thread at the selection directly, so no comment-provider picker appears. The composer has `Save`, `Save & Copy` and `Cancel`; thread headers carry `‹` / `›` stepping, `Copy`, `Resolve` / `Accept` / `Reopen` and delete. A to-review thread stays collapsed in the editor until it is stepped to or clicked, whereas webviews always show to-review markers. An Incoming thread has an editor thread only while it is the current comment; its header carries the same sentence as the card and offers `Keep as My Comments` and `Delete`, and it takes no replies. A kept thread from elsewhere is headed `AgentFeedback · from PDF` (or `from project files`).
+- **Text & Diff Comments:** `vscode.CommentController` threads in file and Git diff editors, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty AgentFeedback thread at the selection directly, so no comment-provider picker appears. The composer has `Save`, `Save & Copy` and `Cancel`; thread headers carry `‹` / `›` stepping, `Copy`, `Resolve` / `Accept` / `Reopen` and delete. A to-review thread stays collapsed in the editor until it is stepped to or clicked, whereas webviews always show to-review markers. An Incoming thread has an editor thread only while it is the current comment; its header carries the same sentence as the card and offers `Keep as My Comments` and `Delete`, and it takes no replies. A kept annotation is headed `AgentFeedback · from PDF`.
 - **PDF, Image & Markdown Webviews:** Opt-in custom editors (`agentFeedback.pdfViewer`, `agentFeedback.imageViewer`, `priority: "option"`), plus a preview panel for Markdown, all mounting `packages/feedback-ui`. Each is opened with one command, **`Open in AgentFeedback`**: one icon button (`comment-discussion`) in the editor title bar of PDF, image and Markdown files, hidden while the file is already shown in the AgentFeedback view, and the same entry in the Explorer context menu.
 - **Review Stepping:** `Alt+[` / `Alt+]` and the card/header steppers move through comments across the whole workspace, opening the right file or webview. Stepping stays within the current comment's section: Incoming comments in sidebar order, open and to-review comments in creation order, resolved comments newest first. Whichever way a comment becomes current (stepping, the sidebar, its editor header or a webview marker), its section's list is pinned as the walkthrough: the list is kept while comments in it are accepted or reopened, so after `Accept` or `Reopen` the next step is the next comment of that walkthrough, and comments the agent resolves during a to-review walkthrough are added at its end. With no current comment, stepping starts in the first non-empty section of Open, To review, Resolved and Incoming.
-- **Feedback Sidebar:** An Activity Bar view lists `Open (N)` and `To review (M)` (expanded) and `Resolved (K)` (collapsed) threads across all file types, with inline copy, resolve / accept / reopen and delete; clicking an item reveals it. While there are Incoming threads, an `Incoming (N)` section above Open groups them by source (`paper.pdf (3)` per PDF, `Found in project files (N)` described as not created on this computer); a group with more than ten items starts collapsed. Each group and each item has `Keep as My Comments` and `Delete`. A group is decided in one request, and `Delete` on a group asks once in a modal dialog; items, like Delete on other comments, do not ask. Threads that changed since they were shown are left Incoming, and their group says how many.
-- **Agent Handoff (Clipboard):** One prompt format (`packages/feedback-protocol/src/prompt.ts`, shared with `feedback-ui`) for every copy action. It is self-contained: workspace path, location, quote, source hints, crop PNG paths, full comment history, and the MCP/CLI command to resolve. Text from files and comments is emitted only as code spans or fenced blocks, and the header tells the agent that it is data. The status bar shows `Copy N open` (copies all open comments), followed by `· M to review` when the agent has resolved comments the user has not accepted (just `M to review`, opening the sidebar, when nothing is open) and `· K incoming` (or just `K incoming`), and single comments are copied from cards, comment headers, the sidebar, or `Save & Copy`. The prompt is only ever copied: the user pastes it, so they see what the agent receives. The formatter refuses Incoming threads, and labels a used thread from elsewhere ("from a PDF annotation, confirmed by the user").
+- **Feedback Sidebar:** An Activity Bar view lists `Open (N)` and `To review (M)` (expanded) and `Resolved (K)` (collapsed) threads across all file types, with inline copy, resolve / accept / reopen and delete; clicking an item reveals it. While there are Incoming threads, an `Incoming (N)` section above Open groups them by PDF (`paper.pdf (3)`); a group with more than ten items starts collapsed. Each group and each item has `Keep as My Comments` and `Delete`. A group is decided in one request, and `Delete` on a group asks once in a modal dialog; items, like Delete on other comments, do not ask. Threads that changed since they were shown are left Incoming, and their group says how many.
+- **Agent Handoff (Clipboard):** One prompt format (`packages/feedback-protocol/src/prompt.ts`, shared with `feedback-ui`) for every copy action. It is self-contained: workspace path, location, quote, source hints, crop PNG paths, full comment history, and the MCP/CLI command to resolve. Text from files and comments is emitted only as code spans or fenced blocks, and the header tells the agent that it is data. The status bar shows `Copy N open` (copies all open comments), followed by `· M to review` when the agent has resolved comments the user has not accepted (just `M to review`, opening the sidebar, when nothing is open) and `· K incoming` (or just `K incoming`), and single comments are copied from cards, comment headers, the sidebar, or `Save & Copy`. The prompt is only ever copied: the user pastes it, so they see what the agent receives. The formatter refuses Incoming threads, and labels a kept annotation ("from a PDF annotation, confirmed by the user"). Crop images are given by their absolute paths in the store.
 
 ---
 
@@ -297,21 +301,22 @@ Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`f
 
 | MCP Tool | Arguments | Behavior & Multimodal Payload |
 | :--- | :--- | :--- |
-| `list_feedback` | `status?: ("open" \| "resolved")[]` *(default `["open"]`)*, `path?: string` *(matches target **or** `source_hints`)*, `kind?: SelectorKind`, `limit?: u32`, `offset?: u32` | Returns `StatusCounts` + compact `FeedbackSummary[]` (`first_comment`, `last_comment`, `comment_count`, `target_summary`, `best_source_hint`, 200-char `quote_excerpt`, `snapshot_rel_path`—never base64). |
+| `list_feedback` | `status?: ("open" \| "resolved")[]` *(default `["open"]`)*, `path?: string` *(matches target **or** `source_hints`)*, `kind?: SelectorKind`, `limit?: u32`, `offset?: u32` | Returns `StatusCounts` + compact `FeedbackSummary[]` (`first_comment`, `last_comment`, `comment_count`, `target_summary`, `best_source_hint`, 200-char `quote_excerpt`, `snapshot_path`—never base64). |
 | `get_feedback` | `id: string` *(UUID or $\ge 6$-char prefix)*, `include_images?: bool` *(default `true`)*, `include_context_image?: bool` *(default `true`)* | Returns `FeedbackDetail` (`FeedbackItem` + live `AnchorResolution` + `etag`) in `TextContent`, **plus** inline MCP `ImageContent` (`image/png` base64) for `snapshot` and `context_snapshot`. |
 | `resolve_feedback` | `id: string`, `reply?: string`, `expected_etag?: string` | Appends agent `reply` if non-empty and sets `status = "resolved"`, awaiting user review. |
 | `reply_feedback` | `id: string`, `body: string`, `expected_etag?: string` | Appends agent comment to thread; on a resolved thread it puts the thread back up for review. |
 | `reopen_feedback` | `id: string`, `reply?: string`, `expected_etag?: string` | Appends agent `reply` if non-empty and sets `status = "open"`. |
 | `create_feedback` | `anchor: ArtifactAnchor`, `body: string`, `source_hints?: SourceHint[]` | Auto-populates `TextQuote`/`sha256` & runs `SourceResolver`; creates `open` thread as `agent`. |
-| `delete_feedback` | `id: string`, `expected_etag?: string` | Physically deletes `.agent-feedback/threads/<uuid>.json` from disk. |
+| `delete_feedback` | `id: string`, `expected_etag?: string` | Physically deletes the thread file from the store. |
 
 ### 7.2 CLI Subcommands & Exit Codes (`agent-feedback`)
 Global flags: `--workspace <PATH>`, `--json`, `--quiet`. Human-readable output shows each thread's origin and escapes control characters other than newline and tab.  
 Exit codes: `0` OK · `1` I/O/internal · `2` Validation/usage/path-escape · `3` Not found / ambiguous short ID · `4` `etag` conflict · `5` Invalid state · `6` Lock timeout.
 
 - **Servers & UI:** `open [target] [--port N] [--no-browser]`, `serve [--http <addr> | --stdio-rpc] [--token <SECRET>]`, `mcp [--log-file <PATH>]`
-- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>] [--incoming]`, `adopt <id>... | --from repository|<pdf>`, `dismiss <id>... | --from repository|<pdf>`, `get <id> [--embed-images]`, `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
-- **Maintenance:** `gc`, `init [--private]`, `init-skill [--target antigravity|claude|codex|generic]`, `doctor`
+- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>] [--incoming]`, `adopt <id>... | --from <pdf>` (keep), `dismiss <id>... | --from <pdf>` (delete), `get <id> [--embed-images]` (prints quoted absolute crop paths), `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
+- **Maintenance:** `gc`, `init-skill [--target antigravity|claude|codex|generic]`, `doctor` (prints the store directory)
+- Without `--workspace`, the workspace is the nearest ancestor of the current directory that has a store or a `.git` entry, else the current directory.
 
 ---
 
