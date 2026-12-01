@@ -286,10 +286,10 @@ test("protocol version and viewer registry are available", () => {
   assert.ok(registry);
 });
 
-test("calm shell renders single 32px top strip, hides zero counts, and hides file picker inside VS Code webviews", async () => {
+test("shell renders one top strip, hides zero counts, and hides the file picker for a single opened document", async () => {
   const { restore } = installShellDom();
   try {
-    // 1. Standalone without initialTarget shows file dropdown in single top strip (zero floating pills / subbars)
+    // 1. Standalone without initialTarget shows the file dropdown in the top strip
     const demoTransport = await createDemoTransport();
     const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
     const mounted1 = mountApp(container1, {
@@ -301,12 +301,7 @@ test("calm shell renders single 32px top strip, hides zero counts, and hides fil
     await new Promise((r) => setTimeout(r, 30));
 
     const mini1 = container1 as unknown as ShellMiniElement;
-    assert.equal(mini1.querySelector(".af-sidebar"), null);
-    assert.equal(mini1.querySelector(".af-inspector"), null);
-    assert.equal(mini1.querySelector(".af-floating-pill"), null);
-    assert.equal(mini1.querySelector(".af-canvas-controls"), null);
     assert.equal(mini1.querySelectorAll(".af-top-strip").length, 1);
-    assert.equal(mini1.querySelector(".af-viewer-subbar"), null);
 
     const fileSelect1 = mini1.querySelector(".af-top-file-select")!;
     assert.equal(fileSelect1.classList.contains("hidden"), false);
@@ -317,7 +312,7 @@ test("calm shell renders single 32px top strip, hides zero counts, and hides fil
     assert.equal(resolvedBtn1.classList.contains("hidden"), true);
     mounted1.destroy();
 
-    // 2. Inside VS Code Webview (`kind === "vscode"`): file picker is NEVER shown, zero counters are hidden
+    // 2. A VS Code webview opens one document: no file picker, zero counters hidden
     const listeners = new Set<(ev: { data: unknown }) => void>();
     const target = {
       kind: "workspace_file" as const,

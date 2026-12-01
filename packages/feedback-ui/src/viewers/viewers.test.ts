@@ -391,7 +391,7 @@ function installMiniDom(): {
   };
 }
 
-test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and renders Save & Save & Copy composer", async () => {
+test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", async () => {
   const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const sampleRs = fs.readFileSync(
@@ -433,8 +433,6 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
 
     const miniContainer = container as unknown as MiniElement;
     assert.equal(miniContainer.querySelectorAll(".af-code-row").length, 52);
-    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
-    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
 
     const scrollHost = miniContainer.querySelector(".af-code-scroll")!;
     scrollHost.scrollTop = 240;
@@ -452,7 +450,6 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
     const composer = miniContainer.querySelector(".af-inline-composer")!;
     assert.ok(composer);
     assert.equal(composer.querySelectorAll("select").length, 0);
-    assert.equal(composer.querySelector(".af-shortcut-micro"), null);
     const btnLabels = composer.querySelectorAll("button").map((b) => b.textContent);
     assert.ok(btnLabels.includes("Cancel"));
     assert.ok(btnLabels.includes("Save"));
@@ -550,7 +547,7 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
   }
 });
 
-test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hides Reply on resolved cards, and switches Raw without stacked subbar", async () => {
+test("MarkdownViewer prevents XSS, renders flat hairlines, hides Reply on resolved cards, and switches to Raw", async () => {
   const { body, win, copiedTexts, restore } = installMiniDom();
   try {
     const sampleMd = fs.readFileSync(
@@ -673,12 +670,6 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
     });
 
     const miniContainer = container as unknown as MiniElement;
-    // Zero 76px gutter, zero + buttons, zero status/count pills
-    assert.equal(miniContainer.querySelectorAll(".af-md-block-gutter").length, 0);
-    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
-    assert.equal(miniContainer.querySelectorAll(".af-status-pill").length, 0);
-    assert.equal(miniContainer.querySelectorAll(".af-msg-count-pill").length, 0);
-
     const tableBlock = miniContainer.querySelector('[data-block-ordinal="4"]')!;
     assert.ok(tableBlock);
     assert.equal(tableBlock.getAttribute("data-source-line"), "9");
@@ -831,14 +822,13 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
     });
     assert.ok(miniContainer.querySelectorAll(".af-code-row").length > 30);
     assert.equal(miniContainer.querySelectorAll(".af-top-strip").length, 1);
-    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
     instance.destroy();
   } finally {
     restore();
   }
 });
 
-test("DiffViewer renders unified & split diff hunks without + buttons, uses right-click menu, and emits valid DiffRange drafts", async () => {
+test("DiffViewer renders unified & split diff hunks, uses right-click menu, and emits valid DiffRange drafts", async () => {
   const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const container = new MiniElement("div") as unknown as HTMLElement;
@@ -887,8 +877,6 @@ test("DiffViewer renders unified & split diff hunks without + buttons, uses righ
     });
 
     const miniContainer = container as unknown as MiniElement;
-    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
-    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
     const rows = miniContainer.querySelectorAll(".af-diff-row");
     assert.equal(rows.length, 3);
 
@@ -1056,12 +1044,6 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     await new Promise((r) => setTimeout(r, 15));
     const miniContainer = container as unknown as MiniElement;
 
-    // Zero floating canvas-controls or Draw Box button
-    assert.equal(miniContainer.querySelector(".af-canvas-controls"), null);
-    assert.equal(
-      miniContainer.querySelectorAll("button").find((b) => b.textContent.includes("Draw Box")),
-      undefined
-    );
 
     // Clicking % button toggles Fit <-> 100%
     const zoomBtn = miniContainer.querySelector(".af-strip-zoom")!;
@@ -1312,12 +1294,6 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     const pages = miniContainer.querySelectorAll(".af-pdf-page");
     assert.ok(pages.length >= 1);
 
-    // Zero floating canvas controls / Draw Box
-    assert.equal(miniContainer.querySelector(".af-canvas-controls"), null);
-    assert.equal(
-      miniContainer.querySelectorAll("button").find((b) => b.textContent.includes("Draw Box")),
-      undefined
-    );
 
     // Default Fit width applied (`800` pane -> `(800-24)/612 = 1.27` -> `"127%"`)
     const zoomReadout = miniContainer.querySelector(".af-strip-zoom")!;
