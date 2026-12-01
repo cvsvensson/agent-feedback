@@ -7,7 +7,6 @@ import type {
 } from "@agent-feedback/protocol";
 import { FeedbackCommentsManager, type ThreadActionTarget } from "./comments";
 import {
-  resolveChatOpenCandidates,
   resolveThreadReviewPosition,
   stepReviewThread,
 } from "./feedback-view-model";
@@ -566,72 +565,6 @@ export function activate(context: vscode.ExtensionContext): void {
         const notice = `Copied ${totalOpen} open comment(s) — paste into Antigravity or Claude Code`;
         vscode.window.setStatusBarMessage(notice, 2500);
         void vscode.window.showInformationMessage(notice);
-      }
-    ),
-    vscode.commands.registerCommand(
-      "agentFeedback.sendOpenToAgent",
-      async () => {
-        const targetSessions = getTargetSessions();
-        if (targetSessions.length === 0) {
-          void vscode.window.showInformationMessage(
-            "Open a workspace folder to send AgentFeedback comments."
-          );
-          return;
-        }
-
-        const { sections, totalOpen } =
-          await collectOpenSections(targetSessions);
-        if (totalOpen === 0) {
-          void vscode.window.showInformationMessage(
-            "No open feedback comments to send."
-          );
-          return;
-        }
-
-        const prompt = formatMultiWorkspaceOpenPromptForAgent(sections);
-        await vscode.env.clipboard.writeText(prompt);
-
-        const availableCommands = await vscode.commands.getCommands(true);
-        const { primaryQueryCommand, fallbackFocusCommands } =
-          resolveChatOpenCandidates(availableCommands);
-
-        let chatDispatched = false;
-        if (primaryQueryCommand) {
-          try {
-            await vscode.commands.executeCommand(primaryQueryCommand, {
-              query: prompt,
-            });
-            chatDispatched = true;
-          } catch (err) {
-            log(
-              `Chat command ${primaryQueryCommand} failed: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
-          }
-        }
-
-        if (!chatDispatched) {
-          for (const fallbackCmd of fallbackFocusCommands) {
-            try {
-              await vscode.commands.executeCommand(fallbackCmd);
-              chatDispatched = true;
-              break;
-            } catch (err) {
-              log(
-                `Fallback chat command ${fallbackCmd} failed: ${
-                  err instanceof Error ? err.message : String(err)
-                }`
-              );
-            }
-          }
-        }
-
-        void vscode.window.showInformationMessage(
-          chatDispatched
-            ? "Feedback prompt sent (also copied to clipboard — Ctrl+V if needed)"
-            : "Feedback prompt copied to clipboard — paste into Antigravity or Claude Code"
-        );
       }
     ),
     {

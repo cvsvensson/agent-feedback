@@ -120,12 +120,6 @@
         "icon": "$(sync)"
       },
       {
-        "command": "agentFeedback.sendOpenToAgent",
-        "title": "Send Open Feedback to Agent",
-        "category": "AgentFeedback",
-        "icon": "$(send)"
-      },
-      {
         "command": "agentFeedback.openThread",
         "title": "Open Feedback Comment",
         "category": "AgentFeedback"

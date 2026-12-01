@@ -11,7 +11,6 @@ import {
   buildFeedbackTreeGroups,
   formatCommentPreview,
   formatThreadLocationLabel,
-  resolveChatOpenCandidates,
   resolveThreadReviewPosition,
   stepReviewThread,
 } from "./feedback-view-model";
@@ -566,26 +565,6 @@ test("a To review walkthrough reaches threads that come up for review after it b
   assert.equal(s3.target?.detail.item.id, r4.item.id);
 });
 
-test("resolveChatOpenCandidates prioritizes workbench.action.chat.open and IDE chat fallbacks", () => {
-  const withStandard = resolveChatOpenCandidates([
-    "editor.action.copy",
-    "workbench.action.chat.open",
-    "antigravity.focusChat",
-  ]);
-  assert.equal(withStandard.primaryQueryCommand, "workbench.action.chat.open");
-  assert.deepEqual(withStandard.fallbackFocusCommands, ["antigravity.focusChat"]);
-
-  const antigravityOnly = resolveChatOpenCandidates([
-    "antigravity.agent.chat.focus",
-    "cascade.focus",
-  ]);
-  assert.equal(antigravityOnly.primaryQueryCommand, null);
-  assert.deepEqual(antigravityOnly.fallbackFocusCommands, [
-    "cascade.focus",
-    "antigravity.agent.chat.focus",
-  ]);
-});
-
 test("vscode-extension package.json contributes clipboard-first menus, Save & Copy, and stepping buttons/keybindings", () => {
   const pkgPath = path.resolve("package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
@@ -625,17 +604,12 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
     )
   );
 
-  // Clipboard-first sidebar header + Open (N) group row; sendOpenToAgent demoted from view/title
+  // Clipboard-first sidebar header + Open (N) group row
   assert.ok(
     pkg.contributes.menus["view/title"]?.some(
       (m) =>
         m.command === "agentFeedback.copyOpenForAgent" &&
         m.group === "navigation@1"
-    )
-  );
-  assert.ok(
-    !pkg.contributes.menus["view/title"]?.some(
-      (m) => m.command === "agentFeedback.sendOpenToAgent"
     )
   );
   assert.ok(
