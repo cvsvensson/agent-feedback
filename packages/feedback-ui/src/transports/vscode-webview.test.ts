@@ -113,9 +113,9 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
                 type: "rpc.response",
                 id,
                 error: {
-                  code: -32003,
+                  code: "not_found",
+                  rpcCode: -32003,
                   message: "Thread not found",
-                  data: { code: "not_found" },
                 },
               });
             } else if (method === "feedback.resolve") {
@@ -237,11 +237,6 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
     { threadId: "t-1", index: 2, total: 4 },
     { threadId: "t-1", index: 3, total: 5 },
   ]);
-  assert.deepEqual(transport.getLatestReviewState(), {
-    threadId: "t-1",
-    index: 3,
-    total: 5,
-  });
 
   // 5. Outgoing bridge messages: openSourceHint, copyThreadPrompt, stepThread
   const hint: SourceHint = {

@@ -209,7 +209,6 @@ interface StoredMockFile {
 }
 
 export class MockMemoryTransport implements FeedbackTransport {
-  readonly kind = "mock" as const;
   readonly capabilities: TransportCapabilities = {
     supportsGitDiff: true,
     supportsBlobUpload: true,

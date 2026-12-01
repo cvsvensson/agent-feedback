@@ -286,8 +286,6 @@ async function mountArtifactWebview(
         },
         getThreadDetail: (threadId) =>
           resolveDetailFallback(session, threadId, options),
-        getReviewPosition: (threadId) =>
-          resolveReviewPos(session, threadId, options),
         onStepThread: async (direction, currentThreadId) => {
           if (options.onStepThread) {
             await options.onStepThread(session, direction, currentThreadId);

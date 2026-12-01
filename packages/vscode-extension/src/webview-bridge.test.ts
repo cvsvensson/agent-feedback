@@ -48,8 +48,7 @@ const SAMPLE_DETAIL: FeedbackDetail = {
   },
 };
 
-test("webview bridge handles clipboard.copyThreadPrompt, review.stepThread, and reviewState messages", async () => {
-  const posted: unknown[] = [];
+test("webview bridge handles clipboard.copyThreadPrompt and review.stepThread messages", async () => {
   const copied: string[] = [];
   const notices: string[] = [];
   const stepped: Array<{ direction: "prev" | "next"; id: string }> = [];
@@ -60,14 +59,13 @@ test("webview bridge handles clipboard.copyThreadPrompt, review.stepThread, and 
     workspaceName: "DemoWS",
     workspaceRoot: "/repo",
     binaryPath: "/repo/target/debug/agent-feedback",
-    postMessage: (msg: unknown) => posted.push(msg),
+    postMessage: () => undefined,
     copyToClipboard: async (text: string) => {
       copied.push(text);
     },
     showInformationMessage: (msg: string) => notices.push(msg),
     getThreadDetail: async (id: string) =>
       id === SAMPLE_DETAIL.item.id ? SAMPLE_DETAIL : null,
-    getReviewPosition: () => ({ index: 2, total: 4 }),
     onStepThread: async (direction: "prev" | "next", currentThreadId: string) => {
       stepped.push({ direction, id: currentThreadId });
     },
@@ -109,17 +107,6 @@ test("webview bridge handles clipboard.copyThreadPrompt, review.stepThread, and 
   );
   assert.deepEqual(stepped, [{ direction: "next", id: SAMPLE_DETAIL.item.id }]);
   assert.deepEqual(focused, [SAMPLE_DETAIL.item.id]);
-
-  await handleWebviewBridgeMessage(
-    { type: "review.selectThread", threadId: SAMPLE_DETAIL.item.id },
-    ctx
-  );
-  assert.deepEqual(posted[0], {
-    type: "webview.reviewState",
-    threadId: SAMPLE_DETAIL.item.id,
-    index: 2,
-    total: 4,
-  });
 
   assert.deepEqual(
     buildSelectThreadMessage(SAMPLE_DETAIL.item.id, { index: 2, total: 4 }),

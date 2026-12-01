@@ -6,3 +6,4 @@ export * from "./origin.js";
 export * from "./prompt.js";
 export * from "./transport.js";
 export * from "./viewer.js";
+export * from "./webview.js";

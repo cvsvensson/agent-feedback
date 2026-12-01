@@ -15,6 +15,8 @@ import type {
 import type {
   DraftAnchorInput,
   FeedbackTransport,
+  HostReviewState,
+  StepDirection,
   TransportCapabilities,
   Unsubscribe,
 } from "@agent-feedback/protocol";
@@ -73,11 +75,6 @@ export interface DocumentUiEffect {
   line?: number;
 }
 
-export interface ReviewPositionState {
-  threadId?: ThreadId | null;
-  index: number;
-  total: number;
-}
 
 export interface DocumentViewerState {
   workspaceName: string;
@@ -90,7 +87,7 @@ export interface DocumentViewerState {
   showResolved: boolean;
   revealedResolvedThreadId: ThreadId | null;
   selectedThreadId: ThreadId | null;
-  reviewState: ReviewPositionState | null;
+  reviewState: HostReviewState | null;
   draftAnchor: DraftAnchorInput | null;
   draftBody: string;
   viewerModeByPath: Record<string, string>;
@@ -243,7 +240,7 @@ export class DocumentViewerStore {
   private readonly effectListeners = new Set<
     (effect: DocumentUiEffect) => void
   >();
-  private unsubscribeHost: Unsubscribe | null = null;
+  private unsubscribeHost: Unsubscribe[] = [];
   private refreshSeq = 0;
   private openSeq = 0;
   private disposed = false;
@@ -272,7 +269,7 @@ export class DocumentViewerStore {
       draftAnchor: null,
       draftBody: "",
       viewerModeByPath: {},
-      hasExplicitInitialTarget: transport.kind === "vscode",
+      hasExplicitInitialTarget: false,
       capabilities: { ...transport.capabilities },
       loading: false,
       wsConnected: false,
@@ -349,7 +346,7 @@ export class DocumentViewerStore {
     });
   }
 
-  setReviewState(reviewState: ReviewPositionState | null): void {
+  setReviewState(reviewState: HostReviewState | null): void {
     this.setState({ reviewState });
   }
 
@@ -458,12 +455,20 @@ export class DocumentViewerStore {
     initialTarget?: ArtifactTarget | string | null;
     serverInfo?: DocumentServerInfo;
   }): Promise<void> {
-    if (this.unsubscribeHost) {
-      this.unsubscribeHost();
-    }
-    this.unsubscribeHost = this.transport.subscribe((event) => {
-      void this.handleHostEvent(event);
+    this.unsubscribeAll();
+    this.unsubscribeHost = [
+      this.transport.subscribe((event) => {
+        void this.handleHostEvent(event);
+      }),
+    ];
+    const onSelect = this.transport.onSelectThreadRequest?.((threadId) => {
+      void this.selectThread(threadId, { scroll: true });
     });
+    const onReview = this.transport.onReviewState?.((reviewState) => {
+      this.setReviewState(reviewState);
+    });
+    if (onSelect) this.unsubscribeHost.push(onSelect);
+    if (onReview) this.unsubscribeHost.push(onReview);
 
     if (options?.serverInfo) {
       this.setState({
@@ -478,8 +483,7 @@ export class DocumentViewerStore {
 
     const rawInitial =
       options?.initialTarget ?? options?.serverInfo?.initial_target ?? null;
-    const hasExplicitInitial =
-      this.transport.kind === "vscode" || Boolean(rawInitial);
+    const hasExplicitInitial = Boolean(rawInitial);
     this.setState({
       hasExplicitInitialTarget: hasExplicitInitial,
       loading: true,
@@ -515,12 +519,14 @@ export class DocumentViewerStore {
 
   dispose(): void {
     this.disposed = true;
-    if (this.unsubscribeHost) {
-      this.unsubscribeHost();
-      this.unsubscribeHost = null;
-    }
+    this.unsubscribeAll();
     this.listeners.clear();
     this.effectListeners.clear();
+  }
+
+  private unsubscribeAll(): void {
+    for (const unsubscribe of this.unsubscribeHost) unsubscribe();
+    this.unsubscribeHost = [];
   }
 
   async refreshWorkspaceCatalog(): Promise<void> {
@@ -742,15 +748,19 @@ export class DocumentViewerStore {
     return { index: idx + 1, total: list.length };
   }
 
-  async stepThreadLocal(
-    direction: "prev" | "next",
-    currentThreadId?: ThreadId | null
-  ): Promise<FeedbackDetail | null> {
-    const refId = currentThreadId ?? this.state.selectedThreadId;
-    const visible = this.stepList(refId);
-    if (visible.length === 0) return null;
+  /** Steps in the host's review order while it reports one, and among this document's threads otherwise. */
+  async stepThread(
+    direction: StepDirection,
+    currentThreadId: ThreadId | null
+  ): Promise<void> {
+    if (currentThreadId && this.transport.stepThread && (this.state.reviewState?.total ?? 0) > 0) {
+      this.transport.stepThread(direction, currentThreadId);
+      return;
+    }
+    const visible = this.stepList(currentThreadId);
+    if (visible.length === 0) return;
 
-    const curIdx = refId ? visible.findIndex((d) => d.item.id === refId) : -1;
+    const curIdx = visible.findIndex((d) => d.item.id === currentThreadId);
     let nextIdx: number;
     if (curIdx >= 0) {
       nextIdx =
@@ -760,7 +770,7 @@ export class DocumentViewerStore {
     } else {
       nextIdx = direction === "next" ? 0 : visible.length - 1;
     }
-    return this.selectThread(visible[nextIdx]!.item.id, { scroll: true });
+    await this.selectThread(visible[nextIdx]!.item.id, { scroll: true });
   }
 
   async cycleOpenThread(): Promise<FeedbackDetail | null> {

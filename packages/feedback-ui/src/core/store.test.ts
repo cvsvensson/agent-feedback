@@ -155,8 +155,8 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.ok(
     effects.some((e) => e.kind === "scroll_to_thread" && e.threadId === t2.item.id)
   );
-  const steppedBack = await store.stepThreadLocal("prev", t2.item.id);
-  assert.equal(steppedBack?.item.id, t1.item.id);
+  await store.stepThread("prev", t2.item.id);
+  assert.equal(store.getSnapshot().selectedThreadId, t1.item.id);
   assert.deepEqual(store.getReviewPosition(t1.item.id), { index: 1, total: 2 });
 
   // 5. Live artifact.changed preserves active in-progress draft

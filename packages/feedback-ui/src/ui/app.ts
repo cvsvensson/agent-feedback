@@ -16,7 +16,7 @@ import {
   getTargetPath,
 } from "../core/store.js";
 import { createIcon } from "../icons.js";
-import type { VsCodeWebviewTransport } from "../transports/vscode-webview.js";
+
 import { createDefaultViewerRegistry } from "../viewers/registry.js";
 import type { ExtendedViewerCallbacks } from "../viewers/inline-widgets.js";
 import { clearChildren, el } from "./dom.js";
@@ -190,12 +190,8 @@ export function mountApp(
     threadId: ThreadId,
     explicitDetail?: FeedbackDetail
   ): Promise<void> {
-    if (
-      transport.kind === "vscode" &&
-      "copyThreadPrompt" in transport &&
-      typeof (transport as VsCodeWebviewTransport).copyThreadPrompt === "function"
-    ) {
-      (transport as VsCodeWebviewTransport).copyThreadPrompt(threadId);
+    if (transport.copyThreadPrompt) {
+      transport.copyThreadPrompt(threadId);
       return;
     }
 
@@ -257,21 +253,7 @@ export function mountApp(
       showStatusToast("Copied \u2713");
     },
     async onStepThread(direction, currentThreadId) {
-      const snap = store.getSnapshot();
-      if (
-        transport.kind === "vscode" &&
-        snap.reviewState !== null &&
-        snap.reviewState.total > 0 &&
-        "stepThread" in transport &&
-        typeof (transport as VsCodeWebviewTransport).stepThread === "function"
-      ) {
-        (transport as VsCodeWebviewTransport).stepThread(
-          direction,
-          currentThreadId
-        );
-        return;
-      }
-      await store.stepThreadLocal(direction, currentThreadId);
+      await store.stepThread(direction, currentThreadId);
     },
     onShowChange: transport.showChange
       ? (threadId) => transport.showChange!(threadId)
@@ -280,12 +262,8 @@ export function mountApp(
       return store.getReviewPosition(threadId);
     },
     onNavigateSourceHint(hint) {
-      if (
-        transport.kind === "vscode" &&
-        "openSourceHint" in transport &&
-        typeof (transport as VsCodeWebviewTransport).openSourceHint === "function"
-      ) {
-        (transport as VsCodeWebviewTransport).openSourceHint(hint);
+      if (transport.openSourceHint) {
+        transport.openSourceHint(hint);
       } else {
         void store.openPath(hint.path, { line: hint.lines.start_line });
       }
@@ -320,7 +298,6 @@ export function mountApp(
 
   function renderTopStrip(state: DocumentViewerState): void {
     const showFilePicker =
-      transport.kind !== "vscode" &&
       !state.hasExplicitInitialTarget &&
       (state.files.length > 0 || state.diffs.length > 0);
 
@@ -572,24 +549,15 @@ export function mountApp(
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (e.key === "[" || e.code === "BracketLeft") {
+      const direction =
+        e.key === "[" || e.code === "BracketLeft"
+          ? "prev"
+          : e.key === "]" || e.code === "BracketRight"
+            ? "next"
+            : null;
+      if (direction) {
         e.preventDefault();
-        const curId = store.getSnapshot().selectedThreadId;
-        if (curId) {
-          void viewerCallbacks.onStepThread?.("prev", curId);
-        } else {
-          void store.stepThreadLocal("prev", null);
-        }
-        return;
-      }
-      if (e.key === "]" || e.code === "BracketRight") {
-        e.preventDefault();
-        const curId = store.getSnapshot().selectedThreadId;
-        if (curId) {
-          void viewerCallbacks.onStepThread?.("next", curId);
-        } else {
-          void store.stepThreadLocal("next", null);
-        }
+        void store.stepThread(direction, store.getSnapshot().selectedThreadId);
         return;
       }
     }
@@ -609,21 +577,6 @@ export function mountApp(
     window.addEventListener("keydown", onWindowKeyDown);
   }
 
-  let unsubVsCodeSelect: (() => void) | null = null;
-  let unsubVsCodeReview: (() => void) | null = null;
-  if (transport.kind === "vscode") {
-    const vsTransport = transport as VsCodeWebviewTransport;
-    if (typeof vsTransport.onSelectThreadRequest === "function") {
-      unsubVsCodeSelect = vsTransport.onSelectThreadRequest((threadId) => {
-        void store.selectThread(threadId, { scroll: true });
-      });
-    }
-    if (typeof vsTransport.onReviewState === "function") {
-      unsubVsCodeReview = vsTransport.onReviewState((reviewState) => {
-        store.setReviewState(reviewState);
-      });
-    }
-  }
 
   renderAll(store.getSnapshot());
   void store.boot({
@@ -640,8 +593,7 @@ export function mountApp(
       }
       unsubscribeState();
       unsubscribeEffects();
-      unsubVsCodeSelect?.();
-      unsubVsCodeReview?.();
+
       if (typeof window !== "undefined") {
         window.removeEventListener("keydown", onWindowKeyDown);
       }

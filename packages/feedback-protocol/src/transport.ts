@@ -16,9 +16,11 @@ import type {
   ResolveFeedbackRequest,
   SafeRelativePath,
   Sha256Hex,
+  SourceHint,
   ThreadId,
   WorkspaceFileEntry,
 } from "./generated/index.js";
+import type { HostReviewState, StepDirection } from "./webview.js";
 
 export type TransportErrorCode =
   | "validation_error"
@@ -95,7 +97,6 @@ export interface RefreshFeedbackInput {
  * - `MockMemoryTransport` (in-memory test harness)
  */
 export interface FeedbackTransport {
-  readonly kind: "http" | "vscode" | "mock" | string;
   readonly capabilities: TransportCapabilities;
 
   // Artifact discovery & reading
@@ -139,9 +140,20 @@ export interface FeedbackTransport {
   adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]>;
   /** Delete: deletes Incoming threads for good. */
   dismissFeedback(input: IncomingDecisionRequest): Promise<void>;
+  // Optional host actions; the viewer does the work itself where a host lacks one.
   /** Opens the host's diff of the thread's commented file since the comment was written. */
   showChange?(id: ThreadId): void;
+  /** Copies the thread's agent prompt through the host. */
+  copyThreadPrompt?(id: ThreadId): void;
+  /** Opens a source hint in the host's editor. */
+  openSourceHint?(hint: SourceHint): void;
+  /** Steps in the host's review order; used while the host has reported a review state. */
+  stepThread?(direction: StepDirection, currentThreadId: ThreadId): void;
 
   // Live host synchronization
   subscribe(listener: (event: HostEvent) => void): Unsubscribe;
+  /** The host asks the viewer to select a thread. */
+  onSelectThreadRequest?(listener: (id: ThreadId | null) => void): Unsubscribe;
+  /** The host reports the selected thread's place in its review order. */
+  onReviewState?(listener: (state: HostReviewState) => void): Unsubscribe;
 }

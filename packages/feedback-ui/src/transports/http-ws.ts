@@ -181,7 +181,6 @@ export function isDemoModeRequested(search?: string): boolean {
 }
 
 export class HttpWsTransport implements FeedbackTransport {
-  readonly kind = "http" as const;
   capabilities: TransportCapabilities = {
     supportsGitDiff: false,
     supportsBlobUpload: true,

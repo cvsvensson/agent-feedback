@@ -22,6 +22,11 @@ import type {
 import type {
   ArtifactBytes,
   FeedbackTransport,
+  HostReviewState,
+  HostToWebviewMessage,
+  StepDirection,
+  WebviewRpcError,
+  WebviewToHostMessage,
   ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
   ReadArtifactOptions,
@@ -95,21 +100,11 @@ const KNOWN_ERROR_CODES = new Set<TransportErrorCode>([
   "internal_error",
 ]);
 
-function mapRpcError(err: {
-  code?: number | string;
-  message?: string;
-  data?: { code?: string; details?: unknown };
-}): TransportError {
-  const rawCode = err.data?.code ?? (typeof err.code === "string" ? err.code : undefined);
-  const code: TransportErrorCode =
-    rawCode && KNOWN_ERROR_CODES.has(rawCode as TransportErrorCode)
-      ? (rawCode as TransportErrorCode)
-      : "internal_error";
-  return new TransportError(
-    code,
-    err.message ?? "VS Code RPC error",
-    { details: err.data?.details ?? err.data }
-  );
+function mapRpcError(err: WebviewRpcError): TransportError {
+  const code: TransportErrorCode = KNOWN_ERROR_CODES.has(err.code as TransportErrorCode)
+    ? (err.code as TransportErrorCode)
+    : "internal_error";
+  return new TransportError(code, err.message, { details: err.details });
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -232,14 +227,9 @@ export function detectVsCodeWebviewContext(
   );
 }
 
-export interface WebviewReviewState {
-  threadId?: ThreadId | null;
-  index: number;
-  total: number;
-}
 
 export class VsCodeWebviewTransport implements FeedbackTransport {
-  readonly kind = "vscode" as const;
+
   capabilities: TransportCapabilities;
   readonly initialTarget: ArtifactTarget | null;
   readonly workspaceName: string;
@@ -253,10 +243,10 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     (threadId: ThreadId | null) => void
   >();
   private readonly reviewStateListeners = new Set<
-    (state: WebviewReviewState) => void
+    (state: HostReviewState) => void
   >();
   private pendingSelectThread: ThreadId | null | undefined = undefined;
-  private latestReviewState: WebviewReviewState | null = null;
+  private latestReviewState: HostReviewState | null = null;
   private readonly onMessageBound: (ev: { data: unknown }) => void;
   private bodyObserver: MutationObserver | null = null;
   private rpcSeq = 0;
@@ -328,88 +318,67 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
 
     this.onMessageBound = (ev) => this.handleWindowMessage(ev);
     this.win.addEventListener("message", this.onMessageBound);
-    this.vscodeApi.postMessage({ type: "webview.ready" });
+    this.post({ type: "webview.ready" });
   }
 
   private handleWindowMessage(ev: { data: unknown }): void {
-    const msg = ev.data as Record<string, unknown> | null | undefined;
+    const msg = ev.data as HostToWebviewMessage | null | undefined;
     if (!msg || typeof msg !== "object") return;
 
     switch (msg.type) {
       case "rpc.response": {
-        const id = typeof msg.id === "string" ? msg.id : "";
-        const pending = this.pending.get(id);
+        const pending = this.pending.get(msg.id);
         if (!pending) return;
-        this.pending.delete(id);
-        if (msg.error && typeof msg.error === "object") {
-          pending.reject(
-            mapRpcError(
-              msg.error as {
-                code?: number | string;
-                message?: string;
-                data?: { code?: string; details?: unknown };
-              }
-            )
-          );
+        this.pending.delete(msg.id);
+        if (msg.error) {
+          pending.reject(mapRpcError(msg.error));
         } else {
           pending.resolve(msg.result);
         }
         break;
       }
 
-      case "host.event": {
-        const event = msg.event as HostEvent | undefined;
-        if (event && typeof event.event === "string") {
-          for (const listener of this.hostListeners) {
-            listener(event);
-          }
+      case "host.event":
+        for (const listener of this.hostListeners) {
+          listener(msg.event);
         }
         break;
-      }
 
-      case "webview.selectThread": {
-        const threadId =
-          typeof msg.threadId === "string" ? msg.threadId : null;
-        if (
-          typeof msg.reviewIndex === "number" &&
-          typeof msg.reviewTotal === "number"
-        ) {
-          this.emitReviewState({
-            threadId,
-            index: msg.reviewIndex,
-            total: msg.reviewTotal,
-          });
-        }
+      case "webview.selectThread":
+        this.emitReviewState({
+          threadId: msg.threadId,
+          index: msg.reviewIndex,
+          total: msg.reviewTotal,
+        });
         if (this.selectThreadListeners.size === 0) {
-          this.pendingSelectThread = threadId;
+          this.pendingSelectThread = msg.threadId;
         } else {
           for (const listener of this.selectThreadListeners) {
-            listener(threadId);
+            listener(msg.threadId);
           }
         }
         break;
-      }
 
-      case "webview.reviewState": {
-        if (typeof msg.index === "number" && typeof msg.total === "number") {
-          this.emitReviewState({
-            threadId: typeof msg.threadId === "string" ? msg.threadId : undefined,
-            index: msg.index,
-            total: msg.total,
-          });
-        }
+      case "webview.reviewState":
+        this.emitReviewState({
+          threadId: msg.threadId,
+          index: msg.index,
+          total: msg.total,
+        });
         break;
-      }
     }
   }
 
-  private emitReviewState(state: WebviewReviewState): void {
+  private emitReviewState(state: HostReviewState): void {
     this.latestReviewState = state;
     for (const listener of this.reviewStateListeners) {
       listener(state);
     }
   }
 
+  private post(message: WebviewToHostMessage): void {
+    if (!this.disposed) this.vscodeApi.postMessage(message);
+  }
   private rpc<T>(method: string, params: unknown = {}): Promise<T> {
     if (this.disposed) {
       return Promise.reject(
@@ -422,12 +391,7 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
         resolve: resolve as (value: unknown) => void,
         reject,
       });
-      this.vscodeApi.postMessage({
-        type: "rpc.request",
-        id,
-        method,
-        params,
-      });
+      this.post({ type: "rpc.request", id, method, params });
     });
   }
 
@@ -560,37 +524,19 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
   }
 
   openSourceHint(hint: SourceHint): void {
-    if (this.disposed) return;
-    this.vscodeApi.postMessage({
-      type: "editor.openSourceHint",
-      hint,
-    });
+    this.post({ type: "editor.openSourceHint", hint });
   }
 
   copyThreadPrompt(threadId: ThreadId): void {
-    if (this.disposed) return;
-    this.vscodeApi.postMessage({
-      type: "clipboard.copyThreadPrompt",
-      threadId,
-    });
+    this.post({ type: "clipboard.copyThreadPrompt", threadId });
   }
 
   showChange(threadId: ThreadId): void {
-    if (this.disposed) return;
-    this.vscodeApi.postMessage({ type: "review.showChange", threadId });
+    this.post({ type: "review.showChange", threadId });
   }
 
-  stepThread(direction: "prev" | "next", currentThreadId: ThreadId): void {
-    if (this.disposed) return;
-    this.vscodeApi.postMessage({
-      type: "review.stepThread",
-      direction,
-      currentThreadId,
-    });
-  }
-
-  getLatestReviewState(): WebviewReviewState | null {
-    return this.latestReviewState;
+  stepThread(direction: StepDirection, currentThreadId: ThreadId): void {
+    this.post({ type: "review.stepThread", direction, currentThreadId });
   }
 
   subscribe(listener: (event: HostEvent) => void): Unsubscribe {
@@ -618,7 +564,7 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     };
   }
 
-  onReviewState(listener: (state: WebviewReviewState) => void): Unsubscribe {
+  onReviewState(listener: (state: HostReviewState) => void): Unsubscribe {
     this.reviewStateListeners.add(listener);
     if (this.latestReviewState !== null) {
       const latest = this.latestReviewState;
