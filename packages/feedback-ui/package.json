@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs",
+    "test:viewer": "node scripts/test-viewer.mjs",
     "build:app": "node scripts/build.mjs",
     "build:bundle": "node scripts/build.mjs --bundle",
     "build": "npm run build:app && npm run build:bundle"

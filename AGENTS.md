@@ -35,3 +35,4 @@ The user opens workspaces they did not fully author, and the feedback is acted o
 ## 6. Verification
 - Before finishing any task, run the relevant gates (`cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, `npm test`) and report exact exit codes.
 - Before packaging a `.vsix`, also run `npm run test:vscode -w agent-feedback-vscode`: it starts a real VS Code with the extension on a temporary demo workspace and checks the commands and views. It opens a window, so it is separate from `npm test`.
+- Before packaging, also run `npm run test:viewer -w @agent-feedback/ui`: it loads the viewer in a headless Edge/Chrome at 600px against the demo data and checks markers, cards, menus and the composer; screenshots land in `packages/feedback-ui/dist/viewer-test/`.

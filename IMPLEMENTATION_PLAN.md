@@ -3,20 +3,20 @@
 > **Spec:** [DESIGN.md](./DESIGN.md) · **Rules:** [AGENTS.md](./AGENTS.md)
 
 ## Current State
-Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.5.0 is packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
+Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
 
 ## Phase 1 — Playtest Loop
-The owner uses the 0.5.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
+The owner uses the latest `.vsix` in their real workflow; its status bar tooltip names the build (date and commit). Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
 `cargo run -p xtask -- demo` resets `dist/demo-workspace/`, a folder with comments in every state and a checklist for testing a build by hand.
 
 ## Phase 2 — Open Review Items
 - Review the Incoming code (keep, delete, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.
 - Clean/smudge filters set in a repository's own Git config can still run during `git status`.
-- Load the standalone viewer in a real browser to confirm it works under its Content-Security-Policy.
 
 ## Phase 3 — Tests That Check What the Agent Receives
 - **Golden corpus (done):** `crates/agent-feedback/tests/agent_view.rs` and `packages/feedback-protocol/src/prompt.golden.test.ts` compare what MCP, the CLI and the copied prompt give for every demo thread (plus a Typst PDF comment) with `fixtures/golden/` (`AGENT_FEEDBACK_BLESS=1` rewrites them); `edit_scenarios.rs` checks where comments go after scripted edits. Not covered: PDF region crops (no pure-Rust renderer) and Quarto.
 - **Agent round trip:** a fresh agent receives only the prompt and must identify the passage and the request; compare with ground truth.
+- **Viewer (done):** `npm run test:viewer -w @agent-feedback/ui` (`packages/feedback-ui/scripts/test-viewer.mjs`) loads the real viewer bundle from `agent-feedback serve --http` in a headless Edge/Chrome/Chromium at 600×900 against a fresh demo workspace and checks, through the DevTools protocol with real mouse and keyboard input, what is drawn and clickable: CSP, strip counts, marker positions, cards, the right-click menu, the composer, region drags and crops, Incoming, stepping and Copy. It saves a screenshot per document in `packages/feedback-ui/dist/viewer-test/`. It covers the standalone transport only; the VS Code webview transport (stepping, copy and selection go through the extension) is not covered. Known failure: a PDF highlight stays put when its text moves down the page.
 - **Usability runs:** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1.
 
 ## Phase 4 — Show Change
@@ -50,7 +50,8 @@ Prefer deleting to adding.
   npm test
   ```
   If `target\debug\agent-feedback.exe` is locked (extension running), add `--target-dir target/verify` to the cargo commands and delete `target/verify` and `target/dist` afterwards.
-- Before packaging, `npm run test:vscode -w agent-feedback-vscode` must also pass: it opens a VS Code window briefly (the first run downloads VS Code into `.vscode-test/`) and checks the demo checklist in a temporary demo workspace and profile. Webview contents (cards and markers in the PDF, image and Markdown views) are not covered and still need a look by hand.
-- Package with `cargo run --target-dir target/verify -p xtask -- dist` (builds UI, extension and release binary, writes `dist/agent-feedback-vscode-<version>.vsix`).
+- Before packaging, `npm run test:vscode -w agent-feedback-vscode` must also pass: it opens a VS Code window briefly (the first run downloads VS Code into `.vscode-test/`) and checks the demo checklist in a temporary demo workspace and profile.
+- Before packaging, `npm run test:viewer -w @agent-feedback/ui` must also pass (about 20 s plus builds; needs Edge, Chrome or Chromium installed, `AGENT_FEEDBACK_BROWSER` picks one): it checks the PDF, image and Markdown views in a headless browser at 600px.
+- Package with `cargo run --target-dir target/verify -p xtask -- dist` (builds UI, extension and release binary, writes `dist/agent-feedback-vscode.vsix`, overwriting the previous build, and stamps the build's date and commit into it).
 - A failing gate gets fixed, not reported and left.
 - Commit to `main` in small logical chunks once gates pass. No AI attribution trailers in commit messages.
