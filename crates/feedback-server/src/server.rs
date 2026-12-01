@@ -34,7 +34,7 @@ impl Default for ServerConfig {
     }
 }
 
-/// Handle to a running loopback HTTP + WebSocket Studio server.
+/// Handle to a running loopback HTTP + WebSocket viewer server.
 pub struct RunningServer {
     local_addr: SocketAddr,
     session_token: String,
@@ -63,7 +63,7 @@ impl RunningServer {
         )
     }
 
-    pub fn studio_url(&self) -> String {
+    pub fn viewer_url(&self) -> String {
         format!("http://{}/#token={}", self.local_addr, self.session_token)
     }
 
@@ -86,7 +86,7 @@ impl Drop for RunningServer {
     }
 }
 
-/// Starts the loopback `axum` HTTP + WebSocket Studio server over [`FeedbackService`].
+/// Starts the loopback `axum` HTTP + WebSocket viewer server over [`FeedbackService`].
 pub struct FeedbackServer;
 
 impl FeedbackServer {

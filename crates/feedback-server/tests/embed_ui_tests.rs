@@ -15,7 +15,7 @@ fn test_config(ws: &std::path::Path) -> ServiceConfig {
     ServiceConfig::new(ws).with_data_dir(std::env::temp_dir().join("agent-feedback-test-data"))
 }
 #[tokio::test]
-async fn embedded_ui_serves_compiled_studio_index_and_assets() {
+async fn embedded_ui_serves_compiled_viewer_index_and_assets() {
     let ws = TempDir::new().expect("create temp workspace");
     let service =
         Arc::new(FeedbackService::open(test_config(ws.path())).expect("open feedback service"));
@@ -57,11 +57,11 @@ async fn embedded_ui_serves_compiled_studio_index_and_assets() {
     let root_html = String::from_utf8(root_bytes.to_vec()).unwrap();
     assert!(
         root_html.contains("main.js"),
-        "expected compiled Studio index.html referencing main.js, got:\n{root_html}"
+        "expected compiled viewer index.html referencing main.js, got:\n{root_html}"
     );
     assert!(
         !root_html.contains("AGENT_FEEDBACK_DEV_UI_DIR"),
-        "expected embedded Studio UI instead of fallback stub"
+        "expected embedded viewer instead of fallback stub"
     );
     // The CSP allows no inline script, so every script must be loaded from a file.
     assert!(root_html

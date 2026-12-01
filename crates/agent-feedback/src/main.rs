@@ -315,17 +315,17 @@ fn run_http_server(
         let initial_target = config.initial_target.clone();
         let running = FeedbackServer::start(Arc::clone(&svc), config).await?;
 
-        let mut studio_url = running.studio_url();
+        let mut viewer_url = running.viewer_url();
         if let Some(ref target) = initial_target {
-            studio_url.push_str("&target=");
-            studio_url.push_str(&url_encode(target));
+            viewer_url.push_str("&target=");
+            viewer_url.push_str(&url_encode(target));
         }
         let base_url = running.base_url();
         let ws_url = running.ws_url();
 
         output::print_server_start(
             &ServerStartInfo {
-                url: &studio_url,
+                url: &viewer_url,
                 base_url: &base_url,
                 ws_url: &ws_url,
                 session_token: running.session_token(),
@@ -337,7 +337,7 @@ fn run_http_server(
         )?;
 
         if launch_browser {
-            if let Err(err) = open::that(&studio_url) {
+            if let Err(err) = open::that(&viewer_url) {
                 warn!("failed to launch browser automatically: {err}");
             }
         }

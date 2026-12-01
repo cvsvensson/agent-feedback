@@ -733,6 +733,6 @@ async fn tcp_server_binds_loopback_and_shuts_down_cleanly() {
         .unwrap();
     assert!(server.local_addr().ip().is_loopback());
     assert_eq!(server.session_token().len(), 64);
-    assert!(server.studio_url().contains("#token="));
+    assert!(server.viewer_url().contains("#token="));
     server.shutdown().await;
 }

@@ -18,7 +18,7 @@ struct Cli {
 enum Command {
     /// Export canonical JSON Schemas and TypeScript bindings from `feedback-domain`.
     Codegen(codegen::CodegenArgs),
-    /// Build frontend Studio assets and embed them into `agent-feedback`.
+    /// Build the viewer assets and embed them into `agent-feedback`.
     Build(build::BuildArgs),
     /// Build release binary, VS Code extension media/bin, and `.vsix` package under `dist/`.
     Dist,
