@@ -6,6 +6,7 @@ use crate::item::{
     AuthorKind, CommentMessage, FeedbackItem, FeedbackStatus, CURRENT_SCHEMA_VERSION,
 };
 use crate::primitives::{MessageId, ThreadId};
+use crate::provenance::ThreadOrigin;
 
 impl FeedbackItem {
     /// Creates a new `open` feedback thread with one initial comment (`DESIGN.md §3.2`).
@@ -53,6 +54,8 @@ impl FeedbackItem {
             id,
             status: FeedbackStatus::Open,
             awaiting_review: false,
+            origin: ThreadOrigin::Local,
+            incoming: false,
             anchor,
             source_hints,
             created_at: now,

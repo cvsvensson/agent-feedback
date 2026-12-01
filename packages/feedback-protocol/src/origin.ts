@@ -1,7 +1,7 @@
 import type { AuthorKind, FeedbackDetail } from "./generated/index.js";
 
 function annotationAuthor(detail: FeedbackDetail): string | null {
-  const origin = detail.origin;
+  const origin = detail.item.origin;
   if (origin?.kind !== "pdf_annotation") return null;
   const author = origin.author?.replace(/\s+/g, " ").trim().slice(0, 60);
   return author || null;
@@ -19,37 +19,24 @@ function targetFileName(detail: FeedbackDetail): string | null {
  * are not Incoming.
  */
 export function incomingNote(detail: FeedbackDetail): string | null {
-  if (!detail.incoming) return null;
-  if (detail.origin?.kind === "pdf_annotation") {
-    const file = targetFileName(detail);
-    const author = annotationAuthor(detail);
-    return `Annotation found in ${file ?? "the PDF"}${author ? ` by ${author}` : ""}. Keep it as a comment?`;
-  }
-  return "This comment was found in the project's files, not written on this computer. Keep it?";
+  if (!detail.item.incoming) return null;
+  const file = targetFileName(detail);
+  const author = annotationAuthor(detail);
+  return `Annotation found in ${file ?? "the PDF"}${author ? ` by ${author}` : ""}. Keep it as a comment?`;
 }
 
 /** Short origin tag of a kept thread the user did not type here ("from PDF"); otherwise `null`. */
 export function originTag(detail: FeedbackDetail): string | null {
-  if (detail.incoming) return null;
-  switch (detail.origin?.kind) {
-    case "pdf_annotation":
-      return "from PDF";
-    case "repository":
-      return "from project files";
-    default:
-      return null;
-  }
+  if (detail.item.incoming) return null;
+  return detail.item.origin?.kind === "pdf_annotation" ? "from PDF" : null;
 }
 
 /**
  * Name shown for a comment's author. Until a thread is kept, user comments are not
- * attributed to the user: they carry the annotation's author, or "Unknown author".
+ * attributed to the user: they carry the annotation's author, or "PDF annotation".
  */
 export function commentAuthorName(detail: FeedbackDetail, author: AuthorKind): string {
   if (author === "agent") return "Agent";
-  if (!detail.incoming) return "You";
-  if (detail.origin?.kind === "pdf_annotation") {
-    return annotationAuthor(detail) ?? "PDF annotation";
-  }
-  return "Unknown author";
+  if (!detail.item.incoming) return "You";
+  return annotationAuthor(detail) ?? "PDF annotation";
 }

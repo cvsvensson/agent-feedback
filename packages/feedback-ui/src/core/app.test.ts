@@ -494,7 +494,7 @@ test("Save & Copy closes composer (selectedThreadId === null), triggers clipboar
                     target_path: "notes.md",
                     quote_excerpt: null,
                     has_snapshot: false,
-                    snapshot_rel_path: null,
+                    snapshot_path: null,
                     first_comment: "Clarify section 2",
                     last_comment: null,
                     comment_count: 1,

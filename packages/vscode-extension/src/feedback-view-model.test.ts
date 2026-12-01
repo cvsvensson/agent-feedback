@@ -681,35 +681,19 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
   );
 });
 
-test("Incoming threads form a first section, grouped per PDF and then the repository, and stepping stays inside it", () => {
-  const pdf = (id: string, file: string, createdAt: string) => ({
-    detail: {
-      ...makeDetail({
-        id,
-        status: "open",
-        createdAt,
-        body: "note",
-        target: { kind: "workspace_file", path: file, media_type: "pdf" },
-        selector: { kind: "whole_artifact" },
-      }),
-      origin: { kind: "pdf_annotation" as const, author: "Ana" },
-      incoming: true,
-    },
-  });
-  const repo = {
-    detail: {
-      ...makeDetail({
-        id: "00000013-0000-4000-8000-000000000013",
-        status: "resolved",
-        awaitingReview: true,
-        createdAt: "2026-11-30T09:00:00Z",
-        body: "old comment",
-        target: { kind: "workspace_file", path: "src/a.rs", media_type: "text" },
-        selector: { kind: "whole_artifact" },
-      }),
-      origin: { kind: "repository" as const },
-      incoming: true,
-    },
+test("Incoming threads form a first section, grouped per PDF, and stepping stays inside it", () => {
+  const pdf = (id: string, file: string, createdAt: string) => {
+    const detail = makeDetail({
+      id,
+      status: "open",
+      createdAt,
+      body: "note",
+      target: { kind: "workspace_file", path: file, media_type: "pdf" },
+      selector: { kind: "whole_artifact" },
+    });
+    detail.item.origin = { kind: "pdf_annotation", author: "Ana" };
+    detail.item.incoming = true;
+    return { detail };
   };
   const own = {
     detail: makeDetail({
@@ -725,25 +709,24 @@ test("Incoming threads form a first section, grouped per PDF and then the reposi
   const a = pdf("00000011-0000-4000-8000-000000000011", "docs/paper.pdf", "2026-11-30T09:30:00Z");
   const other = pdf("00000015-0000-4000-8000-000000000015", "zeta.pdf", "2026-11-30T07:00:00Z");
 
-  const groups = buildFeedbackTreeGroups([repo, b, own, other, a]);
+  const groups = buildFeedbackTreeGroups([b, own, other, a]);
   assert.deepEqual(
     groups.map((g) => g.label),
-    ["Incoming (4)", "Open (1)", "To review (0)", "Resolved (0)"]
+    ["Incoming (3)", "Open (1)", "To review (0)", "Resolved (0)"]
   );
   assert.deepEqual(
     groups[0]!.sources!.map((s) => [s.label, s.items.map((e) => e.detail.item.id)]),
     [
       ["paper.pdf", [a.detail.item.id, b.detail.item.id]],
       ["zeta.pdf", [other.detail.item.id]],
-      ["Found in project files", [repo.detail.item.id]],
     ]
   );
   assert.equal(buildFeedbackTreeGroups([own])[0]!.section, "open");
 
-  const step = stepReviewThread([repo, b, own, other, a], {
+  const step = stepReviewThread([b, own, other, a], {
     direction: "next",
     currentThreadId: b.detail.item.id,
   });
   assert.equal(step.target?.detail.item.id, other.detail.item.id);
-  assert.equal(step.total, 4);
+  assert.equal(step.total, 3);
 });

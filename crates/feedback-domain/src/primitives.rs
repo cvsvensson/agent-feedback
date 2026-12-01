@@ -895,7 +895,7 @@ impl ViewportInfo {
     }
 }
 
-/// Reference to a content-addressed binary blob (e.g., `.agent-feedback/blobs/<sha256>.png`).
+/// Reference to a content-addressed PNG blob in the workspace's store (`blobs/<sha256>.png`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct BlobRef {
     pub sha256: Sha256Hex,

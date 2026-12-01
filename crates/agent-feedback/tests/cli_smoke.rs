@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use feedback_domain::{
-    FeedbackDetail, FeedbackStatus, ListFeedbackResponse, SelectorKind, Sha256Hex,
+    FeedbackDetail, FeedbackStatus, ListFeedbackResponse, SelectorKind, Sha256Hex, ThreadOrigin,
 };
+use feedback_store::{DiskFeedbackStore, FeedbackStore, StoreLayout};
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -26,15 +27,20 @@ fn setup_workspace() -> TempDir {
     ws
 }
 
+fn test_data_dir() -> PathBuf {
+    std::env::temp_dir().join("agent-feedback-test-data")
+}
+
 fn cli(ws: &Path) -> Command {
     let mut cmd = Command::cargo_bin("agent-feedback").expect("locate agent-feedback binary");
-    cmd.env(
-        "AGENT_FEEDBACK_DATA_DIR",
-        std::env::temp_dir().join("agent-feedback-test-data"),
-    )
-    .arg("--workspace")
-    .arg(ws);
+    cmd.env("AGENT_FEEDBACK_DATA_DIR", test_data_dir())
+        .arg("--workspace")
+        .arg(ws);
     cmd
+}
+
+fn store_layout(ws: &Path) -> StoreLayout {
+    StoreLayout::for_workspace(&test_data_dir(), &fs::canonicalize(ws).unwrap())
 }
 
 fn parse_stdout_json<T: serde::de::DeserializeOwned>(output: &Output) -> T {
@@ -60,13 +66,6 @@ fn parse_stderr_error(output: &Output) -> Value {
 #[test]
 fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
     let ws = setup_workspace();
-
-    // 1. init --json -> exit 0
-    let init_out = cli(ws.path()).args(["init", "--json"]).output().unwrap();
-    assert_eq!(init_out.status.code(), Some(0));
-    let init_json: Value = parse_stdout_json(&init_out);
-    assert_eq!(init_json["config"]["schema_version"], 1);
-    assert!(ws.path().join(".agent-feedback/threads").is_dir());
 
     // 2. create on sample.rs lines 5-10 -> exit 0, open, auto-populated quote.exact
     let create_rs = cli(ws.path())
@@ -228,10 +227,7 @@ fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
     assert_eq!(resolve_md.status.code(), Some(0));
 
     // 10. delete physically removes thread JSON from disk -> get returns exit 3
-    let rs_thread_path = ws
-        .path()
-        .join(".agent-feedback/threads")
-        .join(format!("{}.json", rs_detail.item.id));
+    let rs_thread_path = store_layout(ws.path()).thread_path(rs_detail.item.id);
     assert!(rs_thread_path.exists());
 
     let del_out = cli(ws.path())
@@ -259,10 +255,8 @@ fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
 
     // 12. gc removes unreferenced blob files older than its grace period
     let orphan_sha = Sha256Hex::hash_bytes(b"orphan-blob");
-    let orphan_path = ws
-        .path()
-        .join(".agent-feedback/blobs")
-        .join(format!("{orphan_sha}.png"));
+    let orphan_path = store_layout(ws.path()).blob_path(&orphan_sha);
+    fs::create_dir_all(orphan_path.parent().unwrap()).unwrap();
     fs::write(&orphan_path, b"not-referenced").unwrap();
     fs::File::options()
         .write(true)
@@ -281,7 +275,6 @@ fn cli_full_two_state_lifecycle_gc_and_exit_codes() {
     let doctor_out = cli(ws.path()).args(["doctor", "--json"]).output().unwrap();
     assert_eq!(doctor_out.status.code(), Some(0));
     let doctor_json: Value = parse_stdout_json(&doctor_out);
-    assert_eq!(doctor_json["store_initialized"], true);
     assert_eq!(doctor_json["active_threads"], 1);
 }
 
@@ -291,17 +284,12 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
     let sub = ws.path().join("nested/dir");
     fs::create_dir_all(&sub).unwrap();
 
-    assert_eq!(
-        cli(ws.path())
-            .args(["init", "--quiet"])
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(0)
-    );
+    cli(ws.path())
+        .args(["create", "--file", "sample.rs", "--message", "First", "--quiet"])
+        .assert()
+        .success();
 
-    // Auto-discover workspace root from nested subdirectory without --workspace
+    // Auto-discover the workspace root, which has comments, from a nested subdirectory
     let mut create_whole = Command::cargo_bin("agent-feedback").unwrap();
     let whole_out = create_whole
         .env(
@@ -613,24 +601,33 @@ fn human_output_escapes_terminal_control_characters() {
 }
 
 #[test]
-fn incoming_threads_are_listed_on_request_and_adopted_by_source() {
+fn incoming_threads_are_listed_on_request_and_kept_by_pdf() {
     let ws = setup_workspace();
-    let other_machine = TempDir::new().unwrap();
-    cli(ws.path())
-        .env("AGENT_FEEDBACK_DATA_DIR", other_machine.path())
-        .args(["create", "--file", "sample.rs", "--message", "From elsewhere"])
-        .assert()
-        .success();
+    fs::copy(fixture_path("sample.pdf"), ws.path().join("paper.pdf")).unwrap();
+    let created: FeedbackDetail = parse_stdout_json(
+        &cli(ws.path())
+            .args(["create", "--file", "paper.pdf", "--message", "Annotation", "--json"])
+            .output()
+            .unwrap(),
+    );
+    // As if imported from an annotation in `paper.pdf`.
+    DiskFeedbackStore::new(store_layout(ws.path()).root())
+        .mutate_thread(created.item.id, None, &mut |item| {
+            item.origin = ThreadOrigin::PdfAnnotation { author: None };
+            item.incoming = true;
+            Ok(())
+        })
+        .unwrap();
 
     let listed: ListFeedbackResponse =
         parse_stdout_json(&cli(ws.path()).args(["list", "--json"]).output().unwrap());
     assert!(listed.items.is_empty());
     assert_eq!(listed.counts.incoming, 1);
     let human = cli(ws.path()).args(["list", "--incoming"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&human.stdout).contains("[incoming, repository]"));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("[incoming, pdf_annotation]"));
 
     cli(ws.path())
-        .args(["adopt", "--from", "repository"])
+        .args(["adopt", "--from", "paper.pdf"])
         .assert()
         .success();
     let listed: ListFeedbackResponse =

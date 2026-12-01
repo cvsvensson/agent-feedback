@@ -3,6 +3,6 @@ import type { AnchorSelector } from "./AnchorSelector.js";
 import type { ArtifactTarget } from "./ArtifactTarget.js";
 
 /**
- * Factored immutable artifact anchor stored in `.agent-feedback/threads/<uuid>.json`.
+ * Factored immutable artifact anchor stored with its thread.
  */
 export type ArtifactAnchor = { target: ArtifactTarget, selector: AnchorSelector, };

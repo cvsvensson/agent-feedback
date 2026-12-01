@@ -12,7 +12,7 @@ use crate::skill::{InitSkillArgs, McpArgs};
     about = "Editor-independent human-in-the-loop and AI agent feedback CLI"
 )]
 pub struct Cli {
-    /// Workspace root directory (defaults to nearest `.agent-feedback` / `.git` ancestor or cwd).
+    /// Workspace root directory (defaults to the nearest `.git` ancestor or cwd).
     #[arg(long, global = true, value_name = "PATH")]
     pub workspace: Option<PathBuf>,
 
@@ -50,16 +50,14 @@ pub enum Command {
     Reopen(ReopenArgs),
     /// Physically delete a feedback thread file from disk.
     Delete(DeleteArgs),
-    /// Use Incoming threads: accept them as ordinary threads that agents can see.
+    /// Keep Incoming threads: make them ordinary threads that agents can see.
     Adopt(DecideArgs),
-    /// Dismiss Incoming threads: delete them and keep them from coming back.
+    /// Delete Incoming threads and keep them from coming back.
     Dismiss(DecideArgs),
     /// Trigger re-anchoring / refresh broadcast across workspace threads.
     Refresh(RefreshArgs),
-    /// Prune unreferenced binary PNG blobs from `.agent-feedback/blobs/`.
+    /// Prune unreferenced PNG crops from the workspace's store.
     Gc,
-    /// Initialize `.agent-feedback/` storage in the workspace.
-    Init(InitArgs),
     /// Emit an agent `SKILL.md` workflow guide.
     InitSkill(InitSkillArgs),
     /// Inspect workspace store health, drift status, and stale/corrupt files.
@@ -111,7 +109,7 @@ pub struct ListArgs {
     /// Number of matched threads to skip.
     #[arg(long)]
     pub offset: Option<u32>,
-    /// Also list Incoming threads (from a PDF or the repository, not yet adopted).
+    /// Also list Incoming threads (PDF annotations not yet kept).
     #[arg(long)]
     pub incoming: bool,
 }
@@ -120,7 +118,7 @@ pub struct ListArgs {
 pub struct GetArgs {
     /// Full UUID or >=6-character short ID prefix.
     pub id: String,
-    /// Include embedded snapshot blob path details when available.
+    /// Print the paths of the crop images, if any.
     #[arg(long)]
     pub embed_images: bool,
 }
@@ -200,7 +198,7 @@ pub struct DecideArgs {
     /// Full UUIDs or >=6-character short ID prefixes.
     #[arg(required_unless_present = "from")]
     pub ids: Vec<String>,
-    /// Every Incoming thread from one source: `repository` or the workspace path of a PDF.
+    /// Every Incoming thread from one PDF, given by its workspace path.
     #[arg(long, value_name = "SOURCE", conflicts_with = "ids")]
     pub from: Option<String>,
 }
@@ -214,12 +212,6 @@ pub struct RefreshArgs {
     pub path: Option<String>,
 }
 
-#[derive(Debug, Args)]
-pub struct InitArgs {
-    /// Add `.agent-feedback/` to `.git/info/exclude` for private solo workflows.
-    #[arg(long)]
-    pub private: bool,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "snake_case")]

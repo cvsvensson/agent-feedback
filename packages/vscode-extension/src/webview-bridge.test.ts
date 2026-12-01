@@ -10,6 +10,7 @@ import {
 const SAMPLE_DETAIL: FeedbackDetail = {
   etag: "e".repeat(64),
   resolution: null,
+  snapshot_path: `/data/agent-feedback/workspaces/k/blobs/${"a".repeat(64)}.png`,
   item: {
     schema_version: 1,
     id: "abcdef12-0000-4000-8000-000000000001",
@@ -92,7 +93,7 @@ test("webview bridge handles clipboard.copyThreadPrompt, review.stepThread, and 
   assert.equal(copied.length, 1);
   assert.ok(copied[0]!.includes("/repo/target/debug/agent-feedback resolve abcdef12"));
   assert.ok(copied[0]!.includes("Fix axis ticks on the left margin."));
-  assert.ok(copied[0]!.includes(`.agent-feedback/blobs/${"a".repeat(64)}.png`));
+  assert.ok(copied[0]!.includes(`/data/agent-feedback/workspaces/k/blobs/${"a".repeat(64)}.png`));
   assert.deepEqual(notices, [
     "Copied comment instructions — paste into Antigravity or Claude Code",
   ]);

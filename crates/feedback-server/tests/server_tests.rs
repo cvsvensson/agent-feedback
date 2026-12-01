@@ -656,7 +656,7 @@ async fn websocket_receives_live_store_updated_from_external_disk_write() {
     fs::write(ws.path().join("notes.md"), "# Notes\n\nBody\n").unwrap();
 
     let (svc, router, token) = setup_router(&ws, None);
-    svc.init_workspace(false).unwrap();
+    fs::create_dir_all(svc.store().layout().threads_dir()).unwrap();
     let _watcher = svc.start_watcher().unwrap();
 
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -673,7 +673,7 @@ async fn websocket_receives_live_store_updated_from_external_disk_write() {
     .unwrap();
     assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
 
-    let external_store = DiskFeedbackStore::new(svc.workspace_root());
+    let external_store = DiskFeedbackStore::new(svc.store().layout().root());
     let ext_item = FeedbackItem::create(
         ArtifactAnchor {
             target: ArtifactTarget::WorkspaceFile {

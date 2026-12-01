@@ -362,7 +362,7 @@ test("an Incoming thread is counted apart, shown only while selected, and become
   assert.deepEqual(store.getReviewPosition(foreign.item.id), { index: 1, total: 1 });
 
   const used = await store.adoptThread(foreign.item.id);
-  assert.equal(used?.incoming, false);
+  assert.equal(used?.item.incoming, false);
   assert.equal(store.getSnapshot().selectedThreadId, foreign.item.id);
   assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, incoming: 0, total: 2 });
   store.dispose();

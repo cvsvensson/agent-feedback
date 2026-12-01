@@ -111,7 +111,7 @@ export function mountApp(
   const incomingCountBtn = el("button", {
     type: "button",
     className: "af-strip-open-btn af-strip-incoming-btn hidden",
-    title: "Show the next comment found in the project's files",
+    title: "Show the next annotation found in this PDF",
     onClick: () => {
       void store.cycleIncomingThread();
     },
@@ -204,7 +204,7 @@ export function mountApp(
       explicitDetail ??
       snap.threadsById.get(threadId) ??
       (await transport.getFeedback(threadId).catch(() => null));
-    if (!detail || detail.incoming) return;
+    if (!detail || detail.item.incoming) return;
     const promptText = formatThreadPromptForAgent(detail, {
       workspaceName: snap.workspaceName,
       workspaceRoot: snap.workspaceRoot,

@@ -450,7 +450,7 @@ impl AnchorSelector {
     }
 }
 
-/// Factored immutable artifact anchor stored in `.agent-feedback/threads/<uuid>.json`.
+/// Factored immutable artifact anchor stored with its thread.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ArtifactAnchor {
     pub target: ArtifactTarget,

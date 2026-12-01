@@ -227,8 +227,6 @@ export class MockMemoryTransport implements FeedbackTransport {
     { bytes: Uint8Array; ref: BlobRef }
   >();
   private readonly items = new Map<ThreadId, FeedbackItem>();
-  private readonly origins = new Map<ThreadId, ThreadOrigin>();
-  private readonly incomingIds = new Set<ThreadId>();
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private idSeq = 1;
   private clockMs = Date.parse("2026-11-30T08:00:00.000Z");
@@ -390,11 +388,11 @@ export class MockMemoryTransport implements FeedbackTransport {
     return { status: { kind: "exact" }, confidence: "deterministic" };
   }
 
-  /** Makes a thread Incoming with the given origin, as if it arrived from outside. */
+  /** Makes a thread Incoming with the given origin, as if it was imported. */
   markIncoming(id: ThreadId, origin: ThreadOrigin): void {
-    this.findItemOrThrow(id);
-    this.origins.set(id, origin);
-    this.incomingIds.add(id);
+    const item = this.findItemOrThrow(id);
+    item.origin = origin;
+    item.incoming = true;
   }
 
   private toDetail(item: FeedbackItem): FeedbackDetail {
@@ -403,8 +401,6 @@ export class MockMemoryTransport implements FeedbackTransport {
       item: clone,
       etag: this.computeEtag(clone),
       resolution: this.resolveAnchor(clone),
-      origin: this.origins.get(item.id) ?? { kind: "local" },
-      incoming: this.incomingIds.has(item.id),
     };
   }
 
@@ -457,15 +453,15 @@ export class MockMemoryTransport implements FeedbackTransport {
       best_source_hint: item.source_hints?.[0] ?? null,
       quote_excerpt: quoteExcerpt,
       has_snapshot: Boolean(snap),
-      snapshot_rel_path: snap ? `.agent-feedback/blobs/${snap.sha256}.png` : null,
+      snapshot_path: snap ? `/mock-store/blobs/${snap.sha256}.png` : null,
       first_comment: firstComment,
       last_comment: lastComment,
       comment_count: item.comments.length,
       created_at: item.created_at,
       updated_at: item.updated_at,
       drift_status: resolution.status,
-      origin: this.origins.get(item.id) ?? { kind: "local" },
-      incoming: this.incomingIds.has(item.id),
+      origin: item.origin ?? { kind: "local" },
+      incoming: Boolean(item.incoming),
     };
   }
 
@@ -691,7 +687,7 @@ export class MockMemoryTransport implements FeedbackTransport {
       });
     }
 
-    const trusted = pathScoped.filter((i) => !this.incomingIds.has(i.id));
+    const trusted = pathScoped.filter((i) => !i.incoming);
     const counts: StatusCounts = {
       open: trusted.filter((i) => i.status === "open").length,
       resolved: trusted.filter((i) => i.status === "resolved").length,
@@ -909,7 +905,7 @@ export class MockMemoryTransport implements FeedbackTransport {
     return input.threads.map((ref) => {
       const item = this.findItemOrThrow(ref.id);
       this.assertEtag(item, ref.expected_etag);
-      this.incomingIds.delete(item.id);
+      item.incoming = false;
       const detail = this.toDetail(item);
       this.emitEvent({
         event: "store.updated",

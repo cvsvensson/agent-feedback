@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -9,7 +11,7 @@ use crate::anchor::{
 };
 use crate::item::{AuthorKind, FeedbackItem, FeedbackStatus};
 use crate::primitives::{BlobRef, SafeRelativePath, Sha256Hex, ThreadId};
-use crate::provenance::{Provenance, ThreadOrigin};
+use crate::provenance::ThreadOrigin;
 
 /// Maximum number of characters included in `FeedbackSummary::quote_excerpt`.
 pub const SUMMARY_QUOTE_MAX_CHARS: usize = 200;
@@ -95,8 +97,9 @@ pub struct FeedbackSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_excerpt: Option<String>,
     pub has_snapshot: bool,
+    /// Absolute path of the snapshot crop PNG.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_rel_path: Option<SafeRelativePath>,
+    pub snapshot_path: Option<String>,
     pub first_comment: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_comment: Option<String>,
@@ -107,9 +110,17 @@ pub struct FeedbackSummary {
     pub drift_status: Option<AnchorDriftStatus>,
     #[ts(as = "Option<ThreadOrigin>", optional)]
     pub origin: ThreadOrigin,
-    /// Not local and not yet adopted by the user; hidden from agents.
+    /// Imported and not yet kept by the user; hidden from agents.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incoming: bool,
+}
+
+/// Absolute path of a blob stored in `blobs_dir`.
+pub fn blob_path(blobs_dir: &Path, blob: &BlobRef) -> String {
+    blobs_dir
+        .join(format!("{}.png", blob.sha256))
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl FeedbackSummary {
@@ -117,7 +128,7 @@ impl FeedbackSummary {
         item: &FeedbackItem,
         etag: Sha256Hex,
         resolution: Option<&AnchorResolution>,
-        provenance: &Provenance,
+        blobs_dir: &Path,
     ) -> Self {
         let best_source_hint = item
             .source_hints
@@ -134,9 +145,7 @@ impl FeedbackSummary {
 
         let snapshot_blob = item.anchor.selector.snapshot();
         let has_snapshot = snapshot_blob.is_some();
-        let snapshot_rel_path = snapshot_blob.and_then(|blob| {
-            SafeRelativePath::new(format!(".agent-feedback/blobs/{}.png", blob.sha256)).ok()
-        });
+        let snapshot_path = snapshot_blob.map(|blob| blob_path(blobs_dir, blob));
 
         let first_comment = item
             .comments
@@ -161,15 +170,15 @@ impl FeedbackSummary {
             best_source_hint,
             quote_excerpt,
             has_snapshot,
-            snapshot_rel_path,
+            snapshot_path,
             first_comment,
             last_comment,
             comment_count: u32::try_from(item.comments.len()).unwrap_or(u32::MAX),
             created_at: item.created_at,
             updated_at: item.updated_at,
             drift_status: resolution.map(|r| r.status.clone()),
-            origin: provenance.origin.clone(),
-            incoming: provenance.incoming,
+            origin: item.origin.clone(),
+            incoming: item.incoming,
         }
     }
 }
@@ -222,10 +231,12 @@ pub struct FeedbackDetail {
     pub etag: Sha256Hex,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<AnchorResolution>,
-    #[ts(as = "Option<ThreadOrigin>", optional)]
-    pub origin: ThreadOrigin,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub incoming: bool,
+    /// Absolute path of the snapshot crop PNG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_path: Option<String>,
+    /// Absolute path of the context crop PNG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_snapshot_path: Option<String>,
 }
 
 /// Workspace file entry returned to single-file viewer / editor integrations.
@@ -418,7 +429,7 @@ pub struct ThreadRef {
     pub expected_etag: Option<Sha256Hex>,
 }
 
-/// Request to adopt (Use) or dismiss Incoming threads in one call.
+/// Request to keep (adopt) or delete (dismiss) Incoming threads in one call.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct IncomingDecisionRequest {
     pub threads: Vec<ThreadRef>,

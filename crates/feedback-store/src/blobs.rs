@@ -1,4 +1,4 @@
-//! Content-addressed PNG blob store (`.agent-feedback/blobs/<sha256>.png`).
+//! Content-addressed PNG blob store (`blobs/<sha256>.png` in the workspace's store).
 
 use std::collections::HashSet;
 use std::fs;
@@ -10,7 +10,6 @@ use feedback_domain::{AnchorSelector, BlobRef, DomainError, Sha256Hex};
 use image::{ImageFormat, ImageReader, Limits};
 
 use crate::error::StoreError;
-use crate::layout::StoreLayout;
 use crate::store::{write_file_atomic, DiskFeedbackStore, FeedbackStore};
 
 /// Maximum accepted PNG blob payload size (2 MiB).
@@ -33,10 +32,6 @@ pub trait BlobStore: Send + Sync {
     fn gc_unreferenced_blobs(&self) -> Result<u32, StoreError>;
 }
 
-/// Resolves the canonical on-disk path for a content-addressed blob.
-pub fn blob_file_path(layout: &StoreLayout, sha256: &Sha256Hex) -> PathBuf {
-    layout.blob_path(sha256)
-}
 
 impl BlobStore for DiskFeedbackStore {
     fn blob_path(&self, sha256: &Sha256Hex) -> PathBuf {
@@ -44,11 +39,9 @@ impl BlobStore for DiskFeedbackStore {
     }
 
     fn get_blob(&self, sha256: &Sha256Hex) -> Result<Vec<u8>, StoreError> {
-        self.layout().check_dirs()?;
         let path = self.layout().blob_path(sha256);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return Err(StoreError::io("read", path, io::Error::other("not a regular file"))),
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 return Err(DomainError::NotFound {
                     entity: "blob".to_string(),
@@ -57,8 +50,7 @@ impl BlobStore for DiskFeedbackStore {
                 .into())
             }
             Err(err) => return Err(StoreError::io("read", path, err)),
-        }
-        let bytes = fs::read(&path).map_err(|err| StoreError::io("read", &path, err))?;
+        };
         if !bytes.starts_with(PNG_SIGNATURE) {
             return Err(StoreError::io("read", path, io::Error::other("not a PNG file")));
         }
@@ -70,7 +62,7 @@ impl BlobStore for DiskFeedbackStore {
         let sha256 = Sha256Hex::hash_bytes(png_bytes);
         let byte_size = u64::try_from(png_bytes.len()).unwrap_or(u64::MAX);
 
-        self.ensure_initialized()?;
+        self.layout().ensure_initialized()?;
         let target_path = self.layout().blob_path(&sha256);
         // Rewriting an existing blob too restarts its gc grace period.
         if let Err(err) = write_file_atomic(&target_path, png_bytes) {

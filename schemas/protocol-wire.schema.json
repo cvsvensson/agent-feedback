@@ -427,7 +427,7 @@
       ]
     },
     "ArtifactAnchor": {
-      "description": "Factored immutable artifact anchor stored in `.agent-feedback/threads/<uuid>.json`.",
+      "description": "Factored immutable artifact anchor stored with its thread.",
       "type": "object",
       "properties": {
         "selector": {
@@ -756,7 +756,7 @@
       ]
     },
     "BlobRef": {
-      "description": "Reference to a content-addressed binary blob (e.g., `.agent-feedback/blobs/<sha256>.png`).",
+      "description": "Reference to a content-addressed PNG blob in the workspace's store (`blobs/<sha256>.png`).",
       "type": "object",
       "properties": {
         "byte_size": {
@@ -1059,17 +1059,18 @@
       "description": "Full thread detail paired with optimistic concurrency `etag` and live `AnchorResolution`.",
       "type": "object",
       "properties": {
+        "context_snapshot_path": {
+          "description": "Absolute path of the context crop PNG.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "etag": {
           "$ref": "#/$defs/Sha256Hex"
         },
-        "incoming": {
-          "type": "boolean"
-        },
         "item": {
           "$ref": "#/$defs/FeedbackItem"
-        },
-        "origin": {
-          "$ref": "#/$defs/ThreadOrigin"
         },
         "resolution": {
           "anyOf": [
@@ -1080,16 +1081,22 @@
               "type": "null"
             }
           ]
+        },
+        "snapshot_path": {
+          "description": "Absolute path of the snapshot crop PNG.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "item",
-        "etag",
-        "origin"
+        "etag"
       ]
     },
     "FeedbackItem": {
-      "description": "Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.",
+      "description": "Canonical feedback thread, persisted as `threads/<uuid>.json` in the workspace's store.",
       "type": "object",
       "properties": {
         "anchor": {
@@ -1112,6 +1119,13 @@
         },
         "id": {
           "$ref": "#/$defs/ThreadId"
+        },
+        "incoming": {
+          "description": "Imported and not yet kept by the user; hidden from agents (`DESIGN.md §3.5`).",
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/ThreadOrigin"
         },
         "schema_version": {
           "type": "integer",
@@ -1199,7 +1213,7 @@
           "$ref": "#/$defs/ThreadId"
         },
         "incoming": {
-          "description": "Not local and not yet adopted by the user; hidden from agents.",
+          "description": "Imported and not yet kept by the user; hidden from agents.",
           "type": "boolean"
         },
         "last_comment": {
@@ -1223,14 +1237,11 @@
         "short_id": {
           "type": "string"
         },
-        "snapshot_rel_path": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SafeRelativePath"
-            },
-            {
-              "type": "null"
-            }
+        "snapshot_path": {
+          "description": "Absolute path of the snapshot crop PNG.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "status": {
@@ -1477,7 +1488,7 @@
       ]
     },
     "IncomingDecisionRequest": {
-      "description": "Request to adopt (Use) or dismiss Incoming threads in one call.",
+      "description": "Request to keep (adopt) or delete (dismiss) Incoming threads in one call.",
       "type": "object",
       "properties": {
         "threads": {
@@ -1896,10 +1907,10 @@
       "format": "uuid"
     },
     "ThreadOrigin": {
-      "description": "Where a thread came from, as far as this installation can vouch for it (`DESIGN.md §3.5`).",
+      "description": "Where a thread came from (`DESIGN.md §3.5`).",
       "oneOf": [
         {
-          "description": "Created here, by the user or by an agent through this installation.",
+          "description": "Created here, by the user or by an agent.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1924,19 +1935,6 @@
             "kind": {
               "type": "string",
               "const": "pdf_annotation"
-            }
-          },
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "description": "A thread file this installation did not write, such as one that arrived with the repository.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "repository"
             }
           },
           "required": [

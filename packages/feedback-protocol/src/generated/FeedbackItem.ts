@@ -4,16 +4,21 @@ import type { CommentMessage } from "./CommentMessage.js";
 import type { FeedbackStatus } from "./FeedbackStatus.js";
 import type { SourceHint } from "./SourceHint.js";
 import type { ThreadId } from "./ThreadId.js";
+import type { ThreadOrigin } from "./ThreadOrigin.js";
 
 /**
- * Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.
+ * Canonical feedback thread, persisted as `threads/<uuid>.json` in the workspace's store.
  */
 export type FeedbackItem = { schema_version: number, id: ThreadId, status: FeedbackStatus, 
 /**
  * `true` while the thread is resolved and the agent has acted on it since the user last
  * resolved it; such threads wait for the user to accept (resolve) or reopen them.
  */
-awaiting_review?: boolean, anchor: ArtifactAnchor, source_hints?: Array<SourceHint>, created_at: string, updated_at: string, 
+awaiting_review?: boolean, origin?: ThreadOrigin, 
+/**
+ * Imported and not yet kept by the user; hidden from agents (`DESIGN.md §3.5`).
+ */
+incoming?: boolean, anchor: ArtifactAnchor, source_hints?: Array<SourceHint>, created_at: string, updated_at: string, 
 /**
  * Non-empty, ordered chronologically.
  */

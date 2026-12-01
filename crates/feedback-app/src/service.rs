@@ -1,25 +1,24 @@
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use feedback_domain::{
-    extract_text_quote, AnchorSelector, ArtifactContent, ArtifactTarget, BlobRef,
+    blob_path, extract_text_quote, AnchorSelector, ArtifactContent, ArtifactTarget, BlobRef,
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DomainError, FeedbackDetail,
     FeedbackItem, FeedbackStatus, FeedbackSummary, GitDiffFileSummary, HostEvent,
-    IncomingDecisionRequest, ListFeedbackQuery, ListFeedbackResponse, MediaType, Provenance,
+    IncomingDecisionRequest, ListFeedbackQuery, ListFeedbackResponse, MediaType,
     ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath,
-    Sha256Hex, SourceHint, StatusCounts, ThreadId, ThreadOrigin, TrustRecord, WorkspaceFileEntry,
+    Sha256Hex, SourceHint, StatusCounts, ThreadId, WorkspaceFileEntry,
     DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_git::{CliGitProvider, GitAnchorReconciler};
 use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
-    default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreConfig, StoredThread,
-    TrustStore, DEFAULT_LOCK_TIMEOUT, STORE_DIR_NAME,
+    default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
+    DEFAULT_LOCK_TIMEOUT,
 };
 use ignore::WalkBuilder;
 use parking_lot::Mutex;
@@ -46,7 +45,7 @@ pub struct ServiceConfig {
     pub workspace_root: PathBuf,
     pub lock_timeout: Duration,
     pub watch_debounce: Duration,
-    /// Per-user directory holding the trust record; defaults to [`default_data_dir`].
+    /// Per-user directory holding every workspace's store; defaults to [`default_data_dir`].
     pub data_dir: Option<PathBuf>,
 }
 
@@ -66,22 +65,11 @@ impl ServiceConfig {
     }
 }
 
-/// Summary returned by [`FeedbackService::init_workspace`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InitReport {
-    pub store_dir: PathBuf,
-    pub config: StoreConfig,
-    pub git_exclude_updated: bool,
-}
-
 /// Workspace diagnostic summary returned by [`FeedbackService::doctor`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoctorReport {
     pub workspace_root: PathBuf,
-    pub store_initialized: bool,
-    pub config_present: bool,
-    pub gitignore_present: bool,
-    pub gitattributes_present: bool,
+    pub store_dir: PathBuf,
     pub active_threads: usize,
     pub detached_threads: usize,
     pub blob_count: usize,
@@ -99,7 +87,6 @@ pub struct FeedbackService {
     reconciler: Arc<dyn AnchorReconciler>,
     git_provider: Arc<dyn GitProvider>,
     source_resolver: Arc<dyn SourceResolver>,
-    trust: Arc<TrustStore>,
     hide_incoming: bool,
     watch_debounce: Duration,
     events_tx: broadcast::Sender<HostEvent>,
@@ -122,17 +109,18 @@ impl FeedbackService {
             ))
         })?;
 
+        let data_dir = config.data_dir.ok_or_else(|| {
+            AppError::Internal(
+                "no per-user data directory found; set AGENT_FEEDBACK_DATA_DIR".to_string(),
+            )
+        })?;
+        let layout = StoreLayout::for_workspace(&data_dir, &canonical_workspace_root);
         let disk = Arc::new(DiskFeedbackStore::with_lock_timeout(
-            &canonical_workspace_root,
+            layout.root(),
             config.lock_timeout,
         ));
         let store: Arc<dyn FeedbackStore> = disk.clone();
         let blobs: Arc<dyn BlobStore> = disk;
-        let trust = TrustStore::new(
-            config.data_dir.as_deref(),
-            &canonical_workspace_root,
-            config.lock_timeout,
-        );
 
         Ok(Self::with_components(
             canonical_workspace_root,
@@ -142,8 +130,7 @@ impl FeedbackService {
             config.watch_debounce,
         )
         .with_git_provider(Arc::new(CliGitProvider::new()))
-        .with_source_resolver(Arc::new(ResolverPipeline::default_pipeline()))
-        .with_trust_store(trust))
+        .with_source_resolver(Arc::new(ResolverPipeline::default_pipeline())))
     }
 
     pub fn with_components(
@@ -154,11 +141,6 @@ impl FeedbackService {
         watch_debounce: Duration,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(EVENT_BUS_CAPACITY);
-        let trust = Arc::new(TrustStore::new(
-            None,
-            &canonical_workspace_root,
-            DEFAULT_LOCK_TIMEOUT,
-        ));
         Self {
             canonical_workspace_root,
             store,
@@ -166,7 +148,6 @@ impl FeedbackService {
             reconciler,
             git_provider: Arc::new(NoopGitProvider),
             source_resolver: Arc::new(NoopSourceResolver),
-            trust,
             hide_incoming: false,
             watch_debounce,
             events_tx,
@@ -195,13 +176,9 @@ impl FeedbackService {
         self
     }
 
-    pub fn with_trust_store(mut self, trust: TrustStore) -> Self {
-        self.trust = Arc::new(trust);
-        self
-    }
 
     /// Restricts this service to what agents may see: Incoming threads are invisible and cannot
-    /// be read, changed, adopted or dismissed.
+    /// be read, changed, kept or deleted.
     pub fn for_agents(mut self) -> Self {
         self.hide_incoming = true;
         self
@@ -251,6 +228,7 @@ impl FeedbackService {
     pub fn start_watcher(&self) -> Result<WatcherHandle, AppError> {
         start_workspace_watcher_with_pdf_sync(
             self.canonical_workspace_root.clone(),
+            self.store.layout().threads_dir(),
             Arc::clone(&self.store),
             Arc::clone(&self.recent_writes),
             self.events_tx.clone(),
@@ -273,7 +251,7 @@ impl FeedbackService {
     }
 
     /// Discovers reviewable workspace artifacts respecting `.gitignore` and excluding `.git`,
-    /// `node_modules`, `target`, and `.agent-feedback`.
+    /// `node_modules` and `target`.
     pub fn list_workspace_files(
         &self,
         prefix: Option<&str>,
@@ -305,10 +283,7 @@ impl FeedbackService {
             .follow_links(false)
             .filter_entry(|entry| {
                 let name = entry.file_name().to_string_lossy();
-                !matches!(
-                    name.as_ref(),
-                    ".git" | "node_modules" | "target" | STORE_DIR_NAME
-                )
+                !matches!(name.as_ref(), ".git" | "node_modules" | "target")
             });
 
         let mut entries = Vec::new();
@@ -516,7 +491,7 @@ impl FeedbackService {
         self.read_raw_workspace_file(&safe_rel)
     }
 
-    /// Validates and stores a content-addressed PNG blob (`.agent-feedback/blobs/<sha256>.png`).
+    /// Validates and stores a content-addressed PNG blob in the workspace's store.
     pub fn upload_blob(&self, png_bytes: &[u8]) -> Result<BlobRef, AppError> {
         self.blobs.write_png_blob(png_bytes).map_err(AppError::from)
     }
@@ -526,7 +501,7 @@ impl FeedbackService {
         self.blobs.get_blob(sha256).map_err(AppError::from)
     }
 
-    /// Prunes unreferenced PNG blobs from `.agent-feedback/blobs/`.
+    /// Prunes unreferenced PNG blobs from the workspace's store.
     pub fn gc_blobs(&self) -> Result<u32, AppError> {
         self.blobs
             .gc_unreferenced_blobs()
@@ -615,8 +590,6 @@ impl FeedbackService {
         )?;
 
         let saved = self.store.create(item)?;
-        let (id, etag) = (saved.item.id, saved.etag.clone());
-        self.record_trust(|record| record.vouch(id, ThreadOrigin::Local, etag));
         self.record_and_broadcast(saved.item.id, Some(saved.etag.clone()), "created");
         Ok(self.build_detail(saved.item, saved.etag))
     }
@@ -627,19 +600,19 @@ impl FeedbackService {
         self.pdf_sync_context()
             .sync_workspace_pdfs(query.path.as_deref(), true)?;
 
-        let all = self.visible_threads()?;
+        let all = self.store.list()?;
 
         let path_scoped: Vec<_> = match query.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             Some(path_filter) => all
                 .into_iter()
-                .filter(|(stored, _)| thread_matches_path(&stored.item, path_filter))
+                .filter(|stored| thread_matches_path(&stored.item, path_filter))
                 .collect(),
             None => all,
         };
 
         let mut counts = StatusCounts::default();
-        for (stored, provenance) in &path_scoped {
-            if provenance.incoming {
+        for stored in &path_scoped {
+            if stored.item.incoming {
                 counts.incoming += 1;
             } else {
                 counts.increment(&stored.item);
@@ -656,11 +629,11 @@ impl FeedbackService {
 
         let mut matched: Vec<_> = path_scoped
             .into_iter()
-            .filter(|(stored, provenance)| {
-                if provenance.incoming && !list_incoming {
+            .filter(|stored| {
+                let item = &stored.item;
+                if item.incoming && !list_incoming {
                     return false;
                 }
-                let item = &stored.item;
                 if let Some(statuses) = &query.status {
                     if !statuses.is_empty() && !statuses.contains(&item.status) {
                         return false;
@@ -680,7 +653,7 @@ impl FeedbackService {
             })
             .collect();
 
-        matched.sort_by(|(a, _), (b, _)| {
+        matched.sort_by(|a, b| {
             b.item
                 .updated_at
                 .cmp(&a.item.updated_at)
@@ -691,12 +664,13 @@ impl FeedbackService {
         let offset = query.offset.unwrap_or(0) as usize;
         let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT) as usize;
 
+        let blobs_dir = self.store.layout().blobs_dir();
         let mut file_cache: HashMap<String, Option<CachedArtifactFile>> = HashMap::new();
         let items = matched
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|(stored, provenance)| {
+            .map(|stored| {
                 let resolution = self.reconciler.resolve(
                     &self.canonical_workspace_root,
                     &stored.item,
@@ -706,7 +680,7 @@ impl FeedbackService {
                     &stored.item,
                     stored.etag,
                     resolution.as_ref(),
-                    &provenance,
+                    &blobs_dir,
                 )
             })
             .collect();
@@ -786,7 +760,6 @@ impl FeedbackService {
         self.store
             .delete(id, req.expected_etag.as_ref())
             .map_err(|err| AppError::from_store(err, |item, etag| self.build_detail(item, etag)))?;
-        self.record_trust(|record| record.dismiss(id));
 
         self.recent_writes.lock().record_delete(id);
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
@@ -797,37 +770,30 @@ impl FeedbackService {
         Ok(())
     }
 
-    /// Use: accepts each thread as it is now (or as of `expected_etag`), so it stops being
-    /// Incoming and keeps its origin. A user action, refused for agents.
+    /// Keep: each thread, as it is now (or as of `expected_etag`), stops being Incoming and
+    /// keeps its origin. A user action, refused for agents.
     pub fn adopt_feedback(
         &self,
         req: &IncomingDecisionRequest,
     ) -> Result<Vec<FeedbackDetail>, AppError> {
-        self.ensure_user_scope("adopt")?;
+        self.ensure_user_scope("keep")?;
         let mut adopted = Vec::with_capacity(req.threads.len());
         for thread in &req.threads {
-            let stored = self.get_visible(&thread.id)?;
-            if thread
-                .expected_etag
-                .as_ref()
-                .is_some_and(|expected| expected != &stored.etag)
-            {
-                return Err(AppError::EtagConflict {
-                    detail: Box::new(self.build_detail(stored.item, stored.etag)),
-                });
-            }
-            let (id, etag) = (stored.item.id, stored.etag.clone());
-            self.trust.update(|record| record.adopt(id, etag))?;
-            self.record_and_broadcast(id, Some(stored.etag.clone()), "adopted");
-            adopted.push(self.build_detail(stored.item, stored.etag));
+            let id = self.get_visible(&thread.id)?.item.id;
+            let saved = self.mutate_and_map(id, thread.expected_etag.as_ref(), |item| {
+                item.incoming = false;
+                Ok(())
+            })?;
+            self.record_and_broadcast(id, Some(saved.etag.clone()), "adopted");
+            adopted.push(self.build_detail(saved.item, saved.etag));
         }
         Ok(adopted)
     }
 
-    /// Dismiss: deletes each thread and keeps it from coming back on later scans. A user action,
-    /// refused for agents.
+    /// Delete: deletes each thread; a deleted imported thread does not come back on later scans.
+    /// A user action, refused for agents.
     pub fn dismiss_feedback(&self, req: &IncomingDecisionRequest) -> Result<u32, AppError> {
-        self.ensure_user_scope("dismiss")?;
+        self.ensure_user_scope("delete")?;
         for thread in &req.threads {
             self.delete_feedback(
                 &thread.id,
@@ -865,6 +831,7 @@ impl FeedbackService {
                 .store
                 .list()?
                 .into_iter()
+                .filter(|stored| !(self.hide_incoming && stored.item.incoming))
                 .filter(|stored| {
                     path_filter
                         .as_deref()
@@ -914,69 +881,8 @@ impl FeedbackService {
         Ok(())
     }
 
-    pub fn init_workspace(&self, private: bool) -> Result<InitReport, AppError> {
-        let config = self.store.ensure_initialized()?;
-        let mut git_exclude_updated = false;
-
-        if private {
-            let git_info_dir = self.canonical_workspace_root.join(".git").join("info");
-            if git_info_dir.is_dir() {
-                let exclude_path = git_info_dir.join("exclude");
-                let existing = match fs::read_to_string(&exclude_path) {
-                    Ok(content) => content,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-                    Err(err) => {
-                        return Err(AppError::Internal(format!(
-                            "failed to read `{}`: {err}",
-                            exclude_path.display()
-                        )));
-                    }
-                };
-
-                let already_excluded = existing.lines().any(|line| {
-                    let t = line.trim();
-                    t == ".agent-feedback/" || t == ".agent-feedback"
-                });
-
-                if !already_excluded {
-                    let mut file = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&exclude_path)
-                        .map_err(|err| {
-                            AppError::Internal(format!(
-                                "failed to open `{}`: {err}",
-                                exclude_path.display()
-                            ))
-                        })?;
-
-                    if !existing.is_empty() && !existing.ends_with('\n') {
-                        writeln!(file).map_err(|err| {
-                            AppError::Internal(format!("failed to write exclude entry: {err}"))
-                        })?;
-                    }
-                    writeln!(file, ".agent-feedback/").map_err(|err| {
-                        AppError::Internal(format!("failed to write exclude entry: {err}"))
-                    })?;
-                    git_exclude_updated = true;
-                }
-            }
-        }
-
-        Ok(InitReport {
-            store_dir: self.store.layout().root().to_path_buf(),
-            config,
-            git_exclude_updated,
-        })
-    }
-
     pub fn doctor(&self) -> Result<DoctorReport, AppError> {
         let layout = self.store.layout();
-        let store_initialized = layout.is_initialized();
-        let config_present = layout.config_path().is_file();
-        let gitignore_present = layout.gitignore_path().is_file();
-        let gitattributes_present = layout.gitattributes_path().is_file();
-
         let mut warnings = Vec::new();
 
         let threads = self.store.list().unwrap_or_else(|err| {
@@ -1025,22 +931,11 @@ impl FeedbackService {
             })
             .count();
 
-        if store_initialized && (!gitignore_present || !gitattributes_present) {
-            warnings.push(
-                "store metadata files (.gitignore/.gitattributes) are incomplete".to_string(),
-            );
-        }
         if !corrupt_files.is_empty() {
             warnings.push(format!(
                 "{} corrupt thread file(s) detected",
                 corrupt_files.len()
             ));
-        }
-        if !self.trust.is_available() {
-            warnings.push(
-                "no per-user data directory outside the workspace: every thread is Incoming and cannot be adopted"
-                    .to_string(),
-            );
         }
         if !stale_tmp_files.is_empty() {
             warnings.push(format!(
@@ -1051,10 +946,7 @@ impl FeedbackService {
 
         Ok(DoctorReport {
             workspace_root: self.canonical_workspace_root.clone(),
-            store_initialized,
-            config_present,
-            gitignore_present,
-            gitattributes_present,
+            store_dir: layout.root().to_path_buf(),
             active_threads,
             detached_threads,
             blob_count,
@@ -1064,8 +956,7 @@ impl FeedbackService {
         })
     }
 
-    /// Changes a thread under its lock. The trust record follows the write, so a thread trusted
-    /// before stays trusted and an Incoming one stays Incoming.
+    /// Changes a thread under its lock; for agents, Incoming threads do not exist.
     fn mutate_and_map(
         &self,
         id: ThreadId,
@@ -1074,15 +965,10 @@ impl FeedbackService {
     ) -> Result<StoredThread, AppError> {
         self.store
             .mutate_thread(id, expected_etag, &mut |item| {
-                let before = item.compute_etag()?;
-                if self.hide_incoming && self.trust.load().provenance(id, &before).incoming {
+                if self.hide_incoming && item.incoming {
                     return Err(thread_not_found(id).into());
                 }
-                mutate(item)?;
-                item.validate()?;
-                let after = item.compute_etag()?;
-                self.record_trust(|record| record.advance(id, &before, after));
-                Ok(())
+                mutate(item)
             })
             .map_err(|err| AppError::from_store(err, |item, etag| self.build_detail(item, etag)))
     }
@@ -1092,51 +978,32 @@ impl FeedbackService {
         let resolution = self
             .reconciler
             .resolve(&self.canonical_workspace_root, &item, &mut cache);
-        let Provenance { origin, incoming } = self.trust.load().provenance(item.id, &etag);
+        let blobs_dir = self.store.layout().blobs_dir();
+        let path_of = |blob: Option<&BlobRef>| blob.map(|blob| blob_path(&blobs_dir, blob));
         FeedbackDetail {
+            snapshot_path: path_of(item.anchor.selector.snapshot()),
+            context_snapshot_path: path_of(item.anchor.selector.context_snapshot()),
             item,
             etag,
             resolution,
-            origin,
-            incoming,
         }
     }
 
-    /// Threads not dismissed, with their provenance.
-    fn visible_threads(&self) -> Result<Vec<(StoredThread, Provenance)>, AppError> {
-        let record = self.trust.load();
+    /// Threads that count towards per-file open/resolved numbers: all but Incoming ones.
+    fn counted_threads(&self) -> Result<Vec<StoredThread>, AppError> {
         Ok(self
             .store
             .list()?
             .into_iter()
-            .filter(|stored| !record.is_dismissed(stored.item.id))
-            .map(|stored| {
-                let provenance = record.provenance(stored.item.id, &stored.etag);
-                (stored, provenance)
-            })
+            .filter(|stored| !stored.item.incoming)
             .collect())
     }
 
-    /// Threads that count towards per-file open/resolved numbers: not Incoming, not dismissed.
-    fn counted_threads(&self) -> Result<Vec<StoredThread>, AppError> {
-        Ok(self
-            .visible_threads()?
-            .into_iter()
-            .filter(|(_, provenance)| !provenance.incoming)
-            .map(|(stored, _)| stored)
-            .collect())
-    }
-
-    /// Loads a thread that this caller may see: dismissed threads are gone for everyone and
-    /// Incoming threads do not exist for agents.
+    /// Loads a thread that this caller may see: Incoming threads do not exist for agents.
     fn get_visible(&self, id_or_prefix: &str) -> Result<StoredThread, AppError> {
         let stored = self.store.get_by_ref(id_or_prefix)?;
-        let record = self.trust.load();
-        let id = stored.item.id;
-        if record.is_dismissed(id)
-            || (self.hide_incoming && record.provenance(id, &stored.etag).incoming)
-        {
-            return Err(thread_not_found(id).into());
+        if self.hide_incoming && stored.item.incoming {
+            return Err(thread_not_found(stored.item.id).into());
         }
         Ok(stored)
     }
@@ -1148,12 +1015,6 @@ impl FeedbackService {
             )));
         }
         Ok(())
-    }
-
-    /// Updates the trust record; a record that cannot be written leaves the affected threads
-    /// Incoming, which is the safe outcome.
-    fn record_trust(&self, change: impl FnOnce(&mut TrustRecord)) {
-        record_trust(&self.trust, change);
     }
 
     fn record_and_broadcast(&self, thread_id: ThreadId, etag: Option<Sha256Hex>, action: &str) {
@@ -1173,20 +1034,10 @@ impl FeedbackService {
             store: Arc::clone(&self.store),
             source_resolver: Arc::clone(&self.source_resolver),
             git_provider: Arc::clone(&self.git_provider),
-            trust: Arc::clone(&self.trust),
             recent_writes: Arc::clone(&self.recent_writes),
             events_tx: self.events_tx.clone(),
             pdf_scan_cache: Arc::clone(&self.pdf_scan_cache),
         }
-    }
-}
-
-pub(crate) fn record_trust(trust: &TrustStore, change: impl FnOnce(&mut TrustRecord)) {
-    if !trust.is_available() {
-        return;
-    }
-    if let Err(err) = trust.update(change) {
-        tracing::warn!("failed to update the trust record: {err}");
     }
 }
 

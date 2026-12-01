@@ -412,7 +412,7 @@ export class DocumentViewerStore {
   getVisibleTargetThreads(): FeedbackDetail[] {
     const { selectedThreadId, revealedResolvedThreadId, showResolved } = this.state;
     return this.getAllTargetThreads().filter((d) =>
-      d.incoming
+      d.item.incoming
         ? d.item.id === selectedThreadId
         : showResolved ||
           !isHiddenWhenResolvedOff(d) ||
@@ -426,10 +426,10 @@ export class DocumentViewerStore {
     let awaitingReview = 0;
     let incoming = 0;
     for (const d of this.getAllTargetThreads()) {
-      if (d.incoming) incoming += 1;
+      if (d.item.incoming) incoming += 1;
       else if (d.item.status === "open") open += 1;
       else resolved += 1;
-      if (d.item.awaiting_review && !d.incoming) awaitingReview += 1;
+      if (d.item.awaiting_review && !d.item.incoming) awaitingReview += 1;
     }
     return {
       open,
@@ -443,10 +443,10 @@ export class DocumentViewerStore {
   /** Stepping stays among Incoming threads while one is selected, and among the shown others otherwise. */
   private stepList(threadId: ThreadId | null): FeedbackDetail[] {
     const current = threadId ? this.state.threadsById.get(threadId) : undefined;
-    if (current?.incoming) {
-      return this.getAllTargetThreads().filter((d) => d.incoming);
+    if (current?.item.incoming) {
+      return this.getAllTargetThreads().filter((d) => d.item.incoming);
     }
-    return this.getVisibleTargetThreads().filter((d) => !d.incoming);
+    return this.getVisibleTargetThreads().filter((d) => !d.item.incoming);
   }
 
   getSelectedThreadDetail(): FeedbackDetail | null {
@@ -764,15 +764,15 @@ export class DocumentViewerStore {
   }
 
   async cycleOpenThread(): Promise<FeedbackDetail | null> {
-    return this.cycleThreadAmong((d) => !d.incoming && d.item.status === "open");
+    return this.cycleThreadAmong((d) => !d.item.incoming && d.item.status === "open");
   }
 
   async cycleReviewThread(): Promise<FeedbackDetail | null> {
-    return this.cycleThreadAmong((d) => !d.incoming && Boolean(d.item.awaiting_review));
+    return this.cycleThreadAmong((d) => !d.item.incoming && Boolean(d.item.awaiting_review));
   }
 
   async cycleIncomingThread(): Promise<FeedbackDetail | null> {
-    return this.cycleThreadAmong((d) => Boolean(d.incoming));
+    return this.cycleThreadAmong((d) => Boolean(d.item.incoming));
   }
 
   private async cycleThreadAmong(

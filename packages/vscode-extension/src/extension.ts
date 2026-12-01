@@ -129,7 +129,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const reviewSuffix = toReview > 0 ? ` · ${toReview} to review` : "";
     const incomingSuffix = incoming > 0 ? ` · ${incoming} incoming` : "";
-    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming (found in the project's files, waiting for you to keep or delete them).`;
+    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming (annotations found in PDFs, waiting for you to keep or delete them).`;
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
@@ -285,7 +285,7 @@ export function activate(context: vscode.ExtensionContext): void {
     detail: FeedbackDetail,
     noticeMessage: string
   ): Promise<void> => {
-    if (detail.incoming) {
+    if (detail.item.incoming) {
       void vscode.window.showInformationMessage(
         "Use this comment before copying it for an agent."
       );

@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 
 use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{DomainError, LineSpan, SafeRelativePath};
+use feedback_store::{default_data_dir, StoreLayout};
 
 use crate::error::CliError;
 
-/// Discovers the workspace root from `--workspace`, or the nearest ancestor containing
-/// `.agent-feedback` / `.git`, falling back to `std::env::current_dir()`.
+/// Discovers the workspace root from `--workspace`, or the nearest ancestor that has comments
+/// or contains `.git`, falling back to `std::env::current_dir()`.
 pub fn discover_workspace_root(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
     if let Some(path) = explicit {
         if !path.is_dir() {
@@ -26,11 +27,20 @@ pub fn discover_workspace_root(explicit: Option<&Path>) -> Result<PathBuf, CliEr
     Ok(find_ancestor_workspace(&cwd).unwrap_or(cwd))
 }
 
-/// Searches `start` and its ancestors for `.agent-feedback` or `.git`.
+/// Searches `start` and its ancestors for a folder with a store or a `.git` entry.
 pub fn find_ancestor_workspace(start: &Path) -> Option<PathBuf> {
+    let data_dir = default_data_dir();
+    let has_store = |dir: &Path| {
+        data_dir
+            .as_deref()
+            .zip(fs::canonicalize(dir).ok())
+            .is_some_and(|(data, canonical)| {
+                StoreLayout::for_workspace(data, &canonical).root().is_dir()
+            })
+    };
     start
         .ancestors()
-        .find(|ancestor| ancestor.join(".agent-feedback").exists() || ancestor.join(".git").exists())
+        .find(|ancestor| has_store(ancestor) || ancestor.join(".git").exists())
         .map(Path::to_path_buf)
 }
 

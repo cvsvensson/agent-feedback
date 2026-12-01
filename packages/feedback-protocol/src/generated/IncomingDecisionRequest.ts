@@ -2,6 +2,6 @@
 import type { ThreadRef } from "./ThreadRef.js";
 
 /**
- * Request to adopt (Use) or dismiss Incoming threads in one call.
+ * Request to keep (adopt) or delete (dismiss) Incoming threads in one call.
  */
 export type IncomingDecisionRequest = { threads: Array<ThreadRef>, };

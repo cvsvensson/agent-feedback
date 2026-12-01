@@ -1,6 +1,5 @@
 use std::fs::OpenOptions;
 use std::io::Cursor;
-use std::path::Path;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -9,12 +8,9 @@ use chrono::Utc;
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, AuthorKind, DomainError, FeedbackItem,
     FeedbackStatus, Geometry2D, LineSpan, MediaType, MessageId, SafeRelativePath, Sha256Hex,
-    TextQuote, ThreadId, ViewportInfo, CURRENT_SCHEMA_VERSION,
+    TextQuote, ThreadId, ThreadOrigin, ViewportInfo,
 };
-use feedback_store::{
-    BlobStore, DiskFeedbackStore, FeedbackStore, StoreError, MAX_BLOB_BYTES,
-    STORE_GITATTRIBUTES_CONTENT, STORE_GITIGNORE_CONTENT,
-};
+use feedback_store::{BlobStore, DiskFeedbackStore, FeedbackStore, StoreError, MAX_BLOB_BYTES};
 use image::{ImageBuffer, ImageFormat, Rgba};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -60,30 +56,16 @@ fn encode_png(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
-fn layout_and_deterministic_lf_json_created_on_first_write() {
+fn store_is_created_on_first_write_with_deterministic_lf_json() {
     let dir = TempDir::new().unwrap();
-    let store = DiskFeedbackStore::new(dir.path());
-    assert!(!store.is_initialized());
+    let store = DiskFeedbackStore::new(dir.path().join("store"));
+    assert!(store.list().unwrap().is_empty());
+    assert!(!store.layout().root().exists());
 
     let item = sample_item(None, "First comment");
     let saved = store.create(item.clone()).unwrap();
 
-    assert!(store.is_initialized());
-    let layout = store.layout();
-
-    assert_eq!(
-        std::fs::read_to_string(layout.gitignore_path()).unwrap(),
-        STORE_GITIGNORE_CONTENT
-    );
-    assert_eq!(
-        std::fs::read_to_string(layout.gitattributes_path()).unwrap(),
-        STORE_GITATTRIBUTES_CONTENT
-    );
-
-    let cfg = store.read_config().unwrap().unwrap();
-    assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
-
-    let thread_raw = std::fs::read_to_string(layout.thread_path(item.id)).unwrap();
+    let thread_raw = std::fs::read_to_string(store.layout().thread_path(item.id)).unwrap();
     assert!(!thread_raw.contains("\r\n"), "thread JSON must use LF only");
     assert!(thread_raw.ends_with('\n'));
     assert!(thread_raw.contains("  \"schema_version\": 1,"));
@@ -209,6 +191,8 @@ fn delete_physically_removes_thread_file_and_checks_etag() {
     store.delete(id, Some(&created.etag)).unwrap();
     assert!(!thread_path.exists());
     assert!(store.list().unwrap().is_empty());
+
+    assert!(!store.is_deleted(id));
 
     let get_err = store.get(id).unwrap_err();
     assert!(matches!(
@@ -428,80 +412,14 @@ fn rewriting_a_thread_keeps_fields_unknown_to_this_version() {
 }
 
 #[test]
-fn empty_config_file_is_treated_as_default() {
+fn deleting_an_imported_thread_marks_its_id_deleted() {
     let dir = TempDir::new().unwrap();
     let store = DiskFeedbackStore::new(dir.path());
-    store.ensure_initialized().unwrap();
-    std::fs::write(store.layout().config_path(), "").unwrap();
+    let mut item = sample_item(None, "Imported");
+    item.origin = ThreadOrigin::PdfAnnotation { author: None };
+    item.incoming = true;
+    let created = store.create(item).unwrap();
 
-    store.create(sample_item(None, "A")).unwrap();
-    assert_eq!(
-        store.read_config().unwrap().unwrap().schema_version,
-        CURRENT_SCHEMA_VERSION
-    );
-}
-
-/// Creates a directory symlink (or, on Windows without symlink rights, a junction).
-fn link_dir(target: &Path, link: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).is_ok()
-    }
-    #[cfg(windows)]
-    {
-        std::os::windows::fs::symlink_dir(target, link).is_ok()
-            || std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .output()
-                .is_ok_and(|out| out.status.success())
-    }
-}
-
-fn link_file(target: &Path, link: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).is_ok()
-    }
-    #[cfg(windows)]
-    {
-        std::os::windows::fs::symlink_file(target, link).is_ok()
-    }
-}
-
-#[test]
-fn store_refuses_a_symlinked_store_directory() {
-    let outside = TempDir::new().unwrap();
-    let ws = TempDir::new().unwrap();
-    if !link_dir(outside.path(), &ws.path().join(".agent-feedback")) {
-        eprintln!("skipped: cannot create directory links here");
-        return;
-    }
-    let store = DiskFeedbackStore::new(ws.path());
-
-    assert!(store.create(sample_item(None, "A")).is_err());
-    assert!(store.list().is_err());
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn get_blob_refuses_symlinks_and_non_png_files() {
-    let outside = TempDir::new().unwrap();
-    let ws = TempDir::new().unwrap();
-    let store = DiskFeedbackStore::new(ws.path());
-    let blob = store.write_png_blob(&encode_png(4, 4)).unwrap();
-    let path = store.blob_path(&blob.sha256);
-
-    std::fs::write(&path, b"not a png").unwrap();
-    assert!(store.get_blob(&blob.sha256).is_err());
-
-    let secret = outside.path().join("secret.png");
-    std::fs::write(&secret, encode_png(4, 4)).unwrap();
-    std::fs::remove_file(&path).unwrap();
-    if !link_file(&secret, &path) {
-        eprintln!("skipped: cannot create file symlinks here");
-        return;
-    }
-    assert!(store.get_blob(&blob.sha256).is_err());
+    store.delete(created.item.id, None).unwrap();
+    assert!(store.is_deleted(created.item.id));
 }

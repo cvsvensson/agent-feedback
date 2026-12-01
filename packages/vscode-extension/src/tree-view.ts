@@ -42,7 +42,7 @@ export interface FeedbackTreeGroupNode {
   sources?: FeedbackTreeSourceNode[];
 }
 
-/** Incoming threads from one PDF or from the repository, used or dismissed together. */
+/** Incoming threads from one PDF, kept or deleted together. */
 export interface FeedbackTreeSourceNode {
   kind: "source";
   key: string;
@@ -139,7 +139,7 @@ export class FeedbackTreeDataProvider
       item.contextValue = element.section === "open" ? "groupOpen" : undefined;
       if (element.section === "incoming") {
         item.tooltip =
-          "Comments AgentFeedback found in the project but that were not written on this computer: annotations inside PDFs, and comment files that came with the project (for example through git, or changed outside AgentFeedback). Agents see them only after you keep them.";
+          "Annotations AgentFeedback found inside PDFs in the project. Agents see them only after you keep them.";
       }
       return item;
     }
@@ -156,9 +156,7 @@ export class FeedbackTreeDataProvider
       const skipped = this.skippedBySource.get(element.key);
       item.description = skipped
         ? `${skipped} changed, left as they are`
-        : element.key === "repository"
-          ? "not created on this computer"
-          : "annotations in this PDF";
+        : "annotations in this PDF";
       item.tooltip =
         "Keep: make these your own comments, so agents see them. Delete: remove them for good.";
       return item;

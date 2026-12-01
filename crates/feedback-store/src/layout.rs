@@ -1,71 +1,55 @@
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use feedback_domain::{Sha256Hex, ThreadId, CURRENT_SCHEMA_VERSION};
-use serde::{Deserialize, Serialize};
+use feedback_domain::{Sha256Hex, ThreadId};
 
 use crate::error::StoreError;
-use crate::store::write_file_atomic;
 
-/// Canonical directory name under the workspace root.
-pub const STORE_DIR_NAME: &str = ".agent-feedback";
+/// Overrides the per-user data directory that holds every workspace's store.
+pub const DATA_DIR_ENV: &str = "AGENT_FEEDBACK_DATA_DIR";
 
-/// Canonical `.agent-feedback/.gitignore` content (`DESIGN.md §4.1`).
-pub const STORE_GITIGNORE_CONTENT: &str = "/.cache/\n/.locks/\n*.tmp*\n";
-
-/// Canonical `.agent-feedback/.gitattributes` content (`DESIGN.md §4.1`).
-pub const STORE_GITATTRIBUTES_CONTENT: &str = "threads/*.json text eol=lf\nblobs/* binary\n";
-
-/// Persisted workspace store configuration stored in `.agent-feedback/config.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoreConfig {
-    pub schema_version: u32,
-}
-
-impl Default for StoreConfig {
-    fn default() -> Self {
-        Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
-        }
+/// `AGENT_FEEDBACK_DATA_DIR`, else the platform's per-user local data directory joined with
+/// `agent-feedback`.
+pub fn default_data_dir() -> Option<PathBuf> {
+    let env_dir = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(dir) = env_dir(DATA_DIR_ENV) {
+        return Some(dir);
     }
+    let base = if cfg!(windows) {
+        env_dir("LOCALAPPDATA").or_else(|| env_dir("APPDATA"))?
+    } else if cfg!(target_os = "macos") {
+        env_dir("HOME")?.join("Library/Application Support")
+    } else {
+        env_dir("XDG_DATA_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".local/share")))?
+    };
+    Some(base.join("agent-feedback"))
 }
 
-/// Deterministic filesystem layout under `<workspace>/.agent-feedback/`.
+/// Filesystem layout of one workspace's store, `<data dir>/workspaces/<key>/`, where `key` is
+/// the SHA-256 of the canonical workspace path.
 #[derive(Debug, Clone)]
 pub struct StoreLayout {
-    workspace_root: PathBuf,
     store_dir: PathBuf,
 }
 
 impl StoreLayout {
-    pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
-        let workspace_root = workspace_root.into();
-        let store_dir = workspace_root.join(STORE_DIR_NAME);
+    pub fn new(store_dir: impl Into<PathBuf>) -> Self {
         Self {
-            workspace_root,
-            store_dir,
+            store_dir: store_dir.into(),
         }
     }
 
-    pub fn workspace_root(&self) -> &Path {
-        &self.workspace_root
+    pub fn for_workspace(data_dir: &Path, canonical_workspace_root: &Path) -> Self {
+        let key = Sha256Hex::hash_bytes(canonical_workspace_root.to_string_lossy().as_bytes());
+        Self::new(data_dir.join("workspaces").join(key.as_str()))
     }
 
     pub fn root(&self) -> &Path {
         &self.store_dir
-    }
-
-    pub fn gitignore_path(&self) -> PathBuf {
-        self.store_dir.join(".gitignore")
-    }
-
-    pub fn gitattributes_path(&self) -> PathBuf {
-        self.store_dir.join(".gitattributes")
-    }
-
-    pub fn config_path(&self) -> PathBuf {
-        self.store_dir.join("config.json")
     }
 
     pub fn threads_dir(&self) -> PathBuf {
@@ -84,112 +68,33 @@ impl StoreLayout {
         self.blobs_dir().join(format!("{sha256}.png"))
     }
 
-    pub fn cache_dir(&self) -> PathBuf {
-        self.store_dir.join(".cache")
+    /// Marks deleted imported threads, so a later import does not bring them back.
+    pub fn deleted_dir(&self) -> PathBuf {
+        self.store_dir.join("deleted")
+    }
+
+    pub fn deleted_path(&self, id: ThreadId) -> PathBuf {
+        self.deleted_dir().join(id.to_string())
     }
 
     pub fn locks_dir(&self) -> PathBuf {
-        self.store_dir.join(".locks")
-    }
-
-    pub fn thread_locks_dir(&self) -> PathBuf {
-        self.locks_dir().join("threads")
+        self.store_dir.join("locks")
     }
 
     pub fn thread_lock_path(&self, id: ThreadId) -> PathBuf {
-        self.thread_locks_dir().join(format!("{id}.lock"))
+        self.locks_dir().join(format!("{id}.lock"))
     }
 
-    /// Store directories, each listed after its parent.
-    fn dirs(&self) -> [PathBuf; 6] {
-        [
-            self.store_dir.clone(),
+    /// Creates the store directories if missing.
+    pub fn ensure_initialized(&self) -> Result<(), StoreError> {
+        for dir in [
             self.threads_dir(),
             self.blobs_dir(),
-            self.cache_dir(),
+            self.deleted_dir(),
             self.locks_dir(),
-            self.thread_locks_dir(),
-        ]
-    }
-
-    /// Fails if an existing store directory is a symlink or junction, is not a directory, or
-    /// resolves outside the workspace root; a repository could commit such links to make the
-    /// store read, write or delete files elsewhere.
-    pub fn check_dirs(&self) -> Result<(), StoreError> {
-        let canonical_root = fs::canonicalize(&self.workspace_root)
-            .map_err(|err| StoreError::io("resolve workspace root", &self.workspace_root, err))?;
-        for dir in self.dirs() {
-            let meta = match fs::symlink_metadata(&dir) {
-                Ok(meta) => meta,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(StoreError::io("inspect", dir, err)),
-            };
-            let inside = fs::canonicalize(&dir).is_ok_and(|c| c.starts_with(&canonical_root));
-            if meta.file_type().is_symlink() || !meta.is_dir() || !inside {
-                return Err(StoreError::io(
-                    "check store directory",
-                    dir,
-                    io::Error::other("not a real directory inside the workspace"),
-                ));
-            }
+        ] {
+            fs::create_dir_all(&dir).map_err(|err| StoreError::io("create directory", dir, err))?;
         }
         Ok(())
-    }
-
-    /// Creates `.agent-feedback/` subdirectories and default metadata files if missing, and
-    /// replaces a missing, empty or unparsable `config.json` with the default.
-    pub fn ensure_initialized(&self) -> Result<StoreConfig, StoreError> {
-        self.check_dirs()?;
-        for dir in self.dirs() {
-            match fs::create_dir(&dir) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(err) => return Err(StoreError::io("create directory", dir, err)),
-            }
-        }
-        self.check_dirs()?;
-
-        write_if_missing(&self.gitignore_path(), STORE_GITIGNORE_CONTENT.as_bytes())?;
-        write_if_missing(
-            &self.gitattributes_path(),
-            STORE_GITATTRIBUTES_CONTENT.as_bytes(),
-        )?;
-
-        if let Some(config) = self.read_config()? {
-            return Ok(config);
-        }
-        let config = StoreConfig::default();
-        let mut config_json = serde_json::to_string_pretty(&config)?;
-        config_json.push('\n');
-        write_file_atomic(&self.config_path(), config_json.as_bytes())?;
-        Ok(config)
-    }
-
-    pub fn is_initialized(&self) -> bool {
-        self.config_path().is_file() && self.threads_dir().is_dir()
-    }
-
-    /// Reads `config.json`; `None` if it is missing, empty or unparsable.
-    pub fn read_config(&self) -> Result<Option<StoreConfig>, StoreError> {
-        let path = self.config_path();
-        match fs::read_to_string(&path) {
-            Ok(raw) => Ok(serde_json::from_str(&raw).ok()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(StoreError::io("read", path, err)),
-        }
-    }
-}
-
-fn write_if_missing(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => {
-            file.write_all(bytes)
-                .map_err(|err| StoreError::io("write", path, err))?;
-            file.sync_data()
-                .map_err(|err| StoreError::io("sync", path, err))?;
-            Ok(())
-        }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(StoreError::io("create", path, err)),
     }
 }

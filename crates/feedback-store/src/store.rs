@@ -9,7 +9,7 @@ use feedback_domain::{
 };
 
 use crate::error::StoreError;
-use crate::layout::{StoreConfig, StoreLayout};
+use crate::layout::StoreLayout;
 
 /// Default bounded timeout waiting for an advisory thread lock.
 pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,9 +27,6 @@ pub struct StoredThread {
 /// Layer 1 abstraction over per-thread feedback persistence (`DESIGN.md §4.1`).
 pub trait FeedbackStore: Send + Sync {
     fn layout(&self) -> &StoreLayout;
-    fn ensure_initialized(&self) -> Result<StoreConfig, StoreError>;
-    fn is_initialized(&self) -> bool;
-    fn read_config(&self) -> Result<Option<StoreConfig>, StoreError>;
 
     /// Resolves a full UUID or unambiguous `>= 6`-character hex prefix against active threads.
     fn resolve_id(&self, id_or_prefix: &str) -> Result<ThreadId, StoreError>;
@@ -54,8 +51,12 @@ pub trait FeedbackStore: Send + Sync {
         mutate: &mut dyn FnMut(&mut FeedbackItem) -> Result<(), StoreError>,
     ) -> Result<StoredThread, StoreError>;
 
-    /// Physically deletes `<uuid>.json` from disk under exclusive lock with optional `expected_etag` check.
+    /// Physically deletes `<uuid>.json` from disk under exclusive lock with optional
+    /// `expected_etag` check. Deleting an imported thread marks its id as deleted.
     fn delete(&self, id: ThreadId, expected_etag: Option<&Sha256Hex>) -> Result<(), StoreError>;
+
+    /// Whether an imported thread with this id was deleted.
+    fn is_deleted(&self, id: ThreadId) -> bool;
 
     /// Resolves `id_or_prefix` and loads the thread.
     fn get_by_ref(&self, id_or_prefix: &str) -> Result<StoredThread, StoreError> {
@@ -66,7 +67,7 @@ pub trait FeedbackStore: Send + Sync {
 
 pub(crate) type ThreadScan = (Vec<StoredThread>, Vec<(PathBuf, String)>);
 
-/// Lock-coordinated per-thread disk persistence under `<workspace>/.agent-feedback/`.
+/// Lock-coordinated per-thread disk persistence in one store directory (see [`StoreLayout`]).
 #[derive(Debug, Clone)]
 pub struct DiskFeedbackStore {
     layout: StoreLayout,
@@ -74,13 +75,13 @@ pub struct DiskFeedbackStore {
 }
 
 impl DiskFeedbackStore {
-    pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
-        Self::with_lock_timeout(workspace_root, DEFAULT_LOCK_TIMEOUT)
+    pub fn new(store_dir: impl Into<PathBuf>) -> Self {
+        Self::with_lock_timeout(store_dir, DEFAULT_LOCK_TIMEOUT)
     }
 
-    pub fn with_lock_timeout(workspace_root: impl Into<PathBuf>, lock_timeout: Duration) -> Self {
+    pub fn with_lock_timeout(store_dir: impl Into<PathBuf>, lock_timeout: Duration) -> Self {
         Self {
-            layout: StoreLayout::new(workspace_root),
+            layout: StoreLayout::new(store_dir),
             lock_timeout,
         }
     }
@@ -152,7 +153,6 @@ impl DiskFeedbackStore {
     }
 
     fn scan_thread_paths(&self) -> Result<Vec<(ThreadId, PathBuf)>, StoreError> {
-        self.layout.check_dirs()?;
         let threads_dir = self.layout.threads_dir();
         let entries = match fs::read_dir(&threads_dir) {
             Ok(entries) => entries,
@@ -188,7 +188,7 @@ impl DiskFeedbackStore {
         ids: &[ThreadId],
     ) -> Result<Vec<(ThreadId, PathBuf, fd_lock::RwLock<File>)>, StoreError> {
         let mut sorted: BTreeSet<ThreadId> = ids.iter().copied().collect();
-        let locks_dir = self.layout.thread_locks_dir();
+        let locks_dir = self.layout.locks_dir();
         fs::create_dir_all(&locks_dir)
             .map_err(|err| StoreError::io("create directory", &locks_dir, err))?;
 
@@ -223,25 +223,12 @@ impl FeedbackStore for DiskFeedbackStore {
         &self.layout
     }
 
-    fn ensure_initialized(&self) -> Result<StoreConfig, StoreError> {
-        self.layout.ensure_initialized()
-    }
-
-    fn is_initialized(&self) -> bool {
-        self.layout.is_initialized()
-    }
-
-    fn read_config(&self) -> Result<Option<StoreConfig>, StoreError> {
-        self.layout.read_config()
-    }
-
     fn resolve_id(&self, id_or_prefix: &str) -> Result<ThreadId, StoreError> {
         let ids = self.scan_thread_paths()?.into_iter().map(|(id, _)| id);
         Ok(resolve_short_id(id_or_prefix.trim(), ids)?)
     }
 
     fn get(&self, id: ThreadId) -> Result<StoredThread, StoreError> {
-        self.layout.check_dirs()?;
         let path = self.layout.thread_path(id);
         match self.read_thread_file(&path)? {
             Some(stored) => Ok(stored),
@@ -267,7 +254,7 @@ impl FeedbackStore for DiskFeedbackStore {
 
     fn create(&self, item: FeedbackItem) -> Result<StoredThread, StoreError> {
         item.validate()?;
-        self.ensure_initialized()?;
+        self.layout.ensure_initialized()?;
 
         let id = item.id;
         let path = self.layout.thread_path(id);
@@ -289,7 +276,6 @@ impl FeedbackStore for DiskFeedbackStore {
         expected_etag: Option<&Sha256Hex>,
         mutate: &mut dyn FnMut(&mut FeedbackItem) -> Result<(), StoreError>,
     ) -> Result<StoredThread, StoreError> {
-        self.ensure_initialized()?;
         let path = self.layout.thread_path(id);
 
         self.with_thread_lock(id, || {
@@ -321,7 +307,6 @@ impl FeedbackStore for DiskFeedbackStore {
     }
 
     fn delete(&self, id: ThreadId, expected_etag: Option<&Sha256Hex>) -> Result<(), StoreError> {
-        self.ensure_initialized()?;
         let path = self.layout.thread_path(id);
 
         self.with_thread_lock(id, || {
@@ -344,8 +329,18 @@ impl FeedbackStore for DiskFeedbackStore {
                 }
             }
 
+            if !stored.item.origin.is_local() {
+                let marker = self.layout.deleted_path(id);
+                fs::create_dir_all(self.layout.deleted_dir())
+                    .and_then(|()| fs::write(&marker, b""))
+                    .map_err(|err| StoreError::io("mark deleted", marker, err))?;
+            }
             remove_with_retry(&path)
         })
+    }
+
+    fn is_deleted(&self, id: ThreadId) -> bool {
+        self.layout.deleted_path(id).exists()
     }
 }
 

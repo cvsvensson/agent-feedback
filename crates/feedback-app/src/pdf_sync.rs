@@ -12,7 +12,7 @@ use feedback_domain::{
 use feedback_resolvers::{
     extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation, MAX_PDF_BYTES,
 };
-use feedback_store::{FeedbackStore, StoreError, TrustStore, STORE_DIR_NAME};
+use feedback_store::{FeedbackStore, StoreError};
 use ignore::WalkBuilder;
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
@@ -21,7 +21,6 @@ use tracing::{debug, warn};
 use crate::error::AppError;
 use crate::paths::{path_to_posix, resolve_jailed_path};
 use crate::providers::{GitProvider, SourceResolver};
-use crate::service::record_trust;
 use crate::watcher::RecentWriteTracker;
 
 /// Cached file stamp used to skip unchanged PDFs on repeated `list_feedback` calls.
@@ -40,7 +39,6 @@ pub(crate) struct PdfSyncContext {
     pub store: Arc<dyn FeedbackStore>,
     pub source_resolver: Arc<dyn SourceResolver>,
     pub git_provider: Arc<dyn GitProvider>,
-    pub trust: Arc<TrustStore>,
     pub recent_writes: Arc<Mutex<RecentWriteTracker>>,
     pub events_tx: broadcast::Sender<HostEvent>,
     pub pdf_scan_cache: Arc<Mutex<HashMap<SafeRelativePath, PdfScanStamp>>>,
@@ -75,10 +73,7 @@ impl PdfSyncContext {
             .follow_links(false)
             .filter_entry(|entry| {
                 let name = entry.file_name().to_string_lossy();
-                !matches!(
-                    name.as_ref(),
-                    ".git" | "node_modules" | "target" | STORE_DIR_NAME
-                )
+                !matches!(name.as_ref(), ".git" | "node_modules" | "target")
             });
 
         for dent_res in builder.build() {
@@ -205,10 +200,9 @@ impl PdfSyncContext {
 
         let mut changed_count = 0usize;
         if !extracted.is_empty() {
-            let record = self.trust.load();
             let git_head_oid = self.git_provider.head_oid(&self.canonical_workspace_root);
             for ann in extracted {
-                if record.is_dismissed(ann.thread_id) {
+                if self.store.is_deleted(ann.thread_id) {
                     continue;
                 }
                 let thread_id = ann.thread_id;
@@ -237,8 +231,8 @@ impl PdfSyncContext {
     }
 
     /// Creates the thread of a new annotation, or rewrites the imported part of an existing one
-    /// whose annotation changed. Either way the thread is Incoming until the user adopts it, so
-    /// changed annotation text never reaches an adopted thread silently. Returns whether the
+    /// whose annotation changed. Either way the thread is Incoming until the user keeps it, so
+    /// changed annotation text never reaches a kept thread silently. Returns whether the
     /// store changed.
     fn import_annotation(
         &self,
@@ -287,6 +281,8 @@ impl PdfSyncContext {
                 )?;
                 item.comments
                     .extend(imported_comments(&ann, now).into_iter().skip(1));
+                item.origin = origin;
+                item.incoming = true;
                 item.validate()?;
                 match self.store.create(item) {
                     Ok(saved) => (saved, "created"),
@@ -309,6 +305,8 @@ impl PdfSyncContext {
                         item.anchor = anchor.clone();
                         item.source_hints = source_hints.clone();
                         item.updated_at = now.max(item.updated_at);
+                        item.origin = origin.clone();
+                        item.incoming = true;
                         item.validate()?;
                         Ok(())
                     });
@@ -320,8 +318,6 @@ impl PdfSyncContext {
             }
         };
 
-        let etag = saved.etag.clone();
-        record_trust(&self.trust, |record| record.vouch(id, origin, etag));
         self.recent_writes.lock().record(id, saved.etag.clone());
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(id),

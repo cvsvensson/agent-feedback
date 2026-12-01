@@ -8,7 +8,7 @@ import { effectiveSelector } from "@agent-feedback/protocol";
 
 export type ThreadSection = "incoming" | "open" | "review" | "resolved";
 
-/** Incoming threads from one source: one PDF, or the repository. */
+/** Incoming threads from one PDF. */
 export interface IncomingSourceGroup<T extends { detail: FeedbackDetail }> {
   key: string;
   label: string;
@@ -194,11 +194,11 @@ export function formatCommentPreview(
 }
 
 /**
- * Sidebar section of a thread; `incoming` holds threads the user has not used yet,
+ * Sidebar section of a thread; `incoming` holds threads the user has not kept yet,
  * `review` resolved threads awaiting user review.
  */
 export function threadSection(detail: FeedbackDetail): ThreadSection {
-  if (detail.incoming) return "incoming";
+  if (detail.item.incoming) return "incoming";
   if (detail.item.status === "open") return "open";
   return detail.item.awaiting_review ? "review" : "resolved";
 }
@@ -211,14 +211,11 @@ const SECTION_LABELS: Record<ThreadSection, string> = {
 };
 
 function incomingSourceOf(detail: FeedbackDetail): { key: string; label: string } {
-  if (detail.origin?.kind === "pdf_annotation") {
-    const pdfPath = getTargetRelPath(detail);
-    return { key: `pdf:${pdfPath}`, label: path.posix.basename(pdfPath) || pdfPath };
-  }
-  return { key: "repository", label: "Found in project files" };
+  const pdfPath = getTargetRelPath(detail);
+  return { key: `pdf:${pdfPath}`, label: path.posix.basename(pdfPath) || pdfPath };
 }
 
-/** Incoming threads by source: PDFs by path, then the repository; creation order within each. */
+/** Incoming threads by PDF path; creation order within each. */
 function groupIncomingBySource<T extends { detail: FeedbackDetail }>(
   entries: T[]
 ): IncomingSourceGroup<T>[] {
@@ -229,9 +226,7 @@ function groupIncomingBySource<T extends { detail: FeedbackDetail }>(
     group.items.push(entry);
     byKey.set(key, group);
   }
-  return [...byKey.values()].sort((a, b) =>
-    a.key === "repository" ? 1 : b.key === "repository" ? -1 : a.key.localeCompare(b.key)
-  );
+  return [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /**

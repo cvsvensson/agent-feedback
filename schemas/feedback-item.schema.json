@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FeedbackItem",
-  "description": "Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.",
+  "description": "Canonical feedback thread, persisted as `threads/<uuid>.json` in the workspace's store.",
   "type": "object",
   "properties": {
     "anchor": {
@@ -24,6 +24,13 @@
     },
     "id": {
       "$ref": "#/$defs/ThreadId"
+    },
+    "incoming": {
+      "description": "Imported and not yet kept by the user; hidden from agents (`DESIGN.md §3.5`).",
+      "type": "boolean"
+    },
+    "origin": {
+      "$ref": "#/$defs/ThreadOrigin"
     },
     "schema_version": {
       "type": "integer",
@@ -292,7 +299,7 @@
       ]
     },
     "ArtifactAnchor": {
-      "description": "Factored immutable artifact anchor stored in `.agent-feedback/threads/<uuid>.json`.",
+      "description": "Factored immutable artifact anchor stored with its thread.",
       "type": "object",
       "properties": {
         "selector": {
@@ -450,7 +457,7 @@
       ]
     },
     "BlobRef": {
-      "description": "Reference to a content-addressed binary blob (e.g., `.agent-feedback/blobs/<sha256>.png`).",
+      "description": "Reference to a content-addressed PNG blob in the workspace's store (`blobs/<sha256>.png`).",
       "type": "object",
       "properties": {
         "byte_size": {
@@ -868,6 +875,43 @@
       "description": "Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).",
       "type": "string",
       "format": "uuid"
+    },
+    "ThreadOrigin": {
+      "description": "Where a thread came from (`DESIGN.md §3.5`).",
+      "oneOf": [
+        {
+          "description": "Created here, by the user or by an agent.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Imported from an annotation in a workspace PDF; `author` is the annotation's `/T` entry.",
+          "type": "object",
+          "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "pdf_annotation"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
     },
     "ViewportInfo": {
       "description": "Rendered page/canvas viewport metadata (points for PDFs, pixels for raster/SVG images).",

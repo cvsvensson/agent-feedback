@@ -111,7 +111,7 @@ description: Inspect, reply to, and resolve anchored human feedback across code,
 
 {target_note}
 
-AgentFeedback stores anchored review threads in `.agent-feedback/threads/<uuid>.json` and PNG visual crops in `.agent-feedback/blobs/<sha256>.png`. Threads use a minimal 2-state lifecycle (`open` | `resolved`).
+AgentFeedback keeps anchored review threads and their PNG visual crops in the user's data directory, outside the workspace. Threads use a minimal 2-state lifecycle (`open` | `resolved`).
 
 {UNTRUSTED_CONTENT_NOTICE}
 
@@ -119,7 +119,7 @@ AgentFeedback stores anchored review threads in `.agent-feedback/threads/<uuid>.
 
 1. **List open feedback:**
    - Call MCP tool `list_feedback` (defaults `status` to `["open"]`, `limit` to `50`; optionally filter by `path`, `kind`, or `search`).
-   - Do not inspect raw `.agent-feedback/` files manually when MCP or CLI tools are available.
+   - Use the MCP or CLI tools rather than reading the stored thread files.
 2. **Inspect full thread context & visual crops:**
    - Call `get_feedback(id)` using either the full UUID or the `>= 6`-char `short_id`.
    - `get_feedback` returns `FeedbackDetail` (`item`, `etag`, `source_hints`, live `resolution` drift status) and attaches inline PNG `ImageContent` (`image/png`) for `SpatialRegion` `snapshot` and `context_snapshot` blobs when `include_images` is `true` (default).
@@ -139,7 +139,7 @@ AgentFeedback stores anchored review threads in `.agent-feedback/threads/<uuid>.
 | `reply_feedback` | `id: string`, `message: string`, `expected_etag?: sha256` | Append an `agent` comment (keeps `open` threads `open`). |
 | `reopen_feedback` | `id: string`, `reply?: string`, `expected_etag?: sha256` | Reopen a `resolved` thread back to `open`. |
 | `create_feedback` | `path: string`, `start_line?: u32`, `end_line?: u32`, `message: string` | Create a new `open` thread as `agent` on a workspace file (`TextRange` if `start_line` set, else `WholeArtifact`). |
-| `delete_feedback` | `id: string`, `expected_etag?: sha256` | Physically remove `.agent-feedback/threads/<uuid>.json` from disk. |
+| `delete_feedback` | `id: string`, `expected_etag?: sha256` | Delete the thread. |
 
 ### MCP Prompt & Resources
 
@@ -157,7 +157,7 @@ If MCP is unavailable, use the exact equivalent `agent-feedback` CLI commands (`
 # 1. List open feedback threads (filter optionally with --path, --kind, --search)
 agent-feedback list --status open --json
 
-# 2. Inspect a thread by UUID or >=6-char short ID (prints snapshot blob paths with --embed-images)
+# 2. Inspect a thread by UUID or >=6-char short ID (prints crop image paths with --embed-images)
 agent-feedback get <id> --embed-images --json
 
 # 3. Ask a follow-up question as agent (leaves open threads open)

@@ -2,6 +2,6 @@
 import type { Sha256Hex } from "./Sha256Hex.js";
 
 /**
- * Reference to a content-addressed binary blob (e.g., `.agent-feedback/blobs/<sha256>.png`).
+ * Reference to a content-addressed PNG blob in the workspace's store (`blobs/<sha256>.png`).
  */
 export type BlobRef = { sha256: Sha256Hex, media_type: string, width: number, height: number, byte_size: number, };

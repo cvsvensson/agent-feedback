@@ -246,17 +246,11 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
     // Give the workspace notify watcher a brief moment to register directory watches.
     thread::sleep(Duration::from_millis(120));
 
-    // Verify `diffs.list` returns modified `sample.rs` and excludes `.agent-feedback/`.
+    // Verify `diffs.list` returns modified `sample.rs`.
     let diffs_resp = rpc.request(json!(2), "diffs.list", json!({}));
     let diffs = diffs_resp["result"].as_array().expect("diffs array");
     assert_eq!(diffs.len(), 1);
     assert_eq!(diffs[0]["new_path"], "sample.rs");
-    assert!(
-        !diffs
-            .iter()
-            .any(|d| d["new_path"].as_str().unwrap_or_default().contains(".agent-feedback")),
-        "diffs.list must exclude .agent-feedback/: {diffs:?}"
-    );
 
     // Upload sample.png crop via `blobs.upload` -> get BlobRef.
     let sample_png = fs::read(ws.path().join("sample.png")).unwrap();
@@ -362,14 +356,15 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
         serde_json::from_value(rs_create_resp["result"].clone()).unwrap();
     let rs_id = rs_detail.item.id;
 
-    // Confirm `diffs.list` still excludes `.agent-feedback/` after threads + blobs are written.
+    // Writing threads and blobs adds nothing to the workspace, so the diff is unchanged.
     let diffs_after_resp = rpc.request(json!(6), "diffs.list", json!({}));
     let diffs_after = diffs_after_resp["result"].as_array().unwrap();
     assert_eq!(diffs_after.len(), 1);
     assert_eq!(diffs_after[0]["new_path"], "sample.rs");
 
     // 3. Spawn `agent-feedback --workspace <ws> mcp` with piped stdin/stdout.
-    let mcp_log = ws.path().join(".agent-feedback/mcp-e2e.log");
+    let log_dir = TempDir::new().unwrap();
+    let mcp_log = log_dir.path().join("mcp-e2e.log");
     let mut mcp = JsonLineProcess::spawn(
         ws.path(),
         &["mcp", "--log-file", mcp_log.to_str().unwrap()],

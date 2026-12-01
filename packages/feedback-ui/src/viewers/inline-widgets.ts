@@ -782,7 +782,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     {
       className: [
         "af-inline-thread-card",
-        `af-inline-card-${detail.incoming ? "incoming" : item.status}`,
+        `af-inline-card-${detail.item.incoming ? "incoming" : item.status}`,
         selected ? "af-inline-card-selected" : "",
         opts.floating ? "af-popover-card" : "",
       ]

@@ -76,9 +76,12 @@ test("formatThreadPromptForAgent preserves full untruncated comments, replies, c
   const tightSha = "9".repeat(64);
   const contextSha = "3".repeat(64);
 
+  const blobsDir = "C:\\Users\\svens\\AppData\\Local\\agent-feedback\\workspaces\\abc\\blobs";
   const spatialDetail: FeedbackDetail = {
     etag: "a".repeat(64),
     resolution: null,
+    snapshot_path: `${blobsDir}\\${tightSha}.png`,
+    context_snapshot_path: `${blobsDir}\\${contextSha}.png`,
     item: {
       schema_version: 1,
       id: "a1b2c3d4-1111-4000-8000-000000000001",
@@ -163,7 +166,7 @@ test("formatThreadPromptForAgent preserves full untruncated comments, replies, c
   );
   assert.ok(
     prompt.includes(
-      `.agent-feedback/blobs/${tightSha}.png\` (context: \`.agent-feedback/blobs/${contextSha}.png\`)`
+      `Crop image: \`${blobsDir}\\${tightSha}.png\` (context: \`${blobsDir}\\${contextSha}.png\`)`
     )
   );
   assert.ok(prompt.includes("scripts/plot_loss.py:42-55"));
@@ -325,12 +328,12 @@ function annotationThread(id: string, incoming: boolean): FeedbackDetail {
   return {
     etag: "b".repeat(64),
     resolution: null,
-    origin: { kind: "pdf_annotation", author: "Ana" },
-    incoming,
     item: {
       schema_version: 1,
       id,
       status: "open",
+      origin: { kind: "pdf_annotation", author: "Ana" },
+      incoming,
       anchor: {
         target: { kind: "workspace_file", path: "paper.pdf", media_type: "pdf" },
         selector: { kind: "whole_artifact" },
@@ -358,7 +361,7 @@ test("an Incoming thread never reaches a prompt", () => {
   assert.ok(!prompt.includes("[55555555]"));
 });
 
-test("a used thread from a PDF annotation is labelled as such in the prompt", () => {
+test("a kept thread from a PDF annotation is labelled as such in the prompt", () => {
   const used = annotationThread("66666666-0000-4000-8000-000000000006", false);
   const prompt = formatThreadPromptForAgent(used, { workspaceName: "Demo" });
   assert.ok(

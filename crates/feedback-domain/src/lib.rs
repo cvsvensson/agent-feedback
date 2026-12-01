@@ -25,10 +25,10 @@ pub use primitives::{
     MIN_SHORT_ID_PREFIX_LEN,
 };
 pub use protocol::{
-    AnchorDriftStatus, AnchorResolution, ArtifactContent, BlobUploadResponse,
+    blob_path, AnchorDriftStatus, AnchorResolution, ArtifactContent, BlobUploadResponse,
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffHunk, DiffLine, DiffLineKind, FeedbackDetail,
     FeedbackSummary, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, ListFeedbackQuery,
     ListFeedbackResponse, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, StatusCounts, ThreadRef, WorkspaceFileEntry, SUMMARY_QUOTE_MAX_CHARS,
 };
-pub use provenance::{Provenance, ThreadOrigin, TrustEntry, TrustRecord};
+pub use provenance::ThreadOrigin;

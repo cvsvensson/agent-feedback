@@ -22,7 +22,7 @@ export function statusSlug(status: FeedbackStatus): string {
  * thread awaiting the user's review.
  */
 export function markerSlug(detail: FeedbackDetail): string {
-  if (detail.incoming) return "incoming";
+  if (detail.item.incoming) return "incoming";
   return detail.item.awaiting_review ? "review" : statusSlug(detail.item.status);
 }
 

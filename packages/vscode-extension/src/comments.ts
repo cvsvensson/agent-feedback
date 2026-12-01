@@ -326,7 +326,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   /** An Incoming thread has a native editor thread only while it is the inspected one. */
   private syncIncomingNativeThread(key: string): void {
     const record = this.detailsByKey.get(key);
-    if (record?.detail.incoming) {
+    if (record?.detail.item.incoming) {
       this.upsertThread(record.session, record.detail, false);
     }
   }
@@ -521,7 +521,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           !existing ||
           forceRefresh ||
           existing.detail.etag !== summary.etag ||
-          Boolean(existing.detail.incoming) !== Boolean(summary.incoming)
+          Boolean(existing.detail.item.incoming) !== Boolean(summary.incoming)
         ) {
           toFetch.push(summary);
         }
@@ -686,7 +686,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     );
     if (!relPath) {
       void vscode.window.showWarningMessage(
-        "AgentFeedback comments are only supported on workspace files outside .agent-feedback/."
+        "AgentFeedback comments are only supported on workspace files."
       );
       return;
     }
@@ -1113,7 +1113,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
 
       if (!anchor) {
         throw new Error(
-          "Target URI is outside workspace or inside .agent-feedback/."
+          "Target URI is outside the workspace."
         );
       }
 
@@ -1200,7 +1200,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const targetPath = extractTargetPath(detail);
     this.detailsByKey.set(key, { session, detail, targetPath });
 
-    const hidden = detail.incoming && key !== this.activeInspectedThreadKey;
+    const hidden = detail.item.incoming && key !== this.activeInspectedThreadKey;
     const target = hidden
       ? null
       : detailToCommentTarget(detail, session.workspaceRoot);
@@ -1279,7 +1279,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   ): void {
     thread.comments = toVsCodeComments(detail);
     thread.contextValue = threadSection(detail);
-    thread.canReply = !detail.incoming;
+    thread.canReply = !detail.item.incoming;
     thread.state =
       detail.item.status === "resolved"
         ? vscode.CommentThreadState.Resolved

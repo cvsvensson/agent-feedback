@@ -15,5 +15,5 @@ pub use paths::{
 };
 pub use providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
 pub use reanchor::{AnchorReconciler, BaselineAnchorReconciler, CachedArtifactFile};
-pub use service::{DoctorReport, FeedbackService, InitReport, ServiceConfig};
+pub use service::{DoctorReport, FeedbackService, ServiceConfig};
 pub use watcher::WatcherHandle;

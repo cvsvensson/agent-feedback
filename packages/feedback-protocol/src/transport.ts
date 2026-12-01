@@ -135,9 +135,9 @@ export interface FeedbackTransport {
     input?: DeleteFeedbackRequest
   ): Promise<void>;
   refreshFeedback?(input?: RefreshFeedbackInput): Promise<void>;
-  /** Use: Incoming threads stop being Incoming and keep their origin. */
+  /** Keep: Incoming threads stop being Incoming and keep their origin. */
   adoptFeedback(input: IncomingDecisionRequest): Promise<FeedbackDetail[]>;
-  /** Dismiss: deletes Incoming threads for good. */
+  /** Delete: deletes Incoming threads for good. */
   dismissFeedback(input: IncomingDecisionRequest): Promise<void>;
 
   // Live host synchronization

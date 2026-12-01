@@ -17,7 +17,7 @@ use feedback_app::{
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, CreateFeedbackRequest, DeleteFeedbackRequest,
     DomainError, FeedbackStatus, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
-    ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, TextQuote, ThreadOrigin, ThreadRef,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, TextQuote, ThreadRef,
 };
 use feedback_server::{run_stdio_rpc, FeedbackServer, ServerConfig, StdioRpcConfig};
 use tracing::warn;
@@ -184,11 +184,7 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
             let removed = service.gc_blobs()?;
             output::print_gc(removed, json, quiet)
         }
-        Command::Init(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            let report = service.init_workspace(args.private)?;
-            output::print_init(&report, json, quiet)
-        }
+
         Command::Doctor => {
             let service = open_service(cli.workspace.as_deref())?;
             let report = service.doctor()?;
@@ -522,7 +518,8 @@ fn run_refresh(
     output::print_refresh(args.id.as_deref(), path.as_deref(), json, quiet)
 }
 
-/// The threads named by id, or every Incoming thread from `--from`, pinned to their listed content.
+/// The threads named by id, or every Incoming thread from the PDF named by `--from`, pinned to
+/// their listed content.
 fn decision_request(
     service: &FeedbackService,
     args: DecideArgs,
@@ -538,11 +535,9 @@ fn decision_request(
             .collect();
         return Ok(IncomingDecisionRequest { threads });
     };
-    let pdf_path = (source != "repository")
-        .then(|| normalize_filter_path(&source))
-        .transpose()?;
+    let pdf_path = normalize_filter_path(&source)?;
     let listed = service.list_feedback(&ListFeedbackQuery {
-        path: pdf_path.clone(),
+        path: Some(pdf_path.clone()),
         include_incoming: true,
         limit: Some(u32::MAX),
         ..ListFeedbackQuery::default()
@@ -552,16 +547,10 @@ fn decision_request(
         .into_iter()
         .filter(|item| {
             item.incoming
-                && match &pdf_path {
-                    None => item.origin == ThreadOrigin::Repository,
-                    Some(path) => {
-                        matches!(item.origin, ThreadOrigin::PdfAnnotation { .. })
-                            && item
-                                .target_path
-                                .as_ref()
-                                .is_some_and(|p| p.as_str() == path)
-                    }
-                }
+                && item
+                    .target_path
+                    .as_ref()
+                    .is_some_and(|p| p.as_str() == pdf_path)
         })
         .map(|item| ThreadRef {
             id: item.id.to_string(),

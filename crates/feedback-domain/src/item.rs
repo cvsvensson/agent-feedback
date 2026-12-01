@@ -9,6 +9,7 @@ use ts_rs::TS;
 use crate::anchor::{ArtifactAnchor, SourceHint};
 use crate::error::{DomainError, ValidationError};
 use crate::primitives::{MessageId, Sha256Hex, ThreadId};
+use crate::provenance::ThreadOrigin;
 
 /// Canonical persisted thread schema version.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
@@ -95,7 +96,7 @@ impl CommentMessage {
     }
 }
 
-/// Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.
+/// Canonical feedback thread, persisted as `threads/<uuid>.json` in the workspace's store.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct FeedbackItem {
     pub schema_version: u32,
@@ -105,6 +106,12 @@ pub struct FeedbackItem {
     /// resolved it; such threads wait for the user to accept (resolve) or reopen them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_review: bool,
+    #[serde(default, skip_serializing_if = "ThreadOrigin::is_local")]
+    #[ts(as = "Option<ThreadOrigin>", optional)]
+    pub origin: ThreadOrigin,
+    /// Imported and not yet kept by the user; hidden from agents (`DESIGN.md §3.5`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incoming: bool,
     pub anchor: ArtifactAnchor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_hints: Vec<SourceHint>,

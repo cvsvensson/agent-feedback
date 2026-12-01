@@ -120,9 +120,6 @@ function formatRect(x: number, y: number, w: number, h: number): string {
   return `x=${x.toFixed(2)}..${(x + w).toFixed(2)} y=${y.toFixed(2)}..${(y + h).toFixed(2)}`;
 }
 
-function blobPath(sha256: string): string {
-  return formatInlineCode(`.agent-feedback/blobs/${sha256}.png`);
-}
 
 interface SelectorSummary {
   location: string;
@@ -207,9 +204,9 @@ function summarizeSelector(detail: FeedbackDetail): SelectorSummary {
       return {
         location: sel.page != null ? `${filePath} (p.${sel.page})` : filePath,
         descriptor: `spatial region, ${geom}`,
-        tightCrop: sel.snapshot ? blobPath(sel.snapshot.sha256) : undefined,
-        contextCrop: sel.context_snapshot
-          ? blobPath(sel.context_snapshot.sha256)
+        tightCrop: detail.snapshot_path ? formatInlineCode(detail.snapshot_path) : undefined,
+        contextCrop: detail.context_snapshot_path
+          ? formatInlineCode(detail.context_snapshot_path)
           : undefined,
         nearbyText: sel.nearby_text?.trim(),
       };
@@ -222,21 +219,16 @@ function summarizeSelector(detail: FeedbackDetail): SelectorSummary {
 
 /**
  * Where a thread not created here came from, printed after its location; `null` prints
- * nothing. Only threads the user has used reach a prompt.
+ * nothing. Only threads the user has kept reach a prompt.
  */
 function threadOriginLabel(detail: FeedbackDetail): string | null {
-  switch (detail.origin?.kind) {
-    case "pdf_annotation":
-      return "from a PDF annotation, confirmed by the user";
-    case "repository":
-      return "from a thread file in the repository, confirmed by the user";
-    default:
-      return null;
-  }
+  return detail.item.origin?.kind === "pdf_annotation"
+    ? "from a PDF annotation, confirmed by the user"
+    : null;
 }
 
 function assertNotIncoming(detail: FeedbackDetail): void {
-  if (detail.incoming) {
+  if (detail.item.incoming) {
     throw new Error("An Incoming comment cannot be copied into a prompt before it is used.");
   }
 }
@@ -350,7 +342,7 @@ export function formatMultiWorkspaceOpenPromptForAgent(
   sections: readonly WorkspacePromptSectionInput[]
 ): string {
   const nonEmpty = sections
-    .map((s) => ({ ...s, details: s.details.filter((d) => !d.incoming) }))
+    .map((s) => ({ ...s, details: s.details.filter((d) => !d.item.incoming) }))
     .filter((s) => s.details.length > 0);
   if (nonEmpty.length === 0) {
     return "No open feedback comments.";

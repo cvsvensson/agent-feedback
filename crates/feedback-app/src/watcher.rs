@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use feedback_domain::{DomainError, HostEvent, SafeRelativePath, Sha256Hex, ThreadId};
-use feedback_store::{FeedbackStore, StoreError, STORE_DIR_NAME};
+use feedback_store::{FeedbackStore, StoreError};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
@@ -16,6 +16,8 @@ use crate::error::AppError;
 use crate::pdf_sync::{is_pdf_path, PdfSyncContext};
 
 const RECENT_WRITE_TTL: Duration = Duration::from_secs(5);
+/// How often the watcher retries watching a threads directory that does not exist yet.
+const STORE_WATCH_RETRY: Duration = Duration::from_secs(1);
 
 /// Tracks recent in-process thread writes `(ThreadId, Option<etag>)` to suppress duplicate `notify` self-echoes.
 #[derive(Debug, Default)]
@@ -63,7 +65,6 @@ impl RecentWriteTracker {
 
 /// RAII handle keeping the background filesystem watcher alive until dropped.
 pub struct WatcherHandle {
-    _watcher: RecommendedWatcher,
     stop_tx: Option<mpsc::Sender<WatcherMsg>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -84,8 +85,10 @@ enum WatcherMsg {
     Stop,
 }
 
+/// Watches the workspace and the store's threads directory, which is watched once it exists.
 pub fn start_workspace_watcher(
     canonical_root: PathBuf,
+    threads_dir: PathBuf,
     store: Arc<dyn FeedbackStore>,
     recent_writes: Arc<Mutex<RecentWriteTracker>>,
     events_tx: broadcast::Sender<HostEvent>,
@@ -93,6 +96,7 @@ pub fn start_workspace_watcher(
 ) -> Result<WatcherHandle, AppError> {
     start_workspace_watcher_with_pdf_sync(
         canonical_root,
+        threads_dir,
         store,
         recent_writes,
         events_tx,
@@ -103,6 +107,7 @@ pub fn start_workspace_watcher(
 
 pub(crate) fn start_workspace_watcher_with_pdf_sync(
     canonical_root: PathBuf,
+    threads_dir: PathBuf,
     store: Arc<dyn FeedbackStore>,
     recent_writes: Arc<Mutex<RecentWriteTracker>>,
     events_tx: broadcast::Sender<HostEvent>,
@@ -131,7 +136,9 @@ pub(crate) fn start_workspace_watcher_with_pdf_sync(
         .spawn(move || {
             run_debounce_loop(
                 rx,
+                &mut watcher,
                 &canonical_root,
+                &threads_dir,
                 &store,
                 &recent_writes,
                 &events_tx,
@@ -142,15 +149,17 @@ pub(crate) fn start_workspace_watcher_with_pdf_sync(
         .map_err(|err| AppError::Internal(format!("failed to spawn watcher thread: {err}")))?;
 
     Ok(WatcherHandle {
-        _watcher: watcher,
         stop_tx: Some(tx),
         worker: Some(worker),
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_debounce_loop(
     rx: mpsc::Receiver<WatcherMsg>,
+    watcher: &mut RecommendedWatcher,
     canonical_root: &Path,
+    threads_dir: &Path,
     store: &Arc<dyn FeedbackStore>,
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
@@ -159,17 +168,32 @@ fn run_debounce_loop(
 ) {
     let mut pending_paths: Vec<PathBuf> = Vec::new();
     let mut batch_deadline: Option<Instant> = None;
+    let mut try_watch_store =
+        || threads_dir.is_dir() && watcher.watch(threads_dir, RecursiveMode::NonRecursive).is_ok();
+    let mut store_watched = try_watch_store();
 
     loop {
-        let msg = match batch_deadline {
-            Some(deadline) => {
-                let timeout = deadline.saturating_duration_since(Instant::now());
-                match rx.recv_timeout(timeout) {
-                    Ok(m) => Some(m),
-                    Err(mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
+        if !store_watched && try_watch_store() {
+            store_watched = true;
+            // Threads written before the watch began were not seen one by one.
+            let _ = events_tx.send(HostEvent::StoreUpdated {
+                thread_id: None,
+                etag: None,
+                action: Some("updated".to_string()),
+            });
+        }
+        let until_batch = batch_deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        let timeout = if store_watched {
+            until_batch
+        } else {
+            Some(until_batch.map_or(STORE_WATCH_RETRY, |t| t.min(STORE_WATCH_RETRY)))
+        };
+        let msg = match timeout {
+            Some(timeout) => match rx.recv_timeout(timeout) {
+                Ok(m) => Some(m),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            },
             None => match rx.recv() {
                 Ok(m) => Some(m),
                 Err(_) => break,
@@ -190,12 +214,14 @@ fn run_debounce_loop(
             Some(WatcherMsg::Notify(Err(err))) => {
                 warn!("filesystem watcher error: {err}");
             }
+            None if batch_deadline.is_some_and(|d| Instant::now() < d) => {}
             None => {
                 if !pending_paths.is_empty() {
                     let batch = std::mem::take(&mut pending_paths);
                     process_event_batch(
                         batch,
                         canonical_root,
+                        threads_dir,
                         store,
                         recent_writes,
                         events_tx,
@@ -221,6 +247,7 @@ fn should_handle_event(kind: &EventKind) -> bool {
 fn process_event_batch(
     paths: Vec<PathBuf>,
     canonical_root: &Path,
+    threads_dir: &Path,
     store: &Arc<dyn FeedbackStore>,
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
@@ -230,14 +257,16 @@ fn process_event_batch(
     let mut changed_artifacts = BTreeSet::new();
 
     for path in paths {
+        if path.parent() == Some(threads_dir) {
+            if let Some(thread_id) = parse_thread_file_name(&path) {
+                seen_threads.insert(thread_id);
+            }
+            continue;
+        }
+
         let Some(rel_posix) = relativize_to_posix(canonical_root, &path) else {
             continue;
         };
-
-        if let Some(thread_id) = parse_store_thread_path(&rel_posix) {
-            seen_threads.insert(thread_id);
-            continue;
-        }
 
         if is_ignored_watch_path(&rel_posix) {
             continue;
@@ -335,21 +364,16 @@ fn strip_windows_verbatim(path: &Path) -> &Path {
     path
 }
 
-fn parse_store_thread_path(rel_posix: &str) -> Option<ThreadId> {
-    let prefix = format!("{STORE_DIR_NAME}/threads/");
-    let file_name = rel_posix.strip_prefix(&prefix)?;
-    if file_name.contains('/') || file_name.starts_with('.') || file_name.contains(".tmp") {
+fn parse_thread_file_name(path: &Path) -> Option<ThreadId> {
+    let file_name = path.file_name()?.to_str()?;
+    if file_name.starts_with('.') || file_name.contains(".tmp") {
         return None;
     }
-    let stem = file_name.strip_suffix(".json")?;
-    ThreadId::parse_str(stem).ok()
+    ThreadId::parse_str(file_name.strip_suffix(".json")?).ok()
 }
 
 fn is_ignored_watch_path(rel_posix: &str) -> bool {
-    rel_posix.split('/').any(|seg| {
-        matches!(
-            seg,
-            ".git" | "node_modules" | "target" | STORE_DIR_NAME
-        )
-    })
+    rel_posix
+        .split('/')
+        .any(|seg| matches!(seg, ".git" | "node_modules" | "target"))
 }

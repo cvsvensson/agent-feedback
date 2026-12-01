@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use feedback_app::{DoctorReport, InitReport};
+use feedback_app::DoctorReport;
 use feedback_domain::{
     AnchorDriftStatus, AnchorSelector, FeedbackDetail, FeedbackStatus, ListFeedbackResponse,
     SelectorKind, ThreadOrigin,
@@ -140,14 +140,22 @@ pub fn print_detail(
         item.created_at.to_rfc3339(),
         item.updated_at.to_rfc3339()
     );
-    println!("Origin: {}", origin_label(&detail.origin, detail.incoming));
+    println!("Origin: {}", origin_label(&item.origin, item.incoming));
     println!(
         "Anchor: {} ({})",
         escape_controls(&item.anchor.target.summary_label()),
         selector_kind_label(item.anchor.selector.kind())
     );
 
-    print_selector_details(&item.anchor.selector, embed_images);
+    print_selector_details(&item.anchor.selector);
+    if embed_images {
+        if let Some(path) = &detail.snapshot_path {
+            println!("Snapshot image: \"{path}\"");
+        }
+        if let Some(path) = &detail.context_snapshot_path {
+            println!("Context image:  \"{path}\"");
+        }
+    }
 
     if !item.source_hints.is_empty() {
         println!("Source hints:");
@@ -228,9 +236,9 @@ pub fn print_adopted(details: &[FeedbackDetail], json: bool, quiet: bool) -> Res
     if !quiet {
         for detail in details {
             println!(
-                "Adopted thread {} [{}] on {}",
+                "Kept thread {} [{}] on {}",
                 detail.item.id.short_id(),
-                origin_label(&detail.origin, detail.incoming),
+                origin_label(&detail.item.origin, detail.item.incoming),
                 escape_controls(&detail.item.anchor.target.summary_label())
             );
         }
@@ -278,22 +286,6 @@ pub fn print_gc(removed_blobs: u32, json: bool, quiet: bool) -> Result<(), CliEr
     Ok(())
 }
 
-pub fn print_init(report: &InitReport, json: bool, quiet: bool) -> Result<(), CliError> {
-    if json {
-        return print_json(report);
-    }
-    if !quiet {
-        println!(
-            "Initialized feedback store at {} (schema v{})",
-            report.store_dir.display(),
-            report.config.schema_version
-        );
-        if report.git_exclude_updated {
-            println!("Added `.agent-feedback/` to `.git/info/exclude`.");
-        }
-    }
-    Ok(())
-}
 
 pub fn print_doctor(report: &DoctorReport, json: bool) -> Result<(), CliError> {
     if json {
@@ -301,13 +293,7 @@ pub fn print_doctor(report: &DoctorReport, json: bool) -> Result<(), CliError> {
     }
 
     println!("Workspace:     {}", report.workspace_root.display());
-    println!(
-        "Store ready:   {} (config: {}, .gitignore: {}, .gitattributes: {})",
-        yes_no(report.store_initialized),
-        yes_no(report.config_present),
-        yes_no(report.gitignore_present),
-        yes_no(report.gitattributes_present)
-    );
+    println!("Store:         {}", report.store_dir.display());
     println!(
         "Threads:       {} active, {} detached | Blobs: {}",
         report.active_threads, report.detached_threads, report.blob_count
@@ -329,7 +315,7 @@ pub fn print_doctor(report: &DoctorReport, json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
+fn print_selector_details(selector: &AnchorSelector) {
     match selector {
         AnchorSelector::WholeArtifact => {}
         AnchorSelector::TextRange { lines, quote, .. } => {
@@ -390,25 +376,13 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
             println!("Quote: {}", single_line_excerpt(&quote.exact));
         }
         AnchorSelector::SpatialRegion {
-            page,
-            snapshot,
-            context_snapshot,
-            nearby_text,
-            ..
+            page, nearby_text, ..
         } => {
             if let Some(p) = page {
                 println!("PDF page: {p}");
             }
             if let Some(text) = nearby_text {
                 println!("Nearby text: {}", escape_controls(text));
-            }
-            if embed_images {
-                if let Some(snap) = snapshot {
-                    println!("Snapshot blob: .agent-feedback/blobs/{}.png", snap.sha256);
-                }
-                if let Some(ctx) = context_snapshot {
-                    println!("Context blob:  .agent-feedback/blobs/{}.png", ctx.sha256);
-                }
             }
         }
     }
@@ -485,10 +459,3 @@ fn drift_label(status: &AnchorDriftStatus) -> String {
     }
 }
 
-const fn yes_no(b: bool) -> &'static str {
-    if b {
-        "yes"
-    } else {
-        "no"
-    }
-}
