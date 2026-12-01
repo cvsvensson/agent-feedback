@@ -22,6 +22,8 @@ Then in VS Code / Antigravity:
 1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode-0.3.0.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
 2. The `.vsix` bundles the `agent-feedback` binary and viewer assets automatically (or set `agentFeedback.binaryPath` to override).
 
+To try the extension, `cargo run -p xtask -- demo` creates `dist/demo-workspace/` with sample files, comments in every state and a `CHECKLIST.md` of what to look at; re-run it to reset.
+
 ### How to Comment
 - **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
 - **PDFs & Images/Plots:** Open any `.pdf` via **Open With... -> AgentFeedback PDF Viewer** (or click the **Annotate PDF in AgentFeedback** title bar icon) and open `.png`/`.jpg`/`.webp`/`.gif`/`.svg` via **Open With... -> AgentFeedback Image Annotator**. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.

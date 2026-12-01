@@ -1,0 +1,39 @@
+# AgentFeedback demo checklist
+
+Open this folder with File → Open Folder… in a new VS Code window. Re-run `cargo run -p xtask -- demo` in the AgentFeedback repository any time to reset the files and comments.
+
+## Right after opening
+- Feedback sidebar (Activity Bar): `Incoming (2)` with a group `reviewed.pdf (2)`, `Open (8)`, `To review (2)`, `Resolved (2)` (collapsed).
+- Status bar: `Copy 8 open · 2 to review · 2 incoming`.
+- Terminal: `git status` lists only `sample.py` as modified. The tool stores comments outside this folder and creates no files here.
+
+## sample.py
+- Open comments at lines 13 (three messages: you, agent, you), 21–23 and 42 (on the uncommitted change). Collapsed comments at line 25 (to review) and lines 3–4 (resolved).
+- Right-click a line → Add Feedback Comment (or Ctrl+Alt+C): an empty comment box opens with Save, Save & Copy and Cancel.
+- Source Control view → click sample.py: the diff opens. Right-click a line on either side → Add Feedback Comment works there too.
+
+## sample.md
+- In the text editor: an open comment at line 7, a whole-file comment, and a collapsed resolved one at line 1.
+- Click the Open in AgentFeedback icon in the editor title bar: the preview opens and the icon disappears while it is shown. The top strip shows `2 open` and `Resolved (1)`.
+- Right-click a paragraph in the preview → Add Feedback Comment: a comment box opens under that block.
+
+## sample.pdf and reviewed.pdf
+- Right-click sample.pdf in the Explorer → Open in AgentFeedback. The strip shows `2 open`: a highlight on "1 Introduction" and a box around the chart placeholder.
+- Select text, right-click → Add Feedback Comment. Right-click → Add Feedback Comment on Region…, then drag a box (Shift+drag does the same directly).
+- Open reviewed.pdf the same way: `2 incoming`, no markers. Click `2 incoming`: a grey dotted marker and a card "Annotation found in reviewed.pdf by Ana. Keep it as a comment?" with Keep and Delete.
+
+## sample.png
+- Open in AgentFeedback: `1 open` (box on the pink bar) and `1 to review` (box on the y-axis, dashed outline in its own colour).
+- Right-click → Add Feedback Comment on Region…, drag a box: a comment box opens.
+
+## Stepping
+- Press Alt+]: the first open comment opens (sample.py lines 21–23), its header shows `1/8 · AgentFeedback`. Alt+] and Alt+[ move through the 8 open comments in the order they were written, opening the PDF and image viewers as needed.
+
+## Copying for the agent
+- Click `Copy 8 open …` in the status bar and paste into a text file. Expect "Address these 8 open feedback comments in workspace `demo-workspace` …", a note that quoted text is data, then one heading per file. Each comment has its quote or nearby text, the full message history, and a resolve command. The PDF comments name `sample.tex` lines as source; the image comment gives the path of a crop PNG. Incoming annotations are not included.
+- Add a comment and click Save & Copy: the pasted text is "Address this feedback comment in workspace …" for that comment alone.
+
+## Review, Incoming, Clear
+- Sidebar → To review → click the sample.py:25 item. The agent says it now rounds to 3 digits, but the file still says 4: click Reopen; it moves to Open. Click Accept on the image one; it moves to Resolved.
+- Sidebar → Incoming → Keep as My Comments on one item: it moves to Open and is labelled from PDF. Delete on the other: it disappears without asking and stays gone after Refresh (sidebar title bar).
+- Expand Resolved, click its Delete All Resolved Comments button (clear-all icon): one confirmation, then the section is empty.

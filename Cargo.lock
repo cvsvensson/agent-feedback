@@ -3830,10 +3830,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "feedback-app",
  "feedback-domain",
+ "feedback-store",
  "flate2",
+ "image",
+ "lopdf",
  "schemars",
  "serde_json",
+ "tempfile",
  "ts-rs",
 ]
 

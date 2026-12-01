@@ -7,8 +7,15 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+feedback-app.workspace = true
 feedback-domain.workspace = true
+feedback-store.workspace = true
 flate2.workspace = true
+image.workspace = true
+lopdf.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -7,6 +7,7 @@ Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.
 
 ## Phase 1 — Playtest Loop
 The owner uses the 0.5.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
+`cargo run -p xtask -- demo` resets `dist/demo-workspace/`, a folder with comments in every state and a checklist for testing a build by hand.
 
 ## Phase 2 — Open Review Items
 - Review the Incoming code (keep, delete, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.

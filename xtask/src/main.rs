@@ -1,7 +1,8 @@
-//! Workspace automation tasks (`codegen`, `build`, `dist`).
+//! Workspace automation tasks (`codegen`, `build`, `dist`, `demo`).
 
 mod build;
 mod codegen;
+mod demo;
 mod dist;
 
 use clap::{Parser, Subcommand};
@@ -21,6 +22,8 @@ enum Command {
     Build(build::BuildArgs),
     /// Build release binary, VS Code extension media/bin, and `.vsix` package under `dist/`.
     Dist,
+    /// Reset `dist/demo-workspace/` to demo files with comments in every state, for trying the extension.
+    Demo,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -29,5 +32,6 @@ fn main() -> anyhow::Result<()> {
         Command::Codegen(args) => codegen::run(args),
         Command::Build(args) => build::run(args),
         Command::Dist => dist::run(),
+        Command::Demo => demo::run(),
     }
 }
