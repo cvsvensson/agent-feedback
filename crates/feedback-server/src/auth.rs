@@ -78,16 +78,32 @@ fn is_loopback_authority(authority: &str) -> bool {
     if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace) {
         return false;
     }
-    let (host, port_opt) = match authority.split_once(':') {
-        Some((h, p)) => (h, Some(p)),
-        None => (authority, None),
+    let (host, port_opt) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if !ipv6.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| ip.is_loopback()) {
+            return false;
+        }
+        match after {
+            "" => ("[::1]", None),
+            _ => match after.strip_prefix(':') {
+                Some(port) => ("[::1]", Some(port)),
+                None => return false,
+            },
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        }
     };
     if let Some(port) = port_opt {
         if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
             return false;
         }
     }
-    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {

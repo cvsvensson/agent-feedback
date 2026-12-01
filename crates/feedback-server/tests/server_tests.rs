@@ -142,6 +142,20 @@ fn spawn_in_memory_server(
     (conn_tx, shutdown_tx, handle)
 }
 
+#[test]
+fn host_check_accepts_bracketed_ipv6_loopback_only() {
+    let accepts = |host: &str| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(HOST, host.parse().unwrap());
+        feedback_server::auth::validate_host_header(&headers)
+    };
+    assert!(accepts("[::1]:8080"));
+    assert!(accepts("[::1]"));
+    assert!(!accepts("[::2]:8080"));
+    assert!(!accepts("[::1]x"));
+    assert!(!accepts("::1"));
+}
+
 #[tokio::test]
 async fn security_middleware_enforces_token_and_loopback_origin_host() {
     let ws = TempDir::new().unwrap();
