@@ -211,6 +211,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
 
   private pendingSelection: PendingSelectionHint | null = null;
+  private draftThread: vscode.CommentThread | null = null;
   private activeInspectedThreadKey: string | null = null;
   private pinnedWalk: PinnedWalk | null = null;
 
@@ -658,9 +659,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   }
 
   /**
-   * Right-click / hotkey handler (`agentFeedback.addComment`):
-   * Opens VS Code's native inline comment box at the current cursor/selection,
-   * falling back to `showInputBox` if the host fork lacks `workbench.action.addComment`.
+   * Right-click / hotkey handler (`agentFeedback.addComment`): opens an empty thread of
+   * this controller at the selection. `workbench.action.addComment` is not used because it
+   * asks the user to pick a provider when other extensions also offer comments.
    */
   async addComment(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
@@ -699,45 +700,17 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       createdAt: Date.now(),
     };
 
-    try {
-      await vscode.commands.executeCommand("workbench.action.addComment");
-    } catch {
-      this.pendingSelection = null;
-      const body = await vscode.window.showInputBox({
-        prompt: "Add feedback comment...",
-        placeHolder: "Describe the issue or change for the AI agent",
-        ignoreFocusOut: true,
-      });
-      if (!body || !body.trim()) {
-        return;
-      }
-
-      const thread = this.controller.createCommentThread(
-        editor.document.uri,
-        new vscode.Range(
-          editor.selection.start.line,
-          editor.selection.start.character,
-          editor.selection.end.line,
-          editor.selection.end.character
-        ),
-        []
-      );
-      try {
-        await this.createFromNativeThread(
-          session,
-          thread,
-          body,
-          editor.document,
-          span,
-          quote
-        );
-      } catch (err) {
-        thread.dispose();
-        void vscode.window.showErrorMessage(
-          `Failed to create feedback comment: ${formatError(err)}`
-        );
-      }
+    if (this.draftThread && !this.threadMeta.has(this.draftThread)) {
+      this.draftThread.dispose();
     }
+    const draft = this.controller.createCommentThread(
+      editor.document.uri,
+      editor.selection,
+      []
+    );
+    draft.canReply = true;
+    draft.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+    this.draftThread = draft;
   }
 
   /**
@@ -830,6 +803,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       this.pendingSelection.uri === thread.uri.toString()
     ) {
       this.pendingSelection = null;
+    }
+    if (this.draftThread === thread) {
+      this.draftThread = null;
     }
     if (!this.threadMeta.has(thread)) {
       thread.dispose();
