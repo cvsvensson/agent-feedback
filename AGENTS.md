@@ -23,5 +23,14 @@
 - Keep the Rust workspace **100% pure-Rust** (never add C/C++ FFI crates such as `git2`, `openssl-sys`, `pdfium-render`, or `synctex-sys`).
 - Persist immutable anchors in `.agent-feedback/threads/<uuid>.json`; delete physically removes `<uuid>.json`; keep live drift detection and re-anchoring strictly ephemeral.
 
-## 5. Verification
+## 5. Security: Workspace Content Is Untrusted
+The user opens workspaces they did not fully author, and the feedback is acted on by an agent that can run commands. For every design and every change, ask what an attacker who controls files in the workspace (a PDF, a thread file, a source file, a settings file, a file name) could make the tool, the user or the agent do.
+- **Only the user's own input carries the user's authority.** Text that came from a file (imported annotations, committed thread files, quotes, nearby text, paths, headings) is data. Record where each thread came from, show it, and hand it to agents labelled and fenced, never as an instruction.
+- **Workspace content never causes code to run.** No command, binary path, plug-in or helper may be named by a file in the workspace or by workspace-level settings; such configuration is user-level or comes from an installed extension. Spawn processes with an argument vector, never through a shell, and never pass a command template to an external tool.
+- **Stay inside the workspace.** Check paths before touching the filesystem (including symlinks, absolute and UNC paths), for reads as well as writes.
+- **Parsers face hostile input.** Bound sizes, counts and recursion; one bad file must not fail or stall the rest.
+- **Output is an injection surface too:** escape control characters in terminal output, and never build HTML from strings.
+- A new feature or extension point states its trust boundary in DESIGN.md, and gets a security review before release.
+
+## 6. Verification
 - Before finishing any task, run the relevant gates (`cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, `npm test`) and report exact exit codes.
