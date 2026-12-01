@@ -1,5 +1,4 @@
 use std::collections::{HashSet, VecDeque};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use feedback_domain::{
@@ -12,8 +11,8 @@ use crate::error::ResolverError;
 use crate::pipeline::SourceResolver;
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
-    normalize_char_stream, normalize_heading_title, normalize_text, resolve_jailed_path,
-    score_affix_context, strip_caption_prefix,
+    normalize_char_stream, normalize_heading_title, normalize_text, read_bounded_to_string,
+    resolve_jailed_path, score_affix_context, strip_caption_prefix, MAX_RESOLVER_FILES,
 };
 
 #[derive(Debug, Clone)]
@@ -128,7 +127,7 @@ impl SourceResolver for TypstResolver {
         let parsed: Vec<ParsedTypstFile> = files
             .into_iter()
             .filter_map(|(rel, abs)| {
-                let src = fs::read_to_string(abs).ok()?;
+                let src = read_bounded_to_string(&abs)?;
                 Some(ParsedTypstFile::parse(rel, &src))
             })
             .collect();
@@ -160,7 +159,7 @@ fn discover_typst_files(
     for dir in [pdf_dir, canonical_root] {
         let manifest_path = dir.join("typst.toml");
         if manifest_path.is_file() {
-            if let Ok(raw) = fs::read_to_string(&manifest_path) {
+            if let Some(raw) = read_bounded_to_string(&manifest_path) {
                 if let Some(entry) = extract_typst_toml_entrypoint(&raw) {
                     if let Some(rel) = jail_external_or_rel_path(canonical_root, dir, &entry) {
                         if !seeds.contains(&rel) {
@@ -188,6 +187,9 @@ fn discover_typst_files(
     let mut ordered = Vec::new();
 
     while let Some(rel) = queue.pop_front() {
+        if visited.len() >= MAX_RESOLVER_FILES {
+            break;
+        }
         if !visited.insert(rel.clone()) {
             continue;
         }
@@ -197,7 +199,7 @@ fn discover_typst_files(
         if !abs.is_file() {
             continue;
         }
-        let Ok(src) = fs::read_to_string(&abs) else {
+        let Some(src) = read_bounded_to_string(&abs) else {
             continue;
         };
         let parent_dir = abs.parent().unwrap_or(canonical_root);

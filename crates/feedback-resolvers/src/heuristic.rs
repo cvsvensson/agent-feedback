@@ -10,7 +10,7 @@ use crate::error::ResolverError;
 use crate::pipeline::SourceResolver;
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
-    normalize_char_stream, normalize_text, score_affix_context,
+    normalize_char_stream, normalize_text, score_affix_context, MAX_RESOLVER_FILES,
 };
 
 const SOURCE_EXTENSIONS: &[&str] = &["tex", "typ", "md", "qmd", "rst"];
@@ -71,7 +71,8 @@ impl SourceResolver for HeuristicTextResolver {
 
         let canonical_root = canonicalize_workspace_root(workspace_root)?;
         let mut files = Vec::new();
-        collect_source_files(&canonical_root, &canonical_root, &mut files);
+        let mut budget = MAX_RESOLVER_FILES;
+        collect_source_files(&canonical_root, &canonical_root, &mut files, &mut budget);
         if files.is_empty() {
             return Ok(Vec::new());
         }
@@ -136,15 +137,18 @@ impl SourceResolver for HeuristicTextResolver {
     }
 }
 
+/// Walks `dir` for source files, visiting at most `budget` directory entries in total.
 fn collect_source_files(
     canonical_root: &Path,
     dir: &Path,
     out: &mut Vec<(SafeRelativePath, PathBuf)>,
+    budget: &mut usize,
 ) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = entries.flatten().take(*budget).map(|e| e.path()).collect();
+    *budget -= paths.len();
     paths.sort();
 
     for path in paths {
@@ -161,7 +165,7 @@ fn collect_source_files(
             continue;
         }
         if meta.is_dir() {
-            collect_source_files(canonical_root, &path, out);
+            collect_source_files(canonical_root, &path, out, budget);
         } else if meta.is_file() {
             let ext_ok = path
                 .extension()

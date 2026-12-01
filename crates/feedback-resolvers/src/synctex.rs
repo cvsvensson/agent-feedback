@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -14,9 +14,10 @@ use crate::coords::{
 };
 use crate::error::ResolverError;
 use crate::pipeline::SourceResolver;
-use crate::util::{canonicalize_workspace_root, jail_external_or_rel_path, resolve_jailed_path};
-
-const MAX_SYNCTEX_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+use crate::util::{
+    canonicalize_workspace_root, jail_external_or_rel_path, read_bounded, resolve_jailed_path,
+    MAX_RESOLVER_FILE_BYTES,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncTexNodeKind {
@@ -459,10 +460,10 @@ pub fn load_synctex_index(
         .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
     {
         let file = File::open(&sidecar)?;
-        let mut decoder = GzDecoder::new(file).take(MAX_SYNCTEX_DECOMPRESSED_BYTES + 1);
+        let mut decoder = GzDecoder::new(file).take(MAX_RESOLVER_FILE_BYTES + 1);
         let mut bytes = Vec::new();
         decoder.read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_SYNCTEX_DECOMPRESSED_BYTES {
+        if bytes.len() as u64 > MAX_RESOLVER_FILE_BYTES {
             return Err(ResolverError::Parse {
                 path: sidecar.display().to_string(),
                 message: "synctex.gz exceeds decompressed size limit".to_string(),
@@ -470,7 +471,11 @@ pub fn load_synctex_index(
         }
         String::from_utf8_lossy(&bytes).into_owned()
     } else {
-        fs::read_to_string(&sidecar)?
+        let bytes = read_bounded(&sidecar).ok_or_else(|| ResolverError::Parse {
+            path: sidecar.display().to_string(),
+            message: "synctex file is unreadable or exceeds the size limit".to_string(),
+        })?;
+        String::from_utf8_lossy(&bytes).into_owned()
     };
 
     Ok(Some(SyncTexIndex::parse(&content, canonical_root, pdf_dir)))

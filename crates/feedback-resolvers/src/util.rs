@@ -1,10 +1,36 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use feedback_domain::{LineSpan, SafeRelativePath, Sha256Hex};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::ResolverError;
+
+/// Largest file a resolver reads: sources, sidecars and SyncTeX data (after decompression).
+pub const MAX_RESOLVER_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Most files a resolver visits in one workspace walk or include graph.
+pub const MAX_RESOLVER_FILES: usize = 4096;
+
+/// Reads a regular file of at most [`MAX_RESOLVER_FILE_BYTES`]; `None` if it is missing,
+/// unreadable, not a regular file, or larger.
+pub fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_RESOLVER_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_RESOLVER_FILE_BYTES).then_some(bytes)
+}
+
+/// [`read_bounded`] for UTF-8 text.
+pub fn read_bounded_to_string(path: &Path) -> Option<String> {
+    String::from_utf8(read_bounded(path)?).ok()
+}
 
 /// Computes canonical workspace root, rejecting missing or unreadable roots.
 pub fn canonicalize_workspace_root(workspace_root: &Path) -> Result<PathBuf, ResolverError> {
@@ -33,36 +59,83 @@ pub fn resolve_jailed_path(
     Ok(resolved)
 }
 
-/// Resolves an arbitrary relative or absolute path (e.g., from SyncTeX `Input:` or `typst.toml`)
-/// against `base_dir`, returning a jailed [`SafeRelativePath`] if it resides inside `canonical_root`.
+/// Resolves a relative or absolute path named by workspace content (SyncTeX `Input:`, Typst
+/// `#include`, `typst.toml`) against `base_dir`, returning it as a [`SafeRelativePath`] if it lies
+/// inside `canonical_root`.
+///
+/// The path is checked lexically before the filesystem is touched, so a UNC or other outside
+/// path never makes the OS open it (on Windows that would connect to an SMB server).
 pub fn jail_external_or_rel_path(
     canonical_root: &Path,
     base_dir: &Path,
     raw_path: &str,
 ) -> Option<SafeRelativePath> {
-    let cleaned = raw_path.trim().replace('\\', "/");
-    if cleaned.is_empty() {
+    let mut cleaned = raw_path.trim().replace('\\', "/");
+    if let Some(rest) = cleaned.strip_prefix("//?/") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            cleaned = rest.to_string();
+        }
+    }
+    if cleaned.is_empty() || cleaned.starts_with("//") {
         return None;
     }
 
     let candidate_path = Path::new(&cleaned);
-    let joined = if candidate_path.is_absolute() {
+    let joined = if candidate_path.has_root() || candidate_path.is_absolute() {
         candidate_path.to_path_buf()
     } else {
         base_dir.join(candidate_path)
     };
+    let rel_parts = lexical_rel_parts(canonical_root, &normalize_lexical_path(&joined))?;
+    let lexical_rel = SafeRelativePath::new(rel_parts.join("/")).ok()?;
 
-    if let Ok(canon) = fs::canonicalize(&joined) {
-        if let Ok(rel) = canon.strip_prefix(canonical_root) {
-            return path_components_to_safe_rel(rel);
-        }
+    // Inside the root lexically; now make sure no symlink leads back out.
+    let inside = canonical_root.join(rel_parts.iter().collect::<PathBuf>());
+    match fs::canonicalize(&inside) {
+        Ok(canon) => path_components_to_safe_rel(canon.strip_prefix(canonical_root).ok()?),
+        Err(_) => Some(lexical_rel),
+    }
+}
+
+/// Components of `path` below `root`, compared without the `\\?\` verbatim prefix and, on
+/// Windows, case-insensitively.
+fn lexical_rel_parts(root: &Path, path: &Path) -> Option<Vec<String>> {
+    let root_keys = comparable_components(root)?;
+    let path_keys = comparable_components(path)?;
+    if path_keys.len() <= root_keys.len() || path_keys[..root_keys.len()] != root_keys[..] {
         return None;
     }
+    path.components()
+        .skip(root.components().count())
+        .map(|comp| match comp {
+            Component::Normal(s) => s.to_str().map(str::to_string),
+            _ => None,
+        })
+        .collect()
+}
 
-    // Lexical fallback if the file doesn't exist yet on disk.
-    let normalized = normalize_lexical_path(&joined);
-    let rel = normalized.strip_prefix(canonical_root).ok()?;
-    path_components_to_safe_rel(rel)
+fn comparable_components(path: &Path) -> Option<Vec<String>> {
+    use std::path::Prefix;
+    path.components()
+        .map(|comp| {
+            let key = match comp {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", char::from(d)),
+                    Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                        format!("//{}/{}", server.to_str()?, share.to_str()?)
+                    }
+                    _ => comp.as_os_str().to_str()?.to_string(),
+                },
+                other => other.as_os_str().to_str()?.to_string(),
+            };
+            Some(if cfg!(windows) {
+                key.to_lowercase()
+            } else {
+                key
+            })
+        })
+        .collect()
 }
 
 fn normalize_lexical_path(path: &Path) -> PathBuf {
@@ -93,12 +166,9 @@ fn path_components_to_safe_rel(rel: &Path) -> Option<SafeRelativePath> {
         SafeRelativePath::new(parts.join("/")).ok()
     }
 }
-
 /// Computes SHA-256 of a workspace file if readable.
 pub fn hash_workspace_file(abs_path: &Path) -> Option<Sha256Hex> {
-    fs::read(abs_path)
-        .ok()
-        .map(|bytes| Sha256Hex::hash_bytes(&bytes))
+    read_bounded(abs_path).map(|bytes| Sha256Hex::hash_bytes(&bytes))
 }
 
 /// Computes 0-based byte `(start, content_end)` ranges for every 1-based line in `source`.

@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use feedback_domain::{
@@ -13,8 +12,8 @@ use crate::error::ResolverError;
 use crate::pipeline::SourceResolver;
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
-    normalize_char_stream, normalize_heading_title, normalize_text, resolve_jailed_path,
-    score_affix_context,
+    normalize_char_stream, normalize_heading_title, normalize_text, read_bounded_to_string,
+    resolve_jailed_path, score_affix_context,
 };
 
 /// Priority 10 deterministic resolver reading `data-source-line` / `source_lines`
@@ -126,7 +125,7 @@ impl SourceResolver for MarkdownQuartoResolver {
                 let Ok(abs) = resolve_jailed_path(&canonical_root, path) else {
                     return Ok(Vec::new());
                 };
-                let Ok(source) = fs::read_to_string(abs) else {
+                let Some(source) = read_bounded_to_string(&abs) else {
                     return Ok(Vec::new());
                 };
 
@@ -181,7 +180,7 @@ impl SourceResolver for MarkdownQuartoResolver {
                 let candidates = discover_stem_markdown_files(&canonical_root, path)?;
                 let mut hints = Vec::new();
                 for (md_rel, md_abs) in candidates {
-                    if let Ok(src) = fs::read_to_string(md_abs) {
+                    if let Some(src) = read_bounded_to_string(&md_abs) {
                         if let Some(lines) = match_text_in_markdown_source(
                             &src,
                             &quote.exact,
@@ -217,7 +216,7 @@ impl SourceResolver for MarkdownQuartoResolver {
                 let candidates = discover_stem_markdown_files(&canonical_root, path)?;
                 let mut hints = Vec::new();
                 for (md_rel, md_abs) in candidates {
-                    if let Ok(src) = fs::read_to_string(md_abs) {
+                    if let Some(src) = read_bounded_to_string(&md_abs) {
                         if let Some(lines) =
                             match_text_in_markdown_source(&src, nearby, "", "", outline_path)
                         {
