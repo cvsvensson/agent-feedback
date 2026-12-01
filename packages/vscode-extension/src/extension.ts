@@ -119,7 +119,7 @@ export function activate(context: vscode.ExtensionContext): void {
       statusBar.text = "$(warning) AgentFeedback";
       statusBar.command = "agentFeedback.threadsView.focus";
       statusBar.tooltip =
-        "agent-feedback binary not found. Set agentFeedback.binaryPath or install agent-feedback on PATH.";
+        "agent-feedback binary not found. Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH.";
       statusBar.show();
       return;
     }
@@ -280,7 +280,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const prompt = formatThreadPromptForAgent(detail, {
       workspaceName: session.workspaceName,
       workspaceRoot: session.workspaceRoot,
-      binaryPath: session.rpc.getResolvedBinaryPath(),
+      binaryPath: session.rpc.getSpawnedBinaryPath(),
     });
     await vscode.env.clipboard.writeText(prompt);
     vscode.window.setStatusBarMessage(noticeMessage, 2500);
@@ -307,7 +307,7 @@ export function activate(context: vscode.ExtensionContext): void {
           sections.push({
             workspaceName: session.workspaceName,
             workspaceRoot: session.workspaceRoot,
-            binaryPath: session.rpc.getResolvedBinaryPath(),
+            binaryPath: session.rpc.getSpawnedBinaryPath(),
             details,
           });
         }
@@ -333,11 +333,13 @@ export function activate(context: vscode.ExtensionContext): void {
       workspaceRoot: key,
       extensionPath: context.extensionPath,
       configuredBinaryPath: getConfiguredBinaryPath(),
+      developmentMode:
+        context.extensionMode === vscode.ExtensionMode.Development,
       onLog: (line) => log(`[${folder.name}] ${line}`),
       onStatusChange: (status, detail) => {
         if (status === "missing_binary") {
           log(
-            `[${folder.name}] agent-feedback binary missing (${detail ?? ""}). Configure agentFeedback.binaryPath.`
+            `[${folder.name}] agent-feedback binary missing${detail ? ` (${detail})` : ""}. Set agentFeedback.binaryPath to an absolute path in user settings.`
           );
         }
         updateStatusBar();

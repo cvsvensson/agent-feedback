@@ -18,6 +18,8 @@ export interface BinaryResolutionOptions {
   configuredPath?: string;
   extensionPath: string;
   workspaceRoot: string;
+  developmentMode?: boolean;
+  pathEnv?: string;
   platform?: NodeJS.Platform;
   existsSync?: (candidate: string) => boolean;
 }
@@ -31,13 +33,15 @@ export interface RpcStreams {
     listener: (code: number | null, signal: NodeJS.Signals | null) => void
   ) => void;
   onError?: (listener: (err: NodeJS.ErrnoException) => void) => void;
+  onSpawn?: (listener: () => void) => void;
 }
 
 export interface StdioRpcClientOptions {
   workspaceRoot: string;
   extensionPath?: string;
   configuredBinaryPath?: string;
-  resolveBinary?: () => string;
+  developmentMode?: boolean;
+  resolveBinary?: () => string | null;
   spawnStreams?: (binary: string, args: string[], cwd: string) => RpcStreams;
   requestTimeoutMs?: number;
   baseBackoffMs?: number;
@@ -155,17 +159,15 @@ export class RpcClientError extends Error {
 }
 
 /**
- * Resolves the `agent-feedback` binary path in strict priority order:
- * 1. Explicit `agentFeedback.binaryPath` setting (when non-empty)
- * 2. `<extensionPath>/bin/agent-feedback(.exe)`
- * 3. `<workspaceRoot>/target/release/agent-feedback(.exe)`
- * 4. `<workspaceRoot>/target/debug/agent-feedback(.exe)`
- * 5. `<workspaceRoot>/target/verify/debug/agent-feedback(.exe)`
- * 6. `"agent-feedback"` on system `PATH`
+ * Resolves the absolute path of the `agent-feedback` binary, or `null` when none is found:
+ * 1. the `agentFeedback.binaryPath` setting when non-empty (it must be absolute),
+ * 2. `<extensionPath>/bin/agent-feedback(.exe)`,
+ * 3. in development mode only, `<workspaceRoot>/target/{release,debug,verify/debug}/agent-feedback(.exe)`,
+ * 4. `agent-feedback(.exe)` in an absolute `PATH` directory outside the workspace.
  */
 export function resolveAgentFeedbackBinary(
   options: BinaryResolutionOptions
-): string {
+): string | null {
   const platform = options.platform ?? process.platform;
   const pathImpl = platform === "win32" ? path.win32 : path.posix;
   const exists = options.existsSync ?? fs.existsSync;
@@ -174,31 +176,41 @@ export function resolveAgentFeedbackBinary(
 
   const configured = options.configuredPath?.trim();
   if (configured) {
-    if (
-      configured.startsWith("./") ||
-      configured.startsWith("../") ||
-      configured.startsWith(".\\") ||
-      configured.startsWith("..\\")
-    ) {
-      return pathImpl.resolve(options.workspaceRoot, configured);
-    }
-    return configured;
+    return pathImpl.isAbsolute(configured) ? configured : null;
   }
 
-  const candidates = [
-    pathImpl.join(options.extensionPath, "bin", exeName),
-    pathImpl.join(options.workspaceRoot, "target", "release", exeName),
-    pathImpl.join(options.workspaceRoot, "target", "debug", exeName),
-    pathImpl.join(options.workspaceRoot, "target", "verify", "debug", exeName),
-  ];
+  const workspaceRoot = pathImpl.resolve(options.workspaceRoot);
+  const isInWorkspace = (dir: string): boolean => {
+    const rel = pathImpl.relative(workspaceRoot, dir);
+    return (
+      rel === "" ||
+      (rel !== ".." &&
+        !rel.startsWith(`..${pathImpl.sep}`) &&
+        !pathImpl.isAbsolute(rel))
+    );
+  };
 
-  for (const candidate of candidates) {
-    if (exists(candidate)) {
-      return candidate;
+  const candidates = [pathImpl.join(options.extensionPath, "bin", exeName)];
+  if (options.developmentMode) {
+    candidates.push(
+      pathImpl.join(workspaceRoot, "target", "release", exeName),
+      pathImpl.join(workspaceRoot, "target", "debug", exeName),
+      pathImpl.join(workspaceRoot, "target", "verify", "debug", exeName)
+    );
+  }
+  const pathEnv = options.pathEnv ?? process.env.PATH ?? "";
+  for (const entry of pathEnv.split(platform === "win32" ? ";" : ":")) {
+    const dir = entry.replace(/^"(.*)"$/, "$1");
+    if (pathImpl.isAbsolute(dir) && !isInWorkspace(dir)) {
+      candidates.push(pathImpl.join(dir, exeName));
     }
   }
 
-  return "agent-feedback";
+  return (
+    candidates.find(
+      (candidate) => pathImpl.isAbsolute(candidate) && exists(candidate)
+    ) ?? null
+  );
 }
 
 function defaultSpawnStreams(
@@ -226,6 +238,9 @@ function defaultSpawnStreams(
     onError: (listener) => {
       child.on("error", listener);
     },
+    onSpawn: (listener) => {
+      child.once("spawn", listener);
+    },
   };
 }
 
@@ -243,6 +258,7 @@ export class StdioRpcClient extends EventEmitter {
   private disposed = false;
   private configuredBinaryPath?: string;
   private resolvedBinaryPath: string | null = null;
+  private spawnedBinaryPath: string | null = null;
 
   private activeStreams: RpcStreams | null = null;
   private connectionGeneration = 0;
@@ -296,8 +312,9 @@ export class StdioRpcClient extends EventEmitter {
     return this.status;
   }
 
-  getResolvedBinaryPath(): string | null {
-    return this.resolvedBinaryPath;
+  /** The binary path of the most recent worker that started, or `null`. */
+  getSpawnedBinaryPath(): string | null {
+    return this.spawnedBinaryPath;
   }
 
   /**
@@ -365,7 +382,7 @@ export class StdioRpcClient extends EventEmitter {
         return Promise.reject(
           new RpcClientError(
             "network_error",
-            `agent-feedback binary not found (${this.resolvedBinaryPath ?? "agent-feedback"}). Configure agentFeedback.binaryPath or install agent-feedback on PATH.`
+            `agent-feedback binary not found (${this.resolvedBinaryPath ?? "agent-feedback"}). Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH.`
           )
         );
       }
@@ -473,9 +490,17 @@ export class StdioRpcClient extends EventEmitter {
           configuredPath: this.configuredBinaryPath,
           extensionPath: this.options.extensionPath ?? "",
           workspaceRoot: this.options.workspaceRoot,
+          developmentMode: this.options.developmentMode,
         });
 
     this.resolvedBinaryPath = binary;
+    this.spawnedBinaryPath = null;
+    if (!binary) {
+      this.log("agent-feedback binary not found");
+      this.rejectAllPending("agent-feedback binary not found");
+      this.setStatus("missing_binary");
+      return;
+    }
     this.setStatus(isReconnect ? "reconnecting" : "starting", binary);
 
     const args = [
@@ -498,6 +523,12 @@ export class StdioRpcClient extends EventEmitter {
     }
 
     this.attachStreams(streams, isReconnect);
+    const generation = this.connectionGeneration;
+    streams.onSpawn?.(() => {
+      if (this.connectionGeneration === generation) {
+        this.spawnedBinaryPath = binary;
+      }
+    });
     this.setStatus("connected", binary);
 
     const healthyResetMs = this.options.healthyResetMs ?? 5000;

@@ -20,6 +20,15 @@
     "onStartupFinished"
   ],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The agent-feedback binary path is read from user settings only.",
+      "restrictedConfigurations": [
+        "agentFeedback.binaryPath"
+      ]
+    }
+  },
   "contributes": {
     "configuration": {
       "title": "AgentFeedback",
@@ -27,7 +36,8 @@
         "agentFeedback.binaryPath": {
           "type": "string",
           "default": "",
-          "description": "Optional custom path to the agent-feedback binary."
+          "scope": "machine",
+          "description": "Absolute path to the agent-feedback binary. Only user settings are read."
         }
       }
     },

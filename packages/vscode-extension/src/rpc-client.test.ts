@@ -24,108 +24,76 @@ function createMockPipePair() {
   return { toServer, fromServer, stderr, streams };
 }
 
-test("resolveAgentFeedbackBinary checks priority order on POSIX and Windows", () => {
-  const existing = new Set<string>([
-    "/ext/bin/agent-feedback",
-    "/ws/target/release/agent-feedback",
-    "/ws/target/debug/agent-feedback",
-    "/ws/target/verify/debug/agent-feedback",
-  ]);
-
-  // 1. Explicit setting wins over everything
-  assert.equal(
-    resolveAgentFeedbackBinary({
-      configuredPath: "/custom/agent-feedback",
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/custom/agent-feedback"
-  );
-
-  // Relative configured path resolves against workspaceRoot
-  assert.equal(
-    resolveAgentFeedbackBinary({
-      configuredPath: "./bin/dev-af",
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/ws/bin/dev-af"
-  );
-
-  // 2. <extensionPath>/bin/agent-feedback
-  assert.equal(
-    resolveAgentFeedbackBinary({
-      configuredPath: "   ",
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/ext/bin/agent-feedback"
-  );
-
-  // 3. target/release
-  existing.delete("/ext/bin/agent-feedback");
-  assert.equal(
+test("resolveAgentFeedbackBinary returns absolute paths only, outside the workspace unless in development mode", () => {
+  const resolve = (
+    existing: string[],
+    extra: Partial<Parameters<typeof resolveAgentFeedbackBinary>[0]> = {}
+  ) =>
     resolveAgentFeedbackBinary({
       extensionPath: "/ext",
       workspaceRoot: "/ws",
       platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/ws/target/release/agent-feedback"
+      pathEnv: "",
+      existsSync: (p) => existing.includes(p),
+      ...extra,
+    });
+
+  assert.equal(
+    resolve(["/ext/bin/agent-feedback"], { configuredPath: "/custom/af" }),
+    "/custom/af"
+  );
+  assert.equal(resolve([], { configuredPath: "./bin/af" }), null);
+  assert.equal(resolve(["/ext/bin/agent-feedback"]), "/ext/bin/agent-feedback");
+
+  const wsBuild = "/ws/target/debug/agent-feedback";
+  assert.equal(resolve([wsBuild]), null);
+  assert.equal(resolve([wsBuild], { developmentMode: true }), wsBuild);
+
+  const onPath = [
+    "/ws/agent-feedback",
+    "/ws/tools/agent-feedback",
+    "bin/agent-feedback",
+    "/usr/bin/agent-feedback",
+  ];
+  assert.equal(
+    resolve(onPath, { pathEnv: "/ws:/ws/tools:bin:/usr/bin" }),
+    "/usr/bin/agent-feedback"
   );
 
-  // 4. target/debug
-  existing.delete("/ws/target/release/agent-feedback");
   assert.equal(
-    resolveAgentFeedbackBinary({
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/ws/target/debug/agent-feedback"
-  );
-
-  // 5. target/verify/debug
-  existing.delete("/ws/target/debug/agent-feedback");
-  assert.equal(
-    resolveAgentFeedbackBinary({
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: (p) => existing.has(p),
-    }),
-    "/ws/target/verify/debug/agent-feedback"
-  );
-
-  // 6. Fallback to PATH
-  existing.clear();
-  assert.equal(
-    resolveAgentFeedbackBinary({
-      extensionPath: "/ext",
-      workspaceRoot: "/ws",
-      platform: "linux",
-      existsSync: () => false,
-    }),
-    "agent-feedback"
-  );
-
-  // Windows .exe suffix
-  assert.equal(
-    resolveAgentFeedbackBinary({
+    resolve(["C:\\tools\\agent-feedback.exe"], {
+      platform: "win32",
       extensionPath: "C:\\ext",
       workspaceRoot: "C:\\ws",
-      platform: "win32",
-      existsSync: (p) => p === "C:\\ws\\target\\verify\\debug\\agent-feedback.exe",
+      pathEnv: "C:\\WS;.;C:\\tools",
     }),
-    "C:\\ws\\target\\verify\\debug\\agent-feedback.exe"
+    "C:\\tools\\agent-feedback.exe"
   );
+});
+
+test("StdioRpcClient reports a binary path only once it has spawned", () => {
+  const spawned: Array<() => void> = [];
+  const errors: Array<(err: NodeJS.ErrnoException) => void> = [];
+  const client = new StdioRpcClient({
+    workspaceRoot: "/ws",
+    resolveBinary: () => "/opt/agent-feedback",
+    spawnStreams: () => ({
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      onSpawn: (cb) => spawned.push(cb),
+      onError: (cb) => errors.push(cb),
+    }),
+  });
+
+  client.start();
+  assert.equal(client.getSpawnedBinaryPath(), null);
+  errors[0]!(Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
+  assert.equal(client.getSpawnedBinaryPath(), null);
+
+  client.restart();
+  spawned[1]!();
+  assert.equal(client.getSpawnedBinaryPath(), "/opt/agent-feedback");
+  client.dispose();
 });
 
 test("StdioRpcClient correlates out-of-order responses and buffers split UTF-8 chunks", async () => {

@@ -271,7 +271,7 @@ async function mountArtifactWebview(
       await handleWebviewBridgeMessage(raw, {
         workspaceName: session.workspaceName,
         workspaceRoot: session.workspaceRoot,
-        binaryPath: session.rpc.getResolvedBinaryPath(),
+        binaryPath: session.rpc.getSpawnedBinaryPath(),
         postMessage: (msg) => {
           if (!disposed) {
             void panel.webview.postMessage(msg);
