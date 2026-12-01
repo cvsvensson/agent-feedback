@@ -1,7 +1,5 @@
-//! Extensible Layer 1 provider traits wired into [`crate::FeedbackService`].
-//!
-//! Wave R1's `feedback-git` and `feedback-resolvers` implement these traits and plug
-//! directly into `FeedbackService` without coupling `feedback-app` to concrete toolchains.
+//! Provider traits through which [`crate::FeedbackService`] uses `feedback-git` and
+//! `feedback-resolvers`; tests substitute their own.
 
 use std::path::Path;
 
@@ -39,8 +37,8 @@ pub trait GitProvider: Send + Sync {
     ) -> Result<ArtifactContent, AppError>;
 }
 
-/// Layer 1 provider resolving inverse-search source hints (`file:line`) from rendered anchors.
-pub trait SourceResolver: Send + Sync {
+/// Source hints (`file:line`) for a rendered anchor, from the resolver pipeline.
+pub trait SourceHintProvider: Send + Sync {
     fn resolve_hints(
         &self,
         canonical_workspace_root: &Path,
@@ -74,7 +72,7 @@ impl GitProvider for feedback_git::CliGitProvider {
     }
 }
 
-impl SourceResolver for feedback_resolvers::ResolverPipeline {
+impl SourceHintProvider for feedback_resolvers::ResolverPipeline {
     fn resolve_hints(
         &self,
         canonical_workspace_root: &Path,

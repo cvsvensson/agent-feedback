@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 
 use crate::error::AppError;
 use crate::paths::{resolve_jailed_path, workspace_files};
-use crate::providers::{GitProvider, SourceResolver};
+use crate::providers::{GitProvider, SourceHintProvider};
 use crate::watcher::RecentWriteTracker;
 
 /// Cached file stamp used to skip unchanged PDFs on repeated `list_feedback` calls.
@@ -36,7 +36,7 @@ pub(crate) struct PdfScanStamp {
 pub(crate) struct PdfSyncContext {
     pub canonical_workspace_root: PathBuf,
     pub store: Arc<dyn FeedbackStore>,
-    pub source_resolver: Arc<dyn SourceResolver>,
+    pub hint_provider: Arc<dyn SourceHintProvider>,
     pub git_provider: Arc<dyn GitProvider>,
     pub recent_writes: Arc<Mutex<RecentWriteTracker>>,
     pub events_tx: broadcast::Sender<HostEvent>,
@@ -219,7 +219,7 @@ impl PdfSyncContext {
         }
 
         let source_hints = self
-            .source_resolver
+            .hint_provider
             .resolve_hints(&self.canonical_workspace_root, &anchor);
         let now = Utc::now();
 

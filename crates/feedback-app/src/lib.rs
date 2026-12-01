@@ -13,7 +13,7 @@ pub use paths::{
     classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
     resolve_untrusted_workspace_path, url_encode,
 };
-pub use providers::{GitProvider, SourceResolver};
+pub use providers::{GitProvider, SourceHintProvider};
 pub use reanchor::AnchorReconciler;
 pub use service::{DoctorReport, FeedbackService, ServiceConfig};
 pub use watcher::WatcherHandle;

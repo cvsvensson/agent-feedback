@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use feedback_app::{AppError, FeedbackService, GitProvider, ServiceConfig, SourceResolver};
+use feedback_app::{
+    AppError, FeedbackService, GitProvider, ServiceConfig, SourceHintProvider,
+};
 use feedback_domain::{
     AnchorDriftStatus, AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget, AuthorKind,
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, FeedbackItem,
@@ -531,7 +533,7 @@ impl GitProvider for StubGitProvider {
 }
 
 struct StubSourceResolver;
-impl SourceResolver for StubSourceResolver {
+impl SourceHintProvider for StubSourceResolver {
     fn resolve_hints(
         &self,
         _canonical_workspace_root: &Path,
@@ -555,7 +557,7 @@ fn pluggable_git_provider_and_source_resolver_hooks_wire_cleanly() {
     let svc = FeedbackService::open(test_config(ws.path()))
         .unwrap()
         .with_git_provider(Arc::new(StubGitProvider))
-        .with_source_resolver(Arc::new(StubSourceResolver));
+        .with_hint_provider(Arc::new(StubSourceResolver));
 
     assert!(svc.supports_git_diff());
 
@@ -1180,7 +1182,7 @@ struct ConflictingResolver {
     armed: std::sync::atomic::AtomicBool,
 }
 
-impl SourceResolver for ConflictingResolver {
+impl SourceHintProvider for ConflictingResolver {
     fn resolve_hints(&self, _root: &Path, anchor: &ArtifactAnchor) -> Vec<SourceHint> {
         if !self.armed.load(std::sync::atomic::Ordering::SeqCst) {
             return Vec::new();
@@ -1221,7 +1223,7 @@ fn workspace_refresh_continues_past_an_etag_conflict() {
     });
     let svc = FeedbackService::open(test_config(ws.path()))
         .unwrap()
-        .with_source_resolver(resolver.clone());
+        .with_hint_provider(resolver.clone());
     let mut ids = Vec::new();
     for name in ["a.rs", "b.rs"] {
         fs::write(ws.path().join(name), "fn main() {}\n").unwrap();
@@ -1545,7 +1547,7 @@ fn show_change_compares_with_the_file_as_it_was_when_commented() {
 }
 
 struct TexHintResolver;
-impl SourceResolver for TexHintResolver {
+impl SourceHintProvider for TexHintResolver {
     fn resolve_hints(&self, _root: &Path, _anchor: &ArtifactAnchor) -> Vec<SourceHint> {
         vec![SourceHint {
             path: SafeRelativePath::new("paper.tex").unwrap(),
@@ -1564,7 +1566,7 @@ fn show_change_on_a_pdf_comment_compares_its_source_file() {
     fs::write(ws.path().join("paper.tex"), "\\title{A}\nIntro text.\n").unwrap();
     let svc = FeedbackService::open(test_config(ws.path()))
         .unwrap()
-        .with_source_resolver(Arc::new(TexHintResolver));
+        .with_hint_provider(Arc::new(TexHintResolver));
     let id = svc
         .create_feedback(CreateFeedbackRequest {
             anchor: ArtifactAnchor {

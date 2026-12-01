@@ -31,7 +31,7 @@ use crate::paths::{
     resolve_untrusted_workspace_path, url_encode, workspace_files,
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
-use crate::providers::{GitProvider, SourceResolver};
+use crate::providers::{GitProvider, SourceHintProvider};
 use crate::reanchor::AnchorReconciler;
 use crate::watcher::{start_workspace_watcher_with_pdf_sync, RecentWriteTracker, WatcherHandle};
 
@@ -86,7 +86,7 @@ pub struct FeedbackService {
     blobs: Arc<dyn BlobStore>,
     reconciler: Arc<dyn AnchorReconciler>,
     git_provider: Arc<dyn GitProvider>,
-    source_resolver: Arc<dyn SourceResolver>,
+    hint_provider: Arc<dyn SourceHintProvider>,
     hide_incoming: bool,
     watch_debounce: Duration,
     events_tx: broadcast::Sender<HostEvent>,
@@ -127,7 +127,7 @@ impl FeedbackService {
             blobs: disk,
             reconciler: Arc::new(GitAnchorReconciler::new()),
             git_provider: Arc::new(CliGitProvider::new()),
-            source_resolver: Arc::new(ResolverPipeline::default_pipeline()),
+            hint_provider: Arc::new(ResolverPipeline::default_pipeline()),
             hide_incoming: false,
             watch_debounce: config.watch_debounce,
             events_tx,
@@ -141,8 +141,8 @@ impl FeedbackService {
         self
     }
 
-    pub fn with_source_resolver(mut self, source_resolver: Arc<dyn SourceResolver>) -> Self {
-        self.source_resolver = source_resolver;
+    pub fn with_hint_provider(mut self, hint_provider: Arc<dyn SourceHintProvider>) -> Self {
+        self.hint_provider = hint_provider;
         self
     }
 
@@ -481,7 +481,7 @@ impl FeedbackService {
         }
 
         let resolved_hints = self
-            .source_resolver
+            .hint_provider
             .resolve_hints(&self.canonical_workspace_root, &req.anchor);
         req.source_hints = merge_source_hints(req.source_hints, resolved_hints);
 
@@ -878,7 +878,7 @@ impl FeedbackService {
         let mut any_updated = false;
         for stored in targets {
             let resolved = self
-                .source_resolver
+                .hint_provider
                 .resolve_hints(&self.canonical_workspace_root, &stored.item.anchor);
             if let Some(updated_hints) =
                 reconcile_refreshed_source_hints(&stored.item.source_hints, resolved)
@@ -1061,7 +1061,7 @@ impl FeedbackService {
         PdfSyncContext {
             canonical_workspace_root: self.canonical_workspace_root.clone(),
             store: Arc::clone(&self.store),
-            source_resolver: Arc::clone(&self.source_resolver),
+            hint_provider: Arc::clone(&self.hint_provider),
             git_provider: Arc::clone(&self.git_provider),
             recent_writes: Arc::clone(&self.recent_writes),
             events_tx: self.events_tx.clone(),
