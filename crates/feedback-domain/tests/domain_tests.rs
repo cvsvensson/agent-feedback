@@ -190,6 +190,7 @@ fn feedback_item_validation_invariants() {
         author: AuthorKind::User,
         body: "Backdated".to_string(),
         created_at: base - Duration::seconds(10),
+        extra: Default::default(),
     });
     assert!(unordered.validate().is_err());
 
@@ -201,6 +202,7 @@ fn feedback_item_validation_invariants() {
         author: AuthorKind::Agent,
         body: "Dup".to_string(),
         created_at: base + Duration::seconds(1),
+        extra: Default::default(),
     });
     dup_id.updated_at = base + Duration::seconds(1);
     assert!(dup_id.validate().is_err());

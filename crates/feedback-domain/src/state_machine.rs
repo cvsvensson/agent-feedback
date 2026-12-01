@@ -62,7 +62,9 @@ impl FeedbackItem {
                 author,
                 body,
                 created_at: now,
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         item.validate()?;
         Ok(item)
@@ -91,6 +93,7 @@ impl FeedbackItem {
             author,
             body,
             created_at: now,
+            extra: Default::default(),
         });
         if self.status == FeedbackStatus::Resolved {
             match author {
@@ -123,6 +126,7 @@ impl FeedbackItem {
                 author,
                 body: text,
                 created_at: now,
+                extra: Default::default(),
             });
         }
         self.status = FeedbackStatus::Resolved;
@@ -148,6 +152,7 @@ impl FeedbackItem {
                 author,
                 body: text,
                 created_at: now,
+                extra: Default::default(),
             });
         }
         self.status = FeedbackStatus::Open;

@@ -76,6 +76,11 @@ pub struct CommentMessage {
     pub author: AuthorKind,
     pub body: String,
     pub created_at: DateTime<Utc>,
+    /// Fields this version does not know, kept so that rewriting the comment preserves them.
+    #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl CommentMessage {
@@ -107,6 +112,12 @@ pub struct FeedbackItem {
     pub updated_at: DateTime<Utc>,
     /// Non-empty, ordered chronologically.
     pub comments: Vec<CommentMessage>,
+    /// Fields this version does not know (written by a newer version), kept so that rewriting
+    /// the thread preserves them.
+    #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl FeedbackItem {
