@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
