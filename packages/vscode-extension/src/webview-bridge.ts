@@ -3,7 +3,7 @@ import type {
   SourceHint,
   ThreadId,
 } from "@agent-feedback/protocol";
-import { formatThreadPromptForAgent } from "./prompt-format";
+import { formatThreadPromptForAgent } from "@agent-feedback/protocol";
 
 export interface WebviewReviewPosition {
   index: number;

@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
-import type { FeedbackDetail } from "@agent-feedback/protocol";
+import {
+  effectiveSelector,
+  type FeedbackDetail,
+} from "@agent-feedback/protocol";
 import type { FeedbackCommentsManager, ManagedThreadRecord } from "./comments";
 import {
   buildFeedbackTreeGroups,
@@ -12,7 +15,6 @@ import {
 import type { WorkspaceSession } from "./session";
 import {
   detailToCommentTarget,
-  effectiveSelector,
   isImagePath,
   isMarkdownPath,
   isPdfPath,

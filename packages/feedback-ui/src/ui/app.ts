@@ -8,7 +8,7 @@ import type {
   ViewerProps,
   ViewerRegistry,
 } from "@agent-feedback/protocol";
-import { formatSingleThreadPrompt } from "../core/prompt.js";
+import { formatThreadPromptForAgent } from "@agent-feedback/protocol";
 import {
   type DocumentServerInfo,
   type DocumentViewerState,
@@ -195,7 +195,7 @@ export function mountApp(
       snap.threadsById.get(threadId) ??
       (await transport.getFeedback(threadId).catch(() => null));
     if (!detail) return;
-    const promptText = formatSingleThreadPrompt(detail, {
+    const promptText = formatThreadPromptForAgent(detail, {
       workspaceName: snap.workspaceName,
       workspaceRoot: snap.workspaceRoot,
     });

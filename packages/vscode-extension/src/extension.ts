@@ -14,7 +14,7 @@ import {
   formatMultiWorkspaceOpenPromptForAgent,
   formatThreadPromptForAgent,
   type WorkspacePromptSectionInput,
-} from "./prompt-format";
+} from "@agent-feedback/protocol";
 import { StdioRpcClient } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {

@@ -13,6 +13,7 @@ import type {
   SafeRelativePath,
   TextQuote,
 } from "@agent-feedback/protocol";
+import { effectiveSelector } from "@agent-feedback/protocol";
 
 export interface UriLike {
   scheme: string;
@@ -673,14 +674,6 @@ export function uriAndRangeToAnchor(input: {
  * Picks the active `AnchorSelector` (preferring live `AnchorResolution.resolved_selector`
  * when present so shifted threads track line edits).
  */
-export function effectiveSelector(detail: FeedbackDetail): AnchorSelector {
-  const resolved = detail.resolution?.resolved_selector;
-  if (resolved && resolved.kind === detail.item.anchor.selector.kind) {
-    return resolved;
-  }
-  return detail.item.anchor.selector;
-}
-
 function diffBasisToGitRef(basis: DiffBasis, side: "old" | "new"): string | null {
   switch (basis.kind) {
     case "working_tree_vs_index":

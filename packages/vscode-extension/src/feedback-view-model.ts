@@ -4,7 +4,7 @@ import type {
   LineSpan,
   ThreadId,
 } from "@agent-feedback/protocol";
-import { effectiveSelector } from "./uri-anchor";
+import { effectiveSelector } from "@agent-feedback/protocol";
 
 export type ThreadSection = "open" | "review" | "resolved";
 
