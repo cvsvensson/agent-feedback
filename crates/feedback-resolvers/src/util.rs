@@ -93,7 +93,7 @@ pub fn jail_external_or_rel_path(
     // Inside the root lexically; now make sure no symlink leads back out.
     let inside = canonical_root.join(rel_parts.iter().collect::<PathBuf>());
     match fs::canonicalize(&inside) {
-        Ok(canon) => path_components_to_safe_rel(canon.strip_prefix(canonical_root).ok()?),
+        Ok(canon) => SafeRelativePath::from_relative_path(canon.strip_prefix(canonical_root).ok()?),
         Err(_) => Some(lexical_rel),
     }
 }
@@ -152,20 +152,6 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
     out
 }
 
-fn path_components_to_safe_rel(rel: &Path) -> Option<SafeRelativePath> {
-    let mut parts = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(s) => parts.push(s.to_str()?),
-            _ => return None,
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        SafeRelativePath::new(parts.join("/")).ok()
-    }
-}
 /// Computes SHA-256 of a workspace file if readable.
 pub fn hash_workspace_file(abs_path: &Path) -> Option<Sha256Hex> {
     read_bounded(abs_path).map(|bytes| Sha256Hex::hash_bytes(&bytes))

@@ -2,7 +2,10 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use feedback_domain::{is_binary_extension, DomainError, MediaType, SafeRelativePath};
+use feedback_domain::{
+    is_binary_extension, DomainError, MediaType, SafeRelativePath, IGNORED_WORKSPACE_DIRS,
+};
+use ignore::WalkBuilder;
 
 use crate::error::AppError;
 
@@ -225,17 +228,38 @@ const fn hex_digit(nibble: u8) -> char {
     }
 }
 
-pub(crate) fn path_to_posix(rel: &Path) -> Option<String> {
-    let mut segments = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            std::path::Component::Normal(s) => segments.push(s.to_str()?),
-            _ => return None,
+/// The workspace's files that ignore files (`.gitignore` and the like) and
+/// [`IGNORED_WORKSPACE_DIRS`] leave in and `keep` accepts, with their canonical paths; files
+/// whose canonical path leaves the workspace are skipped.
+pub(crate) fn workspace_files<'a>(
+    canonical_root: &'a Path,
+    keep: impl Fn(&SafeRelativePath) -> bool + 'a,
+) -> impl Iterator<Item = (SafeRelativePath, PathBuf)> + 'a {
+    let mut builder = WalkBuilder::new(canonical_root);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .ignore(true)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_string_lossy();
+            !IGNORED_WORKSPACE_DIRS.contains(&name.as_ref())
+        });
+    builder.build().filter_map(move |entry| {
+        let entry = entry.ok()?;
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            return None;
         }
-    }
-    if segments.is_empty() {
-        None
-    } else {
-        Some(segments.join("/"))
-    }
+        let rel = SafeRelativePath::from_relative_path(entry.path().strip_prefix(canonical_root).ok()?)?;
+        if !keep(&rel) {
+            return None;
+        }
+        let canonical = fs::canonicalize(entry.path()).ok()?;
+        canonical
+            .starts_with(canonical_root)
+            .then_some((rel, canonical))
+    })
 }

@@ -835,14 +835,6 @@ pub(crate) fn resolve_jailed_path(
 ) -> Result<PathBuf, GitError> {
     let canonical_root = fs::canonicalize(workspace_root)
         .map_err(|_| GitError::InvalidPath(workspace_root.display().to_string()))?;
-    let mut joined = canonical_root.clone();
-    for segment in rel.as_str().split('/') {
-        joined.push(segment);
-    }
-    let canonical_target = fs::canonicalize(&joined)
-        .map_err(|_| GitError::InvalidPath(rel.to_string()))?;
-    if !canonical_target.starts_with(&canonical_root) {
-        return Err(GitError::InvalidPath(rel.to_string()));
-    }
-    Ok(canonical_target)
+    feedback_resolvers::util::resolve_jailed_path(&canonical_root, rel)
+        .map_err(|_| GitError::InvalidPath(rel.to_string()))
 }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, LineSpan, SafeRelativePath, SourceConfidence, SourceHint,
+    IGNORED_WORKSPACE_DIRS,
 };
 
 use crate::error::ResolverError;
@@ -14,7 +15,6 @@ use crate::util::{
 };
 
 const SOURCE_EXTENSIONS: &[&str] = &["tex", "typ", "md", "qmd", "rst"];
-const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules"];
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 /// Shorter quotes, such as a numbered heading, turn up in unrelated files too often to trust.
 const MIN_QUERY_CHARS: usize = 20;
@@ -151,7 +151,7 @@ fn collect_source_files(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if SKIP_DIRS.contains(&name) {
+        if IGNORED_WORKSPACE_DIRS.contains(&name) {
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&path) else {

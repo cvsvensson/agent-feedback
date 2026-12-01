@@ -13,13 +13,12 @@ use feedback_resolvers::{
     extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation, MAX_PDF_BYTES,
 };
 use feedback_store::{FeedbackStore, StoreError};
-use ignore::WalkBuilder;
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
 use crate::error::AppError;
-use crate::paths::{path_to_posix, resolve_jailed_path};
+use crate::paths::{resolve_jailed_path, workspace_files};
 use crate::providers::{GitProvider, SourceResolver};
 use crate::watcher::RecentWriteTracker;
 
@@ -62,51 +61,7 @@ impl PdfSyncContext {
             }
         }
 
-        let mut builder = WalkBuilder::new(&self.canonical_workspace_root);
-        builder
-            .hidden(false)
-            .git_ignore(true)
-            .git_global(true)
-            .git_exclude(true)
-            .ignore(true)
-            .require_git(false)
-            .follow_links(false)
-            .filter_entry(|entry| {
-                let name = entry.file_name().to_string_lossy();
-                !matches!(name.as_ref(), ".git" | "node_modules" | "target")
-            });
-
-        for dent_res in builder.build() {
-            let Ok(dent) = dent_res else {
-                continue;
-            };
-            if !dent.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-            let abs_path = dent.path();
-            if !abs_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-            {
-                continue;
-            }
-            let Ok(rel_os) = abs_path.strip_prefix(&self.canonical_workspace_root) else {
-                continue;
-            };
-            let Some(rel_posix) = path_to_posix(rel_os) else {
-                continue;
-            };
-            let Ok(safe_rel) = SafeRelativePath::new(rel_posix) else {
-                continue;
-            };
-            let Ok(canon) = fs::canonicalize(abs_path) else {
-                continue;
-            };
-            if !canon.starts_with(&self.canonical_workspace_root) {
-                continue;
-            }
-
+        for (safe_rel, canon) in workspace_files(&self.canonical_workspace_root, is_pdf_path) {
             created_total += self.sync_pdf_abs(&safe_rel, &canon, trust_mtime_cache)?;
         }
 

@@ -304,6 +304,9 @@ where
     }
 }
 
+/// Directories never searched for workspace files, at any depth.
+pub const IGNORED_WORKSPACE_DIRS: &[&str] = &[".git", "node_modules", "target"];
+
 /// Strictly validated lexical workspace-relative POSIX path (`/` separators, no traversal).
 ///
 /// Filesystem symlink canonicalization lives in Layer 2 (`feedback-app`); Layer 0 remains pure.
@@ -350,6 +353,19 @@ impl SafeRelativePath {
             normalized.pop();
         }
         Self::new(normalized)
+    }
+
+    /// A relative filesystem path, such as one with the workspace root stripped; `None` unless
+    /// it consists of plain UTF-8 components that make a valid [`SafeRelativePath`].
+    pub fn from_relative_path(rel: &std::path::Path) -> Option<Self> {
+        let parts = rel
+            .components()
+            .map(|comp| match comp {
+                std::path::Component::Normal(seg) => seg.to_str(),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Self::new(parts.join("/")).ok()
     }
 
     pub fn as_str(&self) -> &str {

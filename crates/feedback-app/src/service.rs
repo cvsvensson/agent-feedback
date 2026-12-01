@@ -21,15 +21,14 @@ use feedback_store::{
     default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
     DEFAULT_LOCK_TIMEOUT, MAX_TEXT_BLOB_BYTES,
 };
-use ignore::WalkBuilder;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::error::AppError;
 use crate::paths::{
-    classify_workspace_media_type, mime_type_for_path, path_to_posix, resolve_jailed_path,
-    resolve_untrusted_workspace_path, url_encode,
+    classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
+    resolve_untrusted_workspace_path, url_encode, workspace_files,
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, SourceResolver};
@@ -208,8 +207,8 @@ impl FeedbackService {
         resolve_untrusted_workspace_path(&self.canonical_workspace_root, raw)
     }
 
-    /// Discovers reviewable workspace artifacts respecting `.gitignore` and excluding `.git`,
-    /// `node_modules` and `target`.
+    /// Discovers reviewable workspace artifacts respecting `.gitignore` and excluding
+    /// [`feedback_domain::IGNORED_WORKSPACE_DIRS`].
     pub fn list_workspace_files(
         &self,
         prefix: Option<&str>,
@@ -230,55 +229,11 @@ impl FeedbackService {
             }
         }
 
-        let mut builder = WalkBuilder::new(&self.canonical_workspace_root);
-        builder
-            .hidden(false)
-            .git_ignore(true)
-            .git_global(true)
-            .git_exclude(true)
-            .ignore(true)
-            .require_git(false)
-            .follow_links(false)
-            .filter_entry(|entry| {
-                let name = entry.file_name().to_string_lossy();
-                !matches!(name.as_ref(), ".git" | "node_modules" | "target")
-            });
-
+        let in_prefix = |rel: &SafeRelativePath| {
+            normalized_prefix.is_none_or(|pref| pref.is_empty() || rel.as_str().starts_with(pref))
+        };
         let mut entries = Vec::new();
-        for dent_res in builder.build() {
-            let dent = match dent_res {
-                Ok(d) => d,
-                Err(_) => continue,
-            };
-            if !dent.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-
-            let abs_path = dent.path();
-            let Ok(rel_os) = abs_path.strip_prefix(&self.canonical_workspace_root) else {
-                continue;
-            };
-            let Some(rel_posix) = path_to_posix(rel_os) else {
-                continue;
-            };
-            let Ok(safe_rel) = SafeRelativePath::new(rel_posix) else {
-                continue;
-            };
-
-            if let Some(pref) = normalized_prefix {
-                if !pref.is_empty() && !safe_rel.as_str().starts_with(pref) {
-                    continue;
-                }
-            }
-
-            // Verify canonical path remains jailed inside workspace_root.
-            let Ok(canon) = fs::canonicalize(abs_path) else {
-                continue;
-            };
-            if !canon.starts_with(&self.canonical_workspace_root) {
-                continue;
-            }
-
+        for (safe_rel, canon) in workspace_files(&self.canonical_workspace_root, in_prefix) {
             let Some(media_type) = classify_workspace_media_type(&safe_rel, &canon)? else {
                 continue;
             };

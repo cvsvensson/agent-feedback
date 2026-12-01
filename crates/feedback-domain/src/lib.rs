@@ -25,7 +25,7 @@ pub use primitives::{
     extract_text_quote, normalize_uuid_prefix, resolve_short_id, utf16_col_to_utf8_byte,
     utf8_byte_to_utf16_col, BlobRef, Geometry2D, LineSpan, MessageId, NormRect, SafeRelativePath,
     Sha256Hex, ShortUuid, ThreadId, ViewportInfo, DEFAULT_QUOTE_CONTEXT_CHARS,
-    MIN_SHORT_ID_PREFIX_LEN,
+    IGNORED_WORKSPACE_DIRS, MIN_SHORT_ID_PREFIX_LEN,
 };
 pub use protocol::{
     blob_path, AnchorDriftStatus, AnchorResolution, ArtifactContent, BlobUploadResponse,

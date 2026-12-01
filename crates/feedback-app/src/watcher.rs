@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use feedback_domain::{DomainError, HostEvent, SafeRelativePath, Sha256Hex, ThreadId};
+use feedback_domain::{
+    DomainError, HostEvent, SafeRelativePath, Sha256Hex, ThreadId, IGNORED_WORKSPACE_DIRS,
+};
 use feedback_store::{FeedbackStore, StoreError};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
@@ -264,20 +266,15 @@ fn process_event_batch(
             continue;
         }
 
-        let Some(rel_posix) = relativize_to_posix(canonical_root, &path) else {
+        let Some(rel) = relative_to_root(canonical_root, &path) else {
             continue;
         };
-
-        if is_ignored_watch_path(&rel_posix) {
-            continue;
-        }
-
-        if path.is_dir() {
-            continue;
-        }
-
-        if let Ok(safe) = SafeRelativePath::new(rel_posix) {
-            changed_artifacts.insert(safe);
+        let ignored = rel
+            .as_str()
+            .split('/')
+            .any(|seg| IGNORED_WORKSPACE_DIRS.contains(&seg));
+        if !ignored && !path.is_dir() {
+            changed_artifacts.insert(rel);
         }
     }
 
@@ -335,24 +332,13 @@ fn process_event_batch(
     }
 }
 
-fn relativize_to_posix(canonical_root: &Path, path: &Path) -> Option<String> {
+fn relative_to_root(canonical_root: &Path, path: &Path) -> Option<SafeRelativePath> {
     let rel = path.strip_prefix(canonical_root).ok().or_else(|| {
         let stripped_root = strip_windows_verbatim(canonical_root);
         let stripped_path = strip_windows_verbatim(path);
         stripped_path.strip_prefix(stripped_root).ok()
     })?;
-
-    let mut parts = Vec::new();
-    for comp in rel.components() {
-        if let std::path::Component::Normal(seg) = comp {
-            parts.push(seg.to_str()?);
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("/"))
-    }
+    SafeRelativePath::from_relative_path(rel)
 }
 
 fn strip_windows_verbatim(path: &Path) -> &Path {
@@ -370,10 +356,4 @@ fn parse_thread_file_name(path: &Path) -> Option<ThreadId> {
         return None;
     }
     ThreadId::parse_str(file_name.strip_suffix(".json")?).ok()
-}
-
-fn is_ignored_watch_path(rel_posix: &str) -> bool {
-    rel_posix
-        .split('/')
-        .any(|seg| matches!(seg, ".git" | "node_modules" | "target"))
 }

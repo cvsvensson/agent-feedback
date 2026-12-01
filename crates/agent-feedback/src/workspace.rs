@@ -151,10 +151,10 @@ fn canonicalize_inside_workspace(
         .map_err(|_| AppError::PathEscape {
             path: display_raw.to_string(),
         })?;
-    let posix = path_to_posix(rel_os).ok_or_else(|| AppError::PathEscape {
+    let rel = SafeRelativePath::from_relative_path(rel_os).ok_or_else(|| AppError::PathEscape {
         path: display_raw.to_string(),
     })?;
-    Ok(Some(SafeRelativePath::new(posix)?))
+    Ok(Some(rel))
 }
 
 fn is_lexical_outside_workspace(root: &Path, path: &Path) -> bool {
@@ -163,21 +163,6 @@ fn is_lexical_outside_workspace(root: &Path, path: &Path) -> bool {
 
 fn has_parent_traversal(raw: &str) -> bool {
     raw.split(['/', '\\']).any(|seg| seg == "..")
-}
-
-fn path_to_posix(rel: &Path) -> Option<String> {
-    let mut parts = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            std::path::Component::Normal(seg) => parts.push(seg.to_str()?),
-            _ => return None,
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("/"))
-    }
 }
 
 /// Normalizes a `--path` filter string into POSIX workspace-relative syntax without requiring the file on disk.
