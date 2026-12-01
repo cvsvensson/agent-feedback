@@ -806,3 +806,42 @@ end
     doc.save_to(&mut buf).unwrap();
     buf
 }
+
+#[test]
+fn repository_config_cannot_make_git_run_commands() {
+    let repo = init_test_repo();
+    fs::write(repo.path().join("a.txt"), "one\n").unwrap();
+    fs::write(repo.path().join(".gitattributes"), "*.txt diff=evil\n").unwrap();
+    run_git(repo.path(), &["add", "."]);
+    run_git(repo.path(), &["commit", "-m", "initial commit"]);
+    run_git(
+        repo.path(),
+        &["config", "diff.evil.textconv", "echo ran > textconv-ran; cat"],
+    );
+    run_git(
+        repo.path(),
+        &["config", "core.fsmonitor", "echo ran > fsmonitor-ran; true"],
+    );
+    fs::write(repo.path().join("a.txt"), "two\n").unwrap();
+
+    let git = CliGitProvider::new();
+    git.list_diffs(repo.path(), Some(&DiffBasis::WorkingTreeVsIndex))
+        .unwrap();
+    git.read_diff(
+        repo.path(),
+        &ArtifactTarget::GitDiffEntry {
+            new_path: SafeRelativePath::new("a.txt").unwrap(),
+            old_path: None,
+            change_kind: DiffChangeKind::Modified,
+            basis: DiffBasis::WorkingTreeVsIndex,
+            media_type: MediaType::Text,
+            old_blob_oid: None,
+            new_blob_oid: None,
+            new_sha256: None,
+        },
+    )
+    .unwrap();
+
+    assert!(!repo.path().join("textconv-ran").exists());
+    assert!(!repo.path().join("fsmonitor-ran").exists());
+}

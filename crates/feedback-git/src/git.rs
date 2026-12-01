@@ -13,6 +13,13 @@ use crate::error::GitError;
 
 const AGENT_FEEDBACK_EXCLUDE_PATHSPEC: &str = ":!.agent-feedback";
 const AGENT_FEEDBACK_PREFIX: &str = ".agent-feedback/";
+
+/// A pathspec matching exactly `path`, without glob or magic interpretation. Per-path
+/// `:(literal)` keeps the `:!.agent-feedback` exclusion working, which `GIT_LITERAL_PATHSPECS`
+/// would turn into a literal path.
+fn literal_pathspec(path: &SafeRelativePath) -> String {
+    format!(":(literal){}", path.as_str())
+}
 const TEXT_SNIFF_BYTES: usize = 8192;
 
 const BINARY_EXTENSIONS: &[&str] = &[
@@ -106,7 +113,7 @@ impl CliGitProvider {
         let effective_basis = basis.cloned().unwrap_or(DiffBasis::WorkingTreeVsIndex);
         effective_basis.validate()?;
 
-        let mut base_args = vec!["diff", "--no-ext-diff", "--no-color", "-M"];
+        let mut base_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
         let mut owned_revs: Vec<String> = Vec::new();
         let include_untracked = match &effective_basis {
             DiffBasis::WorkingTreeVsIndex => true,
@@ -264,7 +271,7 @@ impl CliGitProvider {
             )));
         }
 
-        let mut base_args = vec!["diff", "--no-ext-diff", "--no-color", "-M"];
+        let mut base_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
         let mut owned_revs: Vec<String> = Vec::new();
         let allow_untracked = match basis {
             DiffBasis::WorkingTreeVsIndex => true,
@@ -296,11 +303,16 @@ impl CliGitProvider {
         for rev in &owned_revs {
             raw_args.push(rev);
         }
+        let old_spec = old_path
+            .as_ref()
+            .filter(|old| *old != new_path)
+            .map(literal_pathspec);
+        let new_spec = literal_pathspec(new_path);
         raw_args.push("--");
-        if let Some(old) = old_path.as_ref().filter(|old| *old != new_path) {
-            raw_args.push(old.as_str());
+        if let Some(old) = &old_spec {
+            raw_args.push(old);
         }
-        raw_args.push(new_path.as_str());
+        raw_args.push(&new_spec);
         raw_args.push(AGENT_FEEDBACK_EXCLUDE_PATHSPEC);
 
         let raw_out = self.run_git_checked(workspace_root, &raw_args)?;
@@ -315,10 +327,10 @@ impl CliGitProvider {
             patch_args.push(rev);
         }
         patch_args.push("--");
-        if let Some(old) = old_path.as_ref().filter(|old| *old != new_path) {
-            patch_args.push(old.as_str());
+        if let Some(old) = &old_spec {
+            patch_args.push(old);
         }
-        patch_args.push(new_path.as_str());
+        patch_args.push(&new_spec);
         patch_args.push(AGENT_FEEDBACK_EXCLUDE_PATHSPEC);
 
         let patch_out = self.run_git_checked(workspace_root, &patch_args)?;
@@ -449,7 +461,7 @@ impl CliGitProvider {
                 "-z",
                 "-uall",
                 "--",
-                path.as_str(),
+                &literal_pathspec(path),
                 AGENT_FEEDBACK_EXCLUDE_PATHSPEC,
             ],
         ) else {
@@ -474,6 +486,7 @@ impl CliGitProvider {
                 "diff",
                 "--no-index",
                 "--no-ext-diff",
+                "--no-textconv",
                 "--no-color",
                 "--",
                 "/dev/null",
@@ -493,12 +506,17 @@ impl CliGitProvider {
         }
     }
 
+    /// Runs `git` so that repository configuration cannot make it run other programs: no
+    /// fsmonitor hook, no textconv or external diff drivers (refused per command), and no
+    /// transport, so a partial clone cannot fetch through a configured `core.sshCommand`.
     fn run_git(&self, workspace_root: &Path, args: &[&str]) -> Result<Output, GitError> {
         Command::new("git")
-            .arg("-c")
-            .arg("core.quotepath=false")
+            .args(["-c", "core.quotepath=false"])
+            .args(["-c", "core.fsmonitor=false"])
+            .args(["-c", "protocol.allow=never"])
             .args(args)
             .current_dir(workspace_root)
+            .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .env("LANG", "C")
