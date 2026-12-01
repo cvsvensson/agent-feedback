@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PROTOCOL_VERSION, ViewerRegistry } from "@agent-feedback/protocol";
-import { createDemoTransport } from "../transports/mock-memory.js";
+import { createDemoTransport, MockMemoryTransport } from "../transports/mock-memory.js";
 import {
   VsCodeWebviewTransport,
   type WebviewWindowLike,
@@ -85,7 +85,7 @@ class ShellMiniElement extends ShellMiniNode {
   scrollLeft = 0;
   clientWidth = 800;
   clientHeight = 600;
-  offsetWidth = 300;
+  offsetWidth = 340;
   offsetHeight = 160;
   offsetLeft = 0;
   offsetTop = 0;
@@ -154,7 +154,11 @@ class ShellMiniElement extends ShellMiniNode {
   closest(selector: string): ShellMiniElement | null {
     let cur: ShellMiniNode | null = this;
     while (cur) {
-      if (cur instanceof ShellMiniElement && cur.classList.contains(selector.slice(1))) {
+      if (
+        cur instanceof ShellMiniElement &&
+        selector.startsWith(".") &&
+        cur.classList.contains(selector.slice(1))
+      ) {
         return cur;
       }
       cur = cur.parentNode;
@@ -164,7 +168,10 @@ class ShellMiniElement extends ShellMiniNode {
   querySelector(selector: string): ShellMiniElement | null {
     for (const child of this.childNodes) {
       if (child instanceof ShellMiniElement) {
-        if (selector.startsWith(".") && child.classList.contains(selector.slice(1))) {
+        if (
+          (selector.startsWith(".") && child.classList.contains(selector.slice(1))) ||
+          child.tagName.toLowerCase() === selector.toLowerCase()
+        ) {
           return child;
         }
         const nested = child.querySelector(selector);
@@ -177,7 +184,10 @@ class ShellMiniElement extends ShellMiniNode {
     const out: ShellMiniElement[] = [];
     for (const child of this.childNodes) {
       if (child instanceof ShellMiniElement) {
-        if (selector.startsWith(".") && child.classList.contains(selector.slice(1))) {
+        if (
+          (selector.startsWith(".") && child.classList.contains(selector.slice(1))) ||
+          child.tagName.toLowerCase() === selector.toLowerCase()
+        ) {
           out.push(child);
         }
         out.push(...child.querySelectorAll(selector));
@@ -187,19 +197,36 @@ class ShellMiniElement extends ShellMiniNode {
   }
 }
 
-function installShellDom(): () => void {
+function installShellDom(): {
+  copiedTexts: string[];
+  restore: () => void;
+} {
   const g = globalThis as Record<string, unknown>;
   const prevDoc = g["document"];
   const prevWindow = g["window"];
   const prevHtml = g["HTMLElement"];
+  const prevNavigator = g["navigator"];
+  const copiedTexts: string[] = [];
 
   const body = new ShellMiniElement("body");
   g["HTMLElement"] = ShellMiniElement;
   g["window"] = {
+    innerWidth: 1280,
+    innerHeight: 800,
     addEventListener: () => {},
     removeEventListener: () => {},
     getSelection: () => null,
   };
+  Object.defineProperty(g, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (text: string) => {
+          copiedTexts.push(text);
+        },
+      },
+    },
+  });
   g["document"] = {
     body,
     documentElement: new ShellMiniElement("html"),
@@ -211,10 +238,21 @@ function installShellDom(): () => void {
     querySelector: () => null,
   };
 
-  return () => {
-    g["document"] = prevDoc;
-    g["window"] = prevWindow;
-    g["HTMLElement"] = prevHtml;
+  return {
+    copiedTexts,
+    restore: () => {
+      g["document"] = prevDoc;
+      g["window"] = prevWindow;
+      g["HTMLElement"] = prevHtml;
+      if (prevNavigator === undefined) {
+        delete g["navigator"];
+      } else {
+        Object.defineProperty(g, "navigator", {
+          configurable: true,
+          value: prevNavigator,
+        });
+      }
+    },
   };
 }
 
@@ -224,10 +262,10 @@ test("protocol version and viewer registry are available", () => {
   assert.ok(registry);
 });
 
-test("chrome-free shell renders top-right floating pill only and hides file picker inside VS Code webviews", async () => {
-  const restore = installShellDom();
+test("calm shell renders single 32px top strip, hides zero counts, and hides file picker inside VS Code webviews", async () => {
+  const { restore } = installShellDom();
   try {
-    // 1. Standalone without initialTarget shows file dropdown in floating pill (no sidebar/inspector!)
+    // 1. Standalone without initialTarget shows file dropdown in single top strip (zero floating pills / subbars)
     const demoTransport = await createDemoTransport();
     const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
     const mounted1 = mountApp(container1, {
@@ -241,18 +279,21 @@ test("chrome-free shell renders top-right floating pill only and hides file pick
     const mini1 = container1 as unknown as ShellMiniElement;
     assert.equal(mini1.querySelector(".af-sidebar"), null);
     assert.equal(mini1.querySelector(".af-inspector"), null);
-    assert.equal(mini1.querySelector(".af-topbar"), null);
-    const pill1 = mini1.querySelector(".af-floating-pill")!;
-    assert.ok(pill1);
-    const fileSelect1 = mini1.querySelector(".af-pill-file-select")!;
+    assert.equal(mini1.querySelector(".af-floating-pill"), null);
+    assert.equal(mini1.querySelector(".af-canvas-controls"), null);
+    assert.equal(mini1.querySelectorAll(".af-top-strip").length, 1);
+    assert.equal(mini1.querySelector(".af-viewer-subbar"), null);
+
+    const fileSelect1 = mini1.querySelector(".af-top-file-select")!;
     assert.equal(fileSelect1.classList.contains("hidden"), false);
-    assert.equal(
-      mini1.querySelector(".af-pill-open-btn")?.textContent,
-      "1 open"
-    );
+    const openBtn1 = mini1.querySelector(".af-strip-open-btn")!;
+    assert.equal(openBtn1.classList.contains("hidden"), false);
+    assert.equal(openBtn1.textContent, "1 open");
+    const resolvedBtn1 = mini1.querySelector(".af-strip-resolved-btn")!;
+    assert.equal(resolvedBtn1.classList.contains("hidden"), true);
     mounted1.destroy();
 
-    // 2. Inside VS Code Webview (`kind === "vscode"`): file picker is NEVER shown
+    // 2. Inside VS Code Webview (`kind === "vscode"`): file picker is NEVER shown, zero counters are hidden
     const listeners = new Set<(ev: { data: unknown }) => void>();
     const target = {
       kind: "workspace_file" as const,
@@ -308,16 +349,228 @@ test("chrome-free shell renders top-right floating pill only and hides file pick
     await new Promise((r) => setTimeout(r, 30));
 
     const mini2 = container2 as unknown as ShellMiniElement;
-    const fileSelect2 = mini2.querySelector(".af-pill-file-select")!;
+    const fileSelect2 = mini2.querySelector(".af-top-file-select")!;
     assert.equal(fileSelect2.classList.contains("hidden"), true);
     assert.equal(
-      mini2.querySelector(".af-pill-open-btn")?.textContent,
-      "0 open"
+      mini2.querySelector(".af-strip-open-btn")!.classList.contains("hidden"),
+      true
     );
     assert.equal(
-      mini2.querySelector(".af-pill-resolved-text")?.textContent,
-      "Show resolved (0)"
+      mini2.querySelector(".af-strip-resolved-btn")!.classList.contains("hidden"),
+      true
     );
+    // Still renders Markdown controls (`Preview` / `Raw`) inside the single top strip
+    assert.equal(mini2.querySelectorAll(".af-top-strip").length, 1);
+    assert.ok(
+      mini2.querySelectorAll(".af-seg-btn").some((b) => b.textContent === "Preview")
+    );
+
+    mounted2.destroy();
+    vsTransport.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test("Save & Copy closes composer (selectedThreadId === null), triggers clipboard.copyThreadPrompt in VS Code or clipboard in standalone, and wires review stepper", async () => {
+  const { copiedTexts, restore } = installShellDom();
+  try {
+    // 1. Standalone MockMemoryTransport Save & Copy -> copies formatted prompt & shows toast
+    const transport = new MockMemoryTransport({
+      workspaceName: "CalmRepo",
+      initialTarget: "notes.md",
+      files: [{ path: "notes.md", content: "# Title\n\nBody paragraph.\n", mediaType: "markdown" }],
+    });
+    const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
+    const mounted1 = mountApp(container1, {
+      transport,
+      serverInfo: await transport.fetchServerInfo(),
+      initialTarget: "notes.md",
+    });
+    assert.ok(mounted1);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const mini1 = container1 as unknown as ShellMiniElement;
+    // Open whole-doc composer via right-click or startDraftAnchor + simulate Save & Copy click
+    mounted1.store.setDraftAnchor({
+      target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" },
+      selector: { kind: "whole_artifact" },
+    });
+    // Trigger af-submit-draft with copyPrompt: true
+    const stage1 = mini1.querySelector(".af-viewer-stage")!;
+    for (const fn of stage1.listeners.get("af-submit-draft") ?? []) {
+      fn({
+        detail: {
+          draft: {
+            target: { kind: "workspace_file", path: "notes.md", media_type: "markdown" },
+            selector: { kind: "whole_artifact" },
+          },
+          body: "Tighten the intro.",
+          copyPrompt: true,
+        },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(mounted1.store.getSnapshot().selectedThreadId, null);
+    assert.equal(copiedTexts.length, 1);
+    assert.ok(copiedTexts[0]!.includes("CalmRepo"));
+    assert.ok(copiedTexts[0]!.includes("Tighten the intro."));
+    const toast1 = mini1.querySelector(".af-status-toast")!;
+    assert.equal(toast1.classList.contains("hidden"), false);
+    assert.ok(toast1.textContent.includes("Saved & copied"));
+    mounted1.destroy();
+
+    // 2. VS Code transport Save & Copy + reviewState stepper
+    const posted: unknown[] = [];
+    const listeners = new Set<(ev: { data: unknown }) => void>();
+    const target = {
+      kind: "workspace_file" as const,
+      path: "notes.md",
+      media_type: "markdown" as const,
+    };
+    const createdThread = {
+      etag: "e".repeat(64),
+      item: {
+        schema_version: 1,
+        id: "11111111-4000-8000-8000-000000000099",
+        status: "open",
+        anchor: { target, selector: { kind: "whole_artifact" } },
+        source_hints: [],
+        created_at: "2026-11-30T08:00:00Z",
+        updated_at: "2026-11-30T08:00:00Z",
+        comments: [
+          {
+            id: "22222222-4000-8000-8000-000000000099",
+            author: "user",
+            created_at: "2026-11-30T08:00:00Z",
+            body: "Clarify section 2",
+          },
+        ],
+      },
+    };
+    let listedItems: unknown[] = [];
+
+    const windowMock: WebviewWindowLike = {
+      addEventListener: (_t, fn) => listeners.add(fn),
+      removeEventListener: (_t, fn) => listeners.delete(fn),
+      __AGENT_FEEDBACK_VSCODE_INIT__: { target, workspaceName: "CalmRepo" },
+    };
+    const vsTransport = new VsCodeWebviewTransport({
+      windowLike: windowMock,
+      vscodeApi: {
+        postMessage(msg) {
+          posted.push(msg);
+          const rec = msg as Record<string, unknown>;
+          if (rec.type === "rpc.request") {
+            const id = String(rec.id);
+            const method = String(rec.method);
+            queueMicrotask(() => {
+              let result: unknown = {};
+              if (method === "artifact.read") {
+                result = {
+                  kind: "text",
+                  path: "notes.md",
+                  media_type: "markdown",
+                  sha256: "a".repeat(64),
+                  size_bytes: 20,
+                  content: "# Heading\n\nBody",
+                };
+              } else if (method === "feedback.list") {
+                result = {
+                  counts: { open: listedItems.length, resolved: 0, total: listedItems.length },
+                  items: listedItems,
+                  total_matched: listedItems.length,
+                };
+              } else if (method === "feedback.create") {
+                listedItems = [
+                  {
+                    id: createdThread.item.id,
+                    short_id: createdThread.item.id.slice(0, 8),
+                    etag: createdThread.etag,
+                    status: "open",
+                    selector_kind: "whole_artifact",
+                    target_summary: "notes.md",
+                    target_path: "notes.md",
+                    quote_excerpt: null,
+                    has_snapshot: false,
+                    snapshot_rel_path: null,
+                    first_comment: "Clarify section 2",
+                    last_comment: null,
+                    comment_count: 1,
+                    created_at: createdThread.item.created_at,
+                    updated_at: createdThread.item.updated_at,
+                  },
+                ];
+                result = createdThread;
+              } else if (method === "feedback.get") {
+                result = createdThread;
+              }
+              for (const fn of listeners) {
+                fn({ data: { type: "rpc.response", id, result } });
+              }
+            });
+          }
+        },
+      },
+    });
+
+    const container2 = new ShellMiniElement("div") as unknown as HTMLElement;
+    const mounted2 = mountApp(container2, {
+      transport: vsTransport,
+      initialTarget: target,
+    });
+    assert.ok(mounted2);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const mini2 = container2 as unknown as ShellMiniElement;
+    const stage2 = mini2.querySelector(".af-viewer-stage")!;
+    for (const fn of stage2.listeners.get("af-submit-draft") ?? []) {
+      fn({
+        detail: {
+          draft: { target, selector: { kind: "whole_artifact" } },
+          body: "Clarify section 2",
+          copyPrompt: true,
+        },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(mounted2.store.getSnapshot().selectedThreadId, null);
+    assert.ok(
+      posted.some(
+        (m) =>
+          (m as Record<string, unknown>).type === "clipboard.copyThreadPrompt" &&
+          (m as Record<string, unknown>).threadId === createdThread.item.id
+      )
+    );
+
+    // Host sends selectThread + reviewState -> stepper shows 2/4 and clicking › posts review.stepThread
+    for (const fn of listeners) {
+      fn({
+        data: {
+          type: "webview.selectThread",
+          threadId: createdThread.item.id,
+          reviewIndex: 2,
+          reviewTotal: 4,
+        },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    const countSpan = mini2.querySelector(".af-stepper-count")!;
+    assert.equal(countSpan.textContent, "2/4");
+
+    const nextBtn = mini2
+      .querySelectorAll(".af-stepper-btn")
+      .find((b) => b.getAttribute("aria-label") === "Next comment")!;
+    for (const fn of nextBtn.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.deepEqual(posted[posted.length - 1], {
+      type: "review.stepThread",
+      direction: "next",
+      currentThreadId: createdThread.item.id,
+    });
 
     mounted2.destroy();
     vsTransport.dispose();

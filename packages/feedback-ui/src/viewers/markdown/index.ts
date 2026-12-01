@@ -30,6 +30,8 @@ import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import { codeViewerFactory } from "../code/index.js";
 import {
+  computeLocalReviewPosition,
+  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   highestPriorityStatus,
   renderCommentComposer,
@@ -162,13 +164,20 @@ export const markdownViewerFactory: ViewerFactory = {
 
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
-    let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
+
+    const extInit = initialProps.callbacks as ExtendedViewerCallbacks;
+    const externalHeaderHost = extInit.headerControlsHost ?? null;
+    const standaloneTopStrip = externalHeaderHost
+      ? null
+      : el("div", { className: "af-top-strip af-viewer-top-strip" });
+    const headerControlsTarget = externalHeaderHost ?? standaloneTopStrip!;
 
     const root = el("div", { className: "af-viewer-shell af-md-viewer" });
-    const subBar = el("div", { className: "af-viewer-subbar" });
     const stage = el("div", { className: "af-md-stage" });
 
-    root.appendChild(subBar);
+    if (standaloneTopStrip) {
+      root.appendChild(standaloneTopStrip);
+    }
     root.appendChild(stage);
 
     clearChildren(container);
@@ -195,13 +204,12 @@ export const markdownViewerFactory: ViewerFactory = {
         })
       );
       renderModeContent();
-      renderSubBar();
+      renderHeaderControls();
     }
 
-    function renderSubBar(): void {
-      const info = getMarkdownContent(props);
+    function renderHeaderControls(): void {
       ensureParsedDoc();
-      clearChildren(subBar);
+      clearChildren(headerControlsTarget);
 
       const modeToggle = el(
         "div",
@@ -228,9 +236,10 @@ export const markdownViewerFactory: ViewerFactory = {
         )
       );
 
-      let outlineSelect: HTMLSelectElement | null = null;
+      headerControlsTarget.appendChild(modeToggle);
+
       if (viewMode === "preview" && parsedDoc.headings.length > 0) {
-        outlineSelect = el(
+        const outlineSelect = el(
           "select",
           {
             className: "af-select af-select-sm af-md-outline-select",
@@ -246,7 +255,11 @@ export const markdownViewerFactory: ViewerFactory = {
               (e.target as HTMLSelectElement).value = "";
             },
           },
-          el("option", { value: "" }, `Outline (${parsedDoc.headings.length})`),
+          el(
+            "option",
+            { value: "" },
+            `Outline (${parsedDoc.headings.length}) \u25BE`
+          ),
           ...parsedDoc.headings.map((h) =>
             el(
               "option",
@@ -255,29 +268,8 @@ export const markdownViewerFactory: ViewerFactory = {
             )
           )
         ) as HTMLSelectElement;
+        headerControlsTarget.appendChild(outlineSelect);
       }
-
-      subBar.appendChild(
-        el(
-          "div",
-          { className: "af-viewer-subbar-left" },
-          el("span", { className: "af-viewer-path af-mono" }, info.path),
-          modeToggle,
-          outlineSelect,
-          !props.readonly && viewMode === "preview"
-            ? el(
-                "button",
-                {
-                  type: "button",
-                  className: "af-btn af-btn-ghost af-btn-xs",
-                  onClick: () => startWholeDocDraft(),
-                },
-                createIcon("messageSquare", 12),
-                "Document comment"
-              )
-            : null
-        )
-      );
     }
 
     function startWholeDocDraft(): void {
@@ -329,6 +321,31 @@ export const markdownViewerFactory: ViewerFactory = {
       activeDraftTargetOrdinal = null;
       draftBody = "";
       renderPreviewBlocks();
+    }
+
+    function resolveReviewPos(threadId: ThreadId) {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      return (
+        ext.getThreadReviewPosition?.(threadId) ??
+        computeLocalReviewPosition(props.threads, threadId)
+      );
+    }
+
+    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      if (ext.onStepThread) {
+        void ext.onStepThread(direction, threadId);
+        return;
+      }
+      if (props.threads.length === 0) return;
+      const idx = props.threads.findIndex((t) => t.item.id === threadId);
+      const nextIdx =
+        idx >= 0
+          ? direction === "next"
+            ? (idx + 1) % props.threads.length
+            : (idx - 1 + props.threads.length) % props.threads.length
+          : 0;
+      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
     }
 
     function getCurrentMarkdownSelection(): {
@@ -412,7 +429,6 @@ export const markdownViewerFactory: ViewerFactory = {
         return byOrd ? byOrd.blockOrdinal : "whole";
       }
 
-      // Sync `text_range` comments added in raw .md in VS Code onto rendered preview blocks!
       const span = extractSelectorLineSpan(sel);
       if (span) {
         const matching = parsedDoc.blocks.filter((b) =>
@@ -424,7 +440,6 @@ export const markdownViewerFactory: ViewerFactory = {
         if (matching.length > 0) {
           return matching[matching.length - 1]!.blockOrdinal;
         }
-        // Fallback: closest preceding block if line sits in blank gap between blocks
         const preceding = [...parsedDoc.blocks]
           .reverse()
           .find((b) => b.endLine <= span.start_line);
@@ -602,6 +617,7 @@ export const markdownViewerFactory: ViewerFactory = {
               expanded,
               selected: isSelected,
               readonly: props.readonly,
+              reviewPosition: resolveReviewPos(detail.item.id),
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
               onToggleExpand: (id) => {
@@ -609,6 +625,7 @@ export const markdownViewerFactory: ViewerFactory = {
                 else expandedThreadIds.add(id);
                 renderPreviewBlocks();
               },
+              onStepThread: stepThread,
               callbacks: props.callbacks,
             })
           );
@@ -622,6 +639,7 @@ export const markdownViewerFactory: ViewerFactory = {
               onBodyChange: (b) => {
                 draftBody = b;
               },
+              onSubmitted: clearDraft,
               onCancel: clearDraft,
               callbacks: props.callbacks,
             })
@@ -703,28 +721,6 @@ export const markdownViewerFactory: ViewerFactory = {
         .filter(Boolean)
         .join(" ");
 
-      const gutter = el(
-        "div",
-        { className: "af-md-block-gutter" },
-        !props.readonly
-          ? el(
-              "button",
-              {
-                type: "button",
-                className: "af-gutter-plus",
-                title: `Comment on ${block.blockKind} (${lineBadgeText})`,
-                "aria-label": `Add comment on block at ${lineBadgeText}`,
-                onClick: (e: Event) => {
-                  e.stopPropagation();
-                  startBlockDraft(block);
-                },
-              },
-              createIcon("plus", 12)
-            )
-          : null,
-        el("span", { className: "af-md-line-badge af-mono" }, lineBadgeText)
-      );
-
       const inlineSlot = el("div", { className: "af-md-block-inline" });
       for (const detail of blockThreads) {
         const isSelected = props.selectedThreadId === detail.item.id;
@@ -739,6 +735,7 @@ export const markdownViewerFactory: ViewerFactory = {
             expanded,
             selected: isSelected,
             readonly: props.readonly,
+            reviewPosition: resolveReviewPos(detail.item.id),
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             onToggleExpand: (id) => {
@@ -746,6 +743,7 @@ export const markdownViewerFactory: ViewerFactory = {
               else expandedThreadIds.add(id);
               renderPreviewBlocks();
             },
+            onStepThread: stepThread,
             callbacks: props.callbacks,
           })
         );
@@ -760,6 +758,7 @@ export const markdownViewerFactory: ViewerFactory = {
             onBodyChange: (b) => {
               draftBody = b;
             },
+            onSubmitted: clearDraft,
             onCancel: clearDraft,
             callbacks: props.callbacks,
           })
@@ -784,7 +783,13 @@ export const markdownViewerFactory: ViewerFactory = {
             if (selSnap) {
               openContextMenu(e.clientX, e.clientY, [
                 {
-                  label: "Add Feedback Comment",
+                  label: "Copy",
+                  onSelect: () => {
+                    void copyTextToClipboard(selSnap.rawSelected);
+                  },
+                },
+                {
+                  label: "Add Comment",
                   onSelect: () => {
                     const info = getMarkdownContent(props);
                     const quote = buildQuoteForSelection(
@@ -801,10 +806,8 @@ export const markdownViewerFactory: ViewerFactory = {
                   },
                 },
                 {
-                  label: "Copy",
-                  onSelect: () => {
-                    void copyTextToClipboard(selSnap.rawSelected);
-                  },
+                  label: "Comment on Whole File",
+                  onSelect: () => startWholeDocDraft(),
                 },
               ]);
               return;
@@ -812,15 +815,18 @@ export const markdownViewerFactory: ViewerFactory = {
 
             openContextMenu(e.clientX, e.clientY, [
               {
-                label: "Add Feedback Comment Here",
+                label: "Add Comment Here",
                 onSelect: () => {
                   startBlockDraft(block);
                 },
               },
+              {
+                label: "Comment on Whole File",
+                onSelect: () => startWholeDocDraft(),
+              },
             ]);
           },
         },
-        gutter,
         el("div", { className: "af-md-block-body" }, renderBlockBody(block)),
         inlineSlot.childNodes.length > 0 ? inlineSlot : null
       );
@@ -828,6 +834,21 @@ export const markdownViewerFactory: ViewerFactory = {
       blockNodes.set(block.blockOrdinal, wrapper);
       return wrapper;
     }
+
+    const onStageContextMenu = (e: MouseEvent) => {
+      if (props.readonly || viewMode !== "preview") return;
+      if ((e.target as HTMLElement | null)?.closest("[data-block-ordinal], .af-inline-thread-card, .af-inline-composer")) {
+        return;
+      }
+      e.preventDefault();
+      openContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Comment on Whole File",
+          onSelect: () => startWholeDocDraft(),
+        },
+      ]);
+    };
+    stage.addEventListener("contextmenu", onStageContextMenu);
 
     function renderModeContent(): void {
       if (viewMode === "raw") {
@@ -844,9 +865,7 @@ export const markdownViewerFactory: ViewerFactory = {
     }
 
     const onComposerSubmit = () => {
-      activeDraft = null;
-      activeDraftTargetOrdinal = null;
-      draftBody = "";
+      clearDraft();
     };
     root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
@@ -854,27 +873,15 @@ export const markdownViewerFactory: ViewerFactory = {
     if (initialProps.selectedThreadId) {
       expandedThreadIds.add(initialProps.selectedThreadId);
     }
-    renderSubBar();
+    renderHeaderControls();
     renderModeContent();
 
     return {
       update(nextProps: ViewerProps): void {
         const prevInfo = getMarkdownContent(props);
         const nextInfo = getMarkdownContent(nextProps);
-        const prevThreadCount = props.threads.length;
         props = nextProps;
 
-        if (
-          activeDraft &&
-          nextProps.selectedThreadId &&
-          nextProps.selectedThreadId !== lastSelectedThreadId &&
-          nextProps.threads.length > prevThreadCount
-        ) {
-          activeDraft = null;
-          activeDraftTargetOrdinal = null;
-          draftBody = "";
-        }
-        lastSelectedThreadId = nextProps.selectedThreadId;
         if (nextProps.selectedThreadId) {
           expandedThreadIds.add(nextProps.selectedThreadId);
         }
@@ -892,7 +899,7 @@ export const markdownViewerFactory: ViewerFactory = {
           viewMode = nextProps.viewMode;
         }
 
-        renderSubBar();
+        renderHeaderControls();
         if (viewMode === "raw") {
           if (!rawInstance) {
             renderModeContent();
@@ -942,11 +949,15 @@ export const markdownViewerFactory: ViewerFactory = {
       },
 
       destroy(): void {
+        stage.removeEventListener("contextmenu", onStageContextMenu);
         root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", clearDraft);
         if (rawInstance) {
           rawInstance.destroy();
           rawInstance = null;
+        }
+        if (externalHeaderHost) {
+          clearChildren(externalHeaderHost);
         }
         clearChildren(container);
       },

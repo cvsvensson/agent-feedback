@@ -13,13 +13,25 @@ import {
   driftSlug,
   renderCommentEntry,
   renderSourceHintChip,
-  renderStatusPill,
 } from "../ui/format.js";
 
 export interface ExtendedViewerCallbacks extends ViewerCallbacks {
-  onSubmitDraft?(draft: DraftAnchorInput, body: string): Promise<void>;
+  onSubmitDraft?(
+    draft: DraftAnchorInput,
+    body: string,
+    options?: { copyPrompt?: boolean }
+  ): Promise<boolean | void>;
   onCancelDraft?(): void;
   onOpenFilePath?(path: string): void;
+  onCopyThreadPrompt?(threadId: ThreadId): Promise<void> | void;
+  onStepThread?(
+    direction: "prev" | "next",
+    currentThreadId: ThreadId
+  ): Promise<void> | void;
+  getThreadReviewPosition?(
+    threadId: ThreadId
+  ): { index: number; total: number } | null;
+  headerControlsHost?: HTMLElement | null;
 }
 
 export function highestPriorityStatus(
@@ -33,11 +45,21 @@ export function getEffectiveSelector(detail: FeedbackDetail): AnchorSelector {
   return detail.resolution?.resolved_selector ?? detail.item.anchor.selector;
 }
 
+export function computeLocalReviewPosition(
+  threads: readonly FeedbackDetail[],
+  threadId: ThreadId
+): { index: number; total: number } | null {
+  const idx = threads.findIndex((t) => t.item.id === threadId);
+  if (idx < 0 || threads.length === 0) return null;
+  return { index: idx + 1, total: threads.length };
+}
+
 export interface CommentComposerOptions {
   anchorLabel?: string;
   draft: DraftAnchorInput;
   initialBody?: string;
   onBodyChange?: (body: string) => void;
+  onSubmitted?: () => void;
   onCancel: () => void;
   callbacks: ViewerCallbacks;
   floating?: boolean;
@@ -45,8 +67,10 @@ export interface CommentComposerOptions {
 }
 
 /**
- * Effortless minimal comment composer: single clean `<textarea>` + `Add Comment` & `Cancel`.
- * Zero severity dropdowns, zero tag inputs, zero author pickers.
+ * Calm minimal comment composer:
+ * - Floating mode includes a 26px top drag header (`:: New comment` + `×`).
+ * - Single clean `<textarea>` + 1-row footer: `[Cancel]` on left, `[Save]` & `[Save & Copy]` on right.
+ * - Zero severity dropdowns, zero tag inputs, zero "Esc cancels" micro-text.
  */
 export function renderCommentComposer(
   opts: CommentComposerOptions
@@ -64,7 +88,7 @@ export function renderCommentComposer(
   const textarea = el("textarea", {
     className: "af-textarea af-inline-textarea",
     rows: "3",
-    placeholder: "Add comment... (Ctrl+Enter to save)",
+    placeholder: "Write a comment...",
     value: body,
     onInput: (e: Event) => {
       body = (e.target as HTMLTextAreaElement).value;
@@ -73,7 +97,7 @@ export function renderCommentComposer(
     onKeyDown: (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        void handleSubmit();
+        void handleSubmit(Boolean(e.shiftKey));
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -82,18 +106,6 @@ export function renderCommentComposer(
     },
   }) as HTMLTextAreaElement;
   textarea.value = body;
-
-  const submitBtn = el(
-    "button",
-    {
-      type: "button",
-      className: "af-btn af-btn-primary af-btn-sm",
-      onClick: () => {
-        void handleSubmit();
-      },
-    },
-    "Add Comment"
-  ) as HTMLButtonElement;
 
   const cancelBtn = el(
     "button",
@@ -105,6 +117,84 @@ export function renderCommentComposer(
     "Cancel"
   );
 
+  const saveBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "af-btn af-btn-secondary af-btn-sm",
+      title: "Save comment (Ctrl+Enter)",
+      onClick: () => {
+        void handleSubmit(false);
+      },
+    },
+    "Save"
+  ) as HTMLButtonElement;
+
+  const saveAndCopyBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "af-btn af-btn-primary af-btn-sm",
+      title: "Save comment and copy agent prompt (Ctrl+Shift+Enter)",
+      onClick: () => {
+        void handleSubmit(true);
+      },
+    },
+    "Save & Copy"
+  ) as HTMLButtonElement;
+
+  const closeBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "af-btn af-btn-ghost af-btn-xs af-card-close-btn",
+      title: "Close",
+      "aria-label": "Close composer",
+      onClick: (e: Event) => {
+        e.stopPropagation();
+        cancelDraft();
+      },
+    },
+    createIcon("x", 13)
+  );
+
+  const headerEl = opts.floating
+    ? el(
+        "div",
+        { className: "af-floating-drag-bar" },
+        el(
+          "div",
+          { className: "af-drag-title-group" },
+          el("span", { className: "af-drag-grip", "aria-hidden": "true" }, "::"),
+          el("span", { className: "af-drag-title" }, "New comment")
+        ),
+        closeBtn
+      )
+    : opts.anchorLabel
+      ? el(
+          "div",
+          { className: "af-inline-composer-header" },
+          el(
+            "span",
+            { className: "af-inline-anchor-badge af-mono" },
+            opts.anchorLabel
+          ),
+          closeBtn
+        )
+      : null;
+
+  const bodyWrap = el(
+    "div",
+    { className: "af-inline-composer-body" },
+    textarea,
+    el(
+      "div",
+      { className: "af-inline-composer-actions" },
+      cancelBtn,
+      el("div", { className: "af-btn-row" }, saveBtn, saveAndCopyBtn)
+    )
+  );
+
   const card = el(
     "div",
     {
@@ -114,46 +204,35 @@ export function renderCommentComposer(
       onMouseDown: (e: Event) => e.stopPropagation(),
       onClick: (e: Event) => e.stopPropagation(),
     },
-    opts.anchorLabel
-      ? el(
-          "div",
-          { className: "af-inline-composer-header" },
-          el(
-            "span",
-            { className: "af-inline-anchor-badge af-mono" },
-            createIcon("messageSquare", 12),
-            opts.anchorLabel
-          )
-        )
-      : null,
-    textarea,
-    el(
-      "div",
-      { className: "af-inline-composer-actions" },
-      el("span", { className: "af-shortcut-micro" }, "Esc cancels"),
-      el("div", { className: "af-btn-row" }, cancelBtn, submitBtn)
-    )
+    headerEl,
+    bodyWrap
   );
 
-  async function handleSubmit(): Promise<void> {
+  async function handleSubmit(copyPrompt: boolean): Promise<void> {
     if (submitting || !body.trim()) return;
     submitting = true;
-    submitBtn.disabled = true;
+    saveBtn.disabled = true;
+    saveAndCopyBtn.disabled = true;
     const ext = opts.callbacks as ExtendedViewerCallbacks;
     try {
       if (ext.onSubmitDraft) {
-        await ext.onSubmitDraft(opts.draft, body);
+        const res = await ext.onSubmitDraft(opts.draft, body, { copyPrompt });
+        if (res !== false) {
+          opts.onSubmitted?.();
+        }
       } else {
         card.dispatchEvent(
           new CustomEvent("af-submit-draft", {
-            detail: { draft: opts.draft, body },
+            detail: { draft: opts.draft, body, copyPrompt },
             bubbles: true,
           })
         );
+        opts.onSubmitted?.();
       }
     } finally {
       submitting = false;
-      submitBtn.disabled = false;
+      saveBtn.disabled = false;
+      saveAndCopyBtn.disabled = false;
     }
   }
 
@@ -176,7 +255,7 @@ function renderBlobThumbnail(
   const wrap = el("div", { className: "af-popover-snapshot-wrap" });
   const img = el("img", {
     className: "af-popover-snapshot",
-    alt: "Anchored crop preview",
+    alt: "Original anchored crop preview",
     draggable: false,
   }) as HTMLImageElement;
 
@@ -216,23 +295,33 @@ export interface ThreadCardOptions {
   selected: boolean;
   readonly?: boolean;
   floating?: boolean;
+  reviewPosition?: { index: number; total: number } | null;
   initialReplyText?: string;
   onReplyTextChange?: (text: string) => void;
   onToggleExpand?: (threadId: ThreadId) => void;
   onClosePopover?: () => void;
+  onStepThread?: (direction: "prev" | "next", threadId: ThreadId) => void;
   callbacks: ViewerCallbacks;
 }
 
 /**
- * Compact, chrome-free thread card (rendered inline in Code/Diff/Markdown or as a floating popover in PDF/Image).
+ * Calm, unnested thread card:
+ * - 3px colored left border (amber Open / green Resolved), zero [• Open] or count pills.
+ * - 26px drag bar with `:: ‹ idx/total › ×` (for floating cards).
+ * - Flat hairline-separated messages (`You:` / `Agent:` with exact timestamp tooltip).
+ * - Resolved footer hides `Reply` and offers `[Reopen]`, `[Reopen & Copy]`, `[🗑]`.
  */
 export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
   const { detail, expanded, selected, callbacks } = opts;
+  const ext = callbacks as ExtendedViewerCallbacks;
   const { item } = detail;
 
   const drift = detail.resolution?.status;
-  const driftText =
-    drift && drift.kind !== "exact" ? driftLabel(drift) : null;
+  const isDrifted = Boolean(drift && drift.kind !== "exact");
+  const driftText = isDrifted ? driftLabel(drift) : null;
+  const showCropToggle = Boolean(
+    drift && (drift.kind === "modified_in_place" || drift.kind === "detached")
+  );
   const firstPreview = item.comments[0]?.body ?? "";
   const sourceHints = item.source_hints ?? [];
   const snapSha =
@@ -240,94 +329,152 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       ? item.anchor.selector.snapshot?.sha256 ?? null
       : null;
 
-  const header = el(
-    "div",
-    {
-      className: "af-inline-thread-header",
-      onClick: (e: Event) => {
-        e.stopPropagation();
-        if (opts.onToggleExpand) {
-          callbacks.onSelectThread(item.id);
-          opts.onToggleExpand(item.id);
-        } else {
-          callbacks.onSelectThread(item.id);
-        }
-      },
-    },
-    el(
-      "div",
-      { className: "af-inline-thread-meta" },
-      opts.onToggleExpand
-        ? el(
-            "span",
-            { className: "af-chevron-toggle" },
-            createIcon(expanded ? "chevronDown" : "chevronRight", 13)
-          )
-        : null,
-      renderStatusPill(item.status),
-      opts.anchorLabel
-        ? el("span", { className: "af-inline-anchor-tag af-mono" }, opts.anchorLabel)
-        : null,
-      driftText
-        ? el(
-            "span",
-            { className: `af-drift-pill af-drift-${driftSlug(drift)}` },
-            driftText
-          )
-        : null
-    ),
-    el(
-      "div",
-      { className: "af-inline-thread-header-right" },
-      el(
-        "span",
-        { className: "af-msg-count-pill" },
-        `${item.comments.length}`
-      ),
-      opts.onClosePopover
-        ? el(
+  const reviewPos =
+    opts.reviewPosition !== undefined
+      ? opts.reviewPosition
+      : ext.getThreadReviewPosition?.(item.id) ?? null;
+
+  const handleStep = (direction: "prev" | "next") => {
+    if (opts.onStepThread) {
+      opts.onStepThread(direction, item.id);
+    } else if (ext.onStepThread) {
+      void ext.onStepThread(direction, item.id);
+    }
+  };
+
+  const stepperEl =
+    reviewPos && reviewPos.total > 0
+      ? el(
+          "div",
+          {
+            className: "af-thread-stepper",
+            onClick: (e: Event) => e.stopPropagation(),
+          },
+          el(
             "button",
             {
               type: "button",
-              className: "af-btn af-btn-ghost af-btn-xs",
-              title: "Close popover",
-              "aria-label": "Close popover",
+              className: "af-stepper-btn",
+              title: "Previous comment (Alt+[)",
+              "aria-label": "Previous comment",
+              disabled: reviewPos.total <= 1,
               onClick: (e: Event) => {
                 e.stopPropagation();
-                opts.onClosePopover?.();
+                handleStep("prev");
               },
             },
-            createIcon("x", 13)
+            "\u2039"
+          ),
+          el(
+            "span",
+            { className: "af-stepper-count af-mono" },
+            `${reviewPos.index}/${reviewPos.total}`
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-stepper-btn",
+              title: "Next comment (Alt+])",
+              "aria-label": "Next comment",
+              disabled: reviewPos.total <= 1,
+              onClick: (e: Event) => {
+                e.stopPropagation();
+                handleStep("next");
+              },
+            },
+            "\u203A"
           )
-        : null
-    )
-  );
+        )
+      : null;
 
-  let bodyEl: HTMLElement;
-  if (!expanded) {
-    bodyEl = el(
-      "div",
-      {
-        className: "af-inline-thread-collapsed",
-        onClick: (e: Event) => {
-          e.stopPropagation();
-          callbacks.onSelectThread(item.id);
-          opts.onToggleExpand?.(item.id);
+  const driftBadges = isDrifted
+    ? [
+        opts.anchorLabel
+          ? el("span", { className: "af-inline-anchor-tag af-mono" }, opts.anchorLabel)
+          : null,
+        driftText
+          ? el(
+              "span",
+              { className: `af-drift-pill af-drift-${driftSlug(drift)}` },
+              driftText
+            )
+          : null,
+      ]
+    : [];
+
+  const header = opts.floating
+    ? el(
+        "div",
+        { className: "af-floating-drag-bar" },
+        el(
+          "div",
+          { className: "af-drag-title-group" },
+          el("span", { className: "af-drag-grip", "aria-hidden": "true" }, "::"),
+          stepperEl,
+          ...driftBadges
+        ),
+        opts.onClosePopover
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "af-btn af-btn-ghost af-btn-xs af-card-close-btn",
+                title: "Close",
+                "aria-label": "Close popover",
+                onClick: (e: Event) => {
+                  e.stopPropagation();
+                  opts.onClosePopover?.();
+                },
+              },
+              createIcon("x", 13)
+            )
+          : null
+      )
+    : el(
+        "div",
+        {
+          className: "af-inline-thread-header",
+          onClick: (e: Event) => {
+            e.stopPropagation();
+            if (opts.onToggleExpand) {
+              callbacks.onSelectThread(item.id);
+              opts.onToggleExpand(item.id);
+            } else {
+              callbacks.onSelectThread(item.id);
+            }
+          },
         },
-      },
-      el("span", { className: "af-inline-preview-text" }, firstPreview)
-    );
-  } else {
+        el(
+          "div",
+          { className: "af-inline-thread-meta" },
+          opts.onToggleExpand
+            ? el(
+                "span",
+                { className: "af-chevron-toggle" },
+                createIcon(expanded ? "chevronDown" : "chevronRight", 13)
+              )
+            : null,
+          stepperEl,
+          ...driftBadges,
+          !expanded
+            ? el("span", { className: "af-inline-preview-text" }, firstPreview)
+            : null
+        )
+      );
+
+  let bodyEl: HTMLElement | null = null;
+  if (expanded) {
     let replyText = opts.initialReplyText ?? "";
     let busy = false;
+    const isResolved = item.status === "resolved";
 
     const replyInput = el("textarea", {
       className: "af-textarea af-inline-reply-input",
       rows: "2",
-      placeholder:
-        item.status === "resolved"
-          ? "Reply to reopen thread... (Ctrl+Enter)"
-          : "Reply... (Ctrl+Enter)",
+      placeholder: isResolved
+        ? "Follow-up note to reopen..."
+        : "Follow-up note...",
       value: replyText,
       onInput: (e: Event) => {
         replyText = (e.target as HTMLTextAreaElement).value;
@@ -336,7 +483,11 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       onKeyDown: (e: KeyboardEvent) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
-          void doReply();
+          if (isResolved) {
+            void doReopen(Boolean(e.shiftKey));
+          } else {
+            void doReply();
+          }
         } else if (e.key === "Escape" && opts.onClosePopover) {
           e.preventDefault();
           e.stopPropagation();
@@ -358,67 +509,130 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       }
     };
 
+    const doReopen = async (copyAfter: boolean) => {
+      if (busy || !callbacks.onReopenThread) return;
+      busy = true;
+      const note = replyText.trim() || undefined;
+      try {
+        await callbacks.onReopenThread(item.id, note);
+        if (note) {
+          replyText = "";
+          opts.onReplyTextChange?.("");
+        }
+        if (copyAfter) {
+          await ext.onCopyThreadPrompt?.(item.id);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+
     const actionButtons: (HTMLElement | null)[] = [];
-    if (!opts.readonly && callbacks.onReplyThread) {
-      actionButtons.push(
-        el(
+
+    if (!opts.readonly && !isResolved) {
+      if (callbacks.onReplyThread) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-secondary af-btn-xs",
+              onClick: () => {
+                void doReply();
+              },
+            },
+            "Reply"
+          )
+        );
+      }
+      if (callbacks.onResolveThread) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-resolve af-btn-xs",
+              onClick: () => {
+                const note = replyText.trim() || undefined;
+                if (note) {
+                  replyText = "";
+                  opts.onReplyTextChange?.("");
+                }
+                void callbacks.onResolveThread!(item.id, note);
+              },
+            },
+            "Resolve"
+          )
+        );
+      }
+      if (ext.onCopyThreadPrompt) {
+        const copyBtn = el(
           "button",
           {
             type: "button",
             className: "af-btn af-btn-secondary af-btn-xs",
-            onClick: () => {
-              void doReply();
+            title: "Copy agent prompt for this comment",
+            onClick: async () => {
+              await ext.onCopyThreadPrompt!(item.id);
+              copyBtn.textContent = "Copied \u2713";
+              setTimeout(() => {
+                copyBtn.textContent = "Copy";
+              }, 1500);
             },
           },
-          "Reply"
-        )
-      );
-    }
-
-    if (!opts.readonly && item.status === "open" && callbacks.onResolveThread) {
-      actionButtons.push(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-resolve af-btn-xs",
-            onClick: () => {
-              const note = replyText.trim() || undefined;
-              if (note) {
-                replyText = "";
-                opts.onReplyTextChange?.("");
-              }
-              void callbacks.onResolveThread!(item.id, note);
+          "Copy"
+        ) as HTMLButtonElement;
+        actionButtons.push(copyBtn);
+      }
+    } else if (!opts.readonly && isResolved) {
+      if (callbacks.onReopenThread) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-secondary af-btn-xs",
+              onClick: () => {
+                void doReopen(false);
+              },
             },
+            "Reopen"
+          )
+        );
+        if (ext.onCopyThreadPrompt) {
+          actionButtons.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "af-btn af-btn-primary af-btn-xs",
+                title: "Reopen thread and copy agent prompt",
+                onClick: () => {
+                  void doReopen(true);
+                },
+              },
+              "Reopen & Copy"
+            )
+          );
+        }
+      }
+    } else if (opts.readonly && ext.onCopyThreadPrompt) {
+      const copyBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "af-btn af-btn-secondary af-btn-xs",
+          onClick: async () => {
+            await ext.onCopyThreadPrompt!(item.id);
+            copyBtn.textContent = "Copied \u2713";
+            setTimeout(() => {
+              copyBtn.textContent = "Copy";
+            }, 1500);
           },
-          "\u2713 Resolve"
-        )
-      );
-    }
-
-    if (
-      !opts.readonly &&
-      item.status === "resolved" &&
-      callbacks.onReopenThread
-    ) {
-      actionButtons.push(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-secondary af-btn-xs",
-            onClick: () => {
-              const note = replyText.trim() || undefined;
-              if (note) {
-                replyText = "";
-                opts.onReplyTextChange?.("");
-              }
-              void callbacks.onReopenThread!(item.id, note);
-            },
-          },
-          "\u21BA Reopen"
-        )
-      );
+        },
+        "Copy"
+      ) as HTMLButtonElement;
+      actionButtons.push(copyBtn);
     }
 
     if (!opts.readonly && callbacks.onDeleteThread) {
@@ -439,9 +653,45 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       );
     }
 
+    let cropWrap: HTMLElement | null = null;
+    let cropToggleEl: HTMLElement | null = null;
+    if (snapSha && showCropToggle) {
+      let cropExpanded = false;
+      const cropBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "af-btn af-btn-ghost af-btn-xs af-crop-toggle-btn",
+          onClick: (e: Event) => {
+            e.stopPropagation();
+            cropExpanded = !cropExpanded;
+            cropBtn.textContent = cropExpanded
+              ? "Hide original crop"
+              : "View original crop";
+            if (cropExpanded) {
+              if (!cropWrap) {
+                cropWrap = renderBlobThumbnail(snapSha, callbacks);
+                cropToggleEl?.appendChild(cropWrap);
+              }
+              cropWrap.classList.remove("hidden");
+            } else {
+              cropWrap?.classList.add("hidden");
+            }
+          },
+        },
+        "View original crop"
+      );
+      cropToggleEl = el("div", { className: "af-crop-toggle-wrap" }, cropBtn);
+    }
+
     bodyEl = el(
       "div",
       { className: "af-inline-thread-body" },
+      el(
+        "div",
+        { className: "af-msg-list" },
+        ...item.comments.map((m) => renderCommentEntry(m))
+      ),
       sourceHints.length > 0
         ? el(
             "div",
@@ -451,12 +701,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             )
           )
         : null,
-      snapSha && opts.floating ? renderBlobThumbnail(snapSha, callbacks) : null,
-      el(
-        "div",
-        { className: "af-msg-list" },
-        ...item.comments.map((m) => renderCommentEntry(m))
-      ),
+      cropToggleEl,
       !opts.readonly
         ? el(
             "div",
@@ -464,7 +709,9 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             replyInput,
             el("div", { className: "af-btn-row af-thread-action-row" }, ...actionButtons)
           )
-        : null
+        : actionButtons.length > 0
+          ? el("div", { className: "af-btn-row af-thread-action-row" }, ...actionButtons)
+          : null
     );
   }
 

@@ -231,6 +231,12 @@ export function detectVsCodeWebviewContext(
   );
 }
 
+export interface WebviewReviewState {
+  threadId?: ThreadId | null;
+  index: number;
+  total: number;
+}
+
 export class VsCodeWebviewTransport implements FeedbackTransport {
   readonly kind = "vscode" as const;
   capabilities: TransportCapabilities;
@@ -245,7 +251,11 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
   private readonly selectThreadListeners = new Set<
     (threadId: ThreadId | null) => void
   >();
+  private readonly reviewStateListeners = new Set<
+    (state: WebviewReviewState) => void
+  >();
   private pendingSelectThread: ThreadId | null | undefined = undefined;
+  private latestReviewState: WebviewReviewState | null = null;
   private readonly onMessageBound: (ev: { data: unknown }) => void;
   private bodyObserver: MutationObserver | null = null;
   private rpcSeq = 0;
@@ -359,6 +369,16 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
       case "webview.selectThread": {
         const threadId =
           typeof msg.threadId === "string" ? msg.threadId : null;
+        if (
+          typeof msg.reviewIndex === "number" &&
+          typeof msg.reviewTotal === "number"
+        ) {
+          this.emitReviewState({
+            threadId,
+            index: msg.reviewIndex,
+            total: msg.reviewTotal,
+          });
+        }
         if (this.selectThreadListeners.size === 0) {
           this.pendingSelectThread = threadId;
         } else {
@@ -368,6 +388,24 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
         }
         break;
       }
+
+      case "webview.reviewState": {
+        if (typeof msg.index === "number" && typeof msg.total === "number") {
+          this.emitReviewState({
+            threadId: typeof msg.threadId === "string" ? msg.threadId : undefined,
+            index: msg.index,
+            total: msg.total,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  private emitReviewState(state: WebviewReviewState): void {
+    this.latestReviewState = state;
+    for (const listener of this.reviewStateListeners) {
+      listener(state);
     }
   }
 
@@ -520,6 +558,27 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     });
   }
 
+  copyThreadPrompt(threadId: ThreadId): void {
+    if (this.disposed) return;
+    this.vscodeApi.postMessage({
+      type: "clipboard.copyThreadPrompt",
+      threadId,
+    });
+  }
+
+  stepThread(direction: "prev" | "next", currentThreadId: ThreadId): void {
+    if (this.disposed) return;
+    this.vscodeApi.postMessage({
+      type: "review.stepThread",
+      direction,
+      currentThreadId,
+    });
+  }
+
+  getLatestReviewState(): WebviewReviewState | null {
+    return this.latestReviewState;
+  }
+
   subscribe(listener: (event: HostEvent) => void): Unsubscribe {
     this.hostListeners.add(listener);
     return () => {
@@ -545,6 +604,21 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     };
   }
 
+  onReviewState(listener: (state: WebviewReviewState) => void): Unsubscribe {
+    this.reviewStateListeners.add(listener);
+    if (this.latestReviewState !== null) {
+      const latest = this.latestReviewState;
+      queueMicrotask(() => {
+        if (!this.disposed && this.reviewStateListeners.has(listener)) {
+          listener(latest);
+        }
+      });
+    }
+    return () => {
+      this.reviewStateListeners.delete(listener);
+    };
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -559,5 +633,6 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     this.pending.clear();
     this.hostListeners.clear();
     this.selectThreadListeners.clear();
+    this.reviewStateListeners.clear();
   }
 }

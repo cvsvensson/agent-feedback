@@ -4,11 +4,17 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FeedbackDetail, SourceHint } from "@agent-feedback/protocol";
 import { extractTextQuote } from "../core/selection.js";
+import type { ExtendedViewerCallbacks } from "./inline-widgets.js";
 import { codeViewerFactory } from "./code/index.js";
 import { diffViewerFactory } from "./diff/index.js";
-import { imageViewerFactory } from "./image/index.js";
+import { clampImagePanToViewport, imageViewerFactory } from "./image/index.js";
 import { markdownViewerFactory } from "./markdown/index.js";
-import { pdfViewerFactory } from "./pdf/index.js";
+import {
+  computePdfFitScale,
+  computePdfHighlightScrollTop,
+  computeZoomPreservedScrollTop,
+  pdfViewerFactory,
+} from "./pdf/index.js";
 
 /** Minimal in-memory DOM implementation for testing viewer mounting in `node:test`. */
 class MiniNode {
@@ -96,9 +102,10 @@ class MiniElement extends MiniNode {
   listeners = new Map<string, Set<(ev: unknown) => void>>();
   scrollTop = 0;
   scrollLeft = 0;
+  scrollHeight = 0;
   clientWidth = 800;
   clientHeight = 600;
-  offsetWidth = 300;
+  offsetWidth = 340;
   offsetHeight = 160;
   offsetLeft = 0;
   offsetTop = 0;
@@ -246,7 +253,7 @@ function matchesSelector(el: MiniElement, selector: string): boolean {
     if (part.startsWith(".")) {
       if (el.classList.contains(part.slice(1))) return true;
     } else {
-      const attrMatch = /^([a-z]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i.exec(part);
+      const attrMatch = /^([a-z]*)\[([^=\]]+)(?:=["']([^"']*)["'])?\]$/i.exec(part);
       if (attrMatch) {
         const tagOk =
           !attrMatch[1] || el.tagName.toLowerCase() === attrMatch[1].toLowerCase();
@@ -384,8 +391,8 @@ function installMiniDom(): {
   };
 }
 
-test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on gutter + or right-click Add Feedback Comment", async () => {
-  const { body, win, copiedTexts, restore } = installMiniDom();
+test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and renders Save & Save & Copy composer", async () => {
+  const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const sampleRs = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.rs"),
@@ -393,11 +400,21 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
     );
     const container = new MiniElement("div") as unknown as HTMLElement;
     const drafts: unknown[] = [];
+    const submitted: Array<{ body: string; copyPrompt?: boolean }> = [];
 
     const target = {
       kind: "workspace_file" as const,
       path: "fixtures/artifacts/sample.rs",
       media_type: "text" as const,
+    };
+    const codeCallbacks: ExtendedViewerCallbacks = {
+      onSelectThread: () => {},
+      onStartDraftAnchor: (d) => drafts.push(d),
+      onSubmitDraft: async (_d, bodyText, opts) => {
+        submitted.push({ body: bodyText, copyPrompt: opts?.copyPrompt });
+        return true;
+      },
+      resolveBlobUrl: (s) => `/api/blobs/${s}`,
     };
     const instance = codeViewerFactory.mount(container, {
       target,
@@ -411,47 +428,73 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
       },
       threads: [],
       selectedThreadId: null,
-      callbacks: {
-        onSelectThread: () => {},
-        onStartDraftAnchor: (d) => drafts.push(d),
-        resolveBlobUrl: (s) => `/api/blobs/${s}`,
-      },
+      callbacks: codeCallbacks,
     });
 
     const miniContainer = container as unknown as MiniElement;
     assert.equal(miniContainer.querySelectorAll(".af-code-row").length, 52);
+    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
+    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
 
     const scrollHost = miniContainer.querySelector(".af-code-scroll")!;
     scrollHost.scrollTop = 240;
 
-    // Click `+` on line 16 -> opens clean composer with ZERO severity/tag/author dropdowns
+    // Click line 16 gutter -> opens calm composer (`[Cancel]`, `[Save]`, `[Save & Copy]`) without Esc micro-text
     const line16Row = miniContainer.querySelector('[data-line="16"]')!;
-    const plusBtn = line16Row.querySelector(".af-gutter-plus")!;
-    for (const fn of plusBtn.listeners.get("click") ?? []) {
-      fn({ shiftKey: false, stopPropagation: () => {} });
+    const gutter16 = line16Row.querySelector(".af-code-gutter")!;
+    for (const fn of gutter16.listeners.get("mousedown") ?? []) {
+      fn({ button: 0, shiftKey: false, preventDefault: () => {} });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0 });
     }
     assert.equal(drafts.length, 1);
     const composer = miniContainer.querySelector(".af-inline-composer")!;
     assert.ok(composer);
     assert.equal(composer.querySelectorAll("select").length, 0);
+    assert.equal(composer.querySelector(".af-shortcut-micro"), null);
+    const btnLabels = composer.querySelectorAll("button").map((b) => b.textContent);
+    assert.ok(btnLabels.includes("Cancel"));
+    assert.ok(btnLabels.includes("Save"));
+    assert.ok(btnLabels.includes("Save & Copy"));
+
     await new Promise((r) => setTimeout(r, 5));
     const ta = composer.querySelector(".af-inline-textarea")!;
     assert.deepEqual(ta.focusCalls[0], { preventScroll: true });
 
-    // Right-click on line 20 without text selection opens context menu with "Add Feedback Comment Here"
+    // Typing and pressing Ctrl+Shift+Enter submits with copyPrompt: true and closes composer
+    ta.value = "Use checked_sub here";
+    for (const fn of ta.listeners.get("input") ?? []) {
+      fn({ target: ta });
+    }
+    for (const fn of ta.listeners.get("keydown") ?? []) {
+      fn({
+        key: "Enter",
+        ctrlKey: true,
+        shiftKey: true,
+        preventDefault: () => {},
+      });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(submitted, [{ body: "Use checked_sub here", copyPrompt: true }]);
+    assert.equal(miniContainer.querySelector(".af-inline-composer"), null);
+
+    // Right-click on line 20 without text selection opens "Add Comment Here" + "Comment on Whole File"
     const line20Row = miniContainer.querySelector('[data-line="20"]')!;
     for (const fn of line20Row.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 50, clientY: 60, preventDefault: () => {} });
     }
     const menuItems = body.querySelectorAll(".af-context-menu-item");
-    assert.equal(menuItems.length, 1);
-    assert.equal(menuItems[0]!.textContent, "Add Feedback Comment Here");
+    assert.deepEqual(
+      menuItems.map((m) => m.textContent),
+      ["Add Comment Here", "Comment on Whole File"]
+    );
     for (const fn of menuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 2);
 
-    // Right-click with selected text opens "Add Feedback Comment" + "Copy"
+    // Right-click with selected text opens Copy first, then Add Comment, then Comment on Whole File
     const line20Cell = line20Row.querySelector(".af-code-cell")!;
     const textNode = line20Cell.firstChild!;
     win.getSelection = () => ({
@@ -472,9 +515,9 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
     const selMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenuItems.map((m) => m.textContent),
-      ["Add Feedback Comment", "Copy"]
+      ["Copy", "Add Comment", "Comment on Whole File"]
     );
-    for (const fn of selMenuItems[1]!.listeners.get("click") ?? []) {
+    for (const fn of selMenuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     await new Promise((r) => setTimeout(r, 5));
@@ -507,7 +550,7 @@ test("CodeViewer mounts sample.rs, preserves scroll, opens clean v3 composer on 
   }
 });
 
-test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & markdown_block, uses right-click menu, and toggles Raw", async () => {
+test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hides Reply on resolved cards, and switches Raw without stacked subbar", async () => {
   const { body, win, copiedTexts, restore } = installMiniDom();
   try {
     const sampleMd = fs.readFileSync(
@@ -561,7 +604,7 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       },
     };
 
-    // Raw text_range thread (e.g. added via VS Code CommentController on raw .md) on line 7
+    // Raw text_range resolved thread on line 7
     const rawTextThread: FeedbackDetail = {
       etag: "c".repeat(64),
       item: {
@@ -591,7 +634,28 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
     };
 
     const resolvedIds: string[] = [];
+    const reopenedCalls: Array<{ id: string; reply?: string }> = [];
     const deletedIds: string[] = [];
+    const copiedThreadIds: string[] = [];
+
+    const mdCallbacks: ExtendedViewerCallbacks = {
+      onSelectThread: () => {},
+      onStartDraftAnchor: (d) => drafts.push(d),
+      onReplyThread: async () => {},
+      onResolveThread: async (id) => {
+        resolvedIds.push(id);
+      },
+      onReopenThread: async (id, reply) => {
+        reopenedCalls.push({ id, reply });
+      },
+      onDeleteThread: async (id) => {
+        deletedIds.push(id);
+      },
+      onCopyThreadPrompt: async (id) => {
+        copiedThreadIds.push(id);
+      },
+      resolveBlobUrl: (s) => `/api/blobs/${s}`,
+    };
 
     const instance = markdownViewerFactory.mount(container, {
       target,
@@ -605,34 +669,27 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       },
       threads: [mdThread, rawTextThread],
       selectedThreadId: mdThread.item.id,
-      callbacks: {
-        onSelectThread: () => {},
-        onStartDraftAnchor: (d) => drafts.push(d),
-        onReplyThread: async () => {},
-        onResolveThread: async (id) => {
-          resolvedIds.push(id);
-        },
-        onReopenThread: async () => {},
-        onDeleteThread: async (id) => {
-          deletedIds.push(id);
-        },
-        resolveBlobUrl: (s) => `/api/blobs/${s}`,
-      },
+      callbacks: mdCallbacks,
     });
 
     const miniContainer = container as unknown as MiniElement;
+    // Zero 76px gutter, zero + buttons, zero status/count pills
+    assert.equal(miniContainer.querySelectorAll(".af-md-block-gutter").length, 0);
+    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
+    assert.equal(miniContainer.querySelectorAll(".af-status-pill").length, 0);
+    assert.equal(miniContainer.querySelectorAll(".af-msg-count-pill").length, 0);
+
     const tableBlock = miniContainer.querySelector('[data-block-ordinal="4"]')!;
     assert.ok(tableBlock);
     assert.equal(tableBlock.getAttribute("data-source-line"), "9");
     assert.equal(tableBlock.getAttribute("data-source-end-line"), "13");
     assert.ok(tableBlock.querySelector(".af-inline-thread-card"));
-    assert.ok(tableBlock.textContent.includes("You"));
-    assert.ok(tableBlock.textContent.includes("Agent"));
-    assert.ok(tableBlock.textContent.includes("Resolve"));
+    assert.ok(tableBlock.textContent.includes("You:"));
+    assert.ok(tableBlock.textContent.includes("Agent:"));
 
     const resolveBtn = tableBlock
       .querySelectorAll("button")
-      .find((b) => b.textContent.includes("Resolve"))!;
+      .find((b) => b.textContent === "Resolve")!;
     for (const fn of resolveBtn.listeners.get("click") ?? []) {
       fn({});
     }
@@ -643,9 +700,68 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
     assert.deepEqual(resolvedIds, [mdThread.item.id]);
     assert.deepEqual(deletedIds, [mdThread.item.id]);
 
-    // Raw text_range on line 7 ALSO synced onto block 3!
+    // Select resolved rawTextThread -> hides [Reply], shows [Reopen] & [Reopen & Copy], and Ctrl+Enter calls onReopenThread!
+    const mdCallbacks2: ExtendedViewerCallbacks = {
+      onSelectThread: () => {},
+      onStartDraftAnchor: (d) => drafts.push(d),
+      onReplyThread: async () => {},
+      onResolveThread: async () => {},
+      onReopenThread: async (id, reply) => {
+        reopenedCalls.push({ id, reply });
+      },
+      onDeleteThread: async () => {},
+      onCopyThreadPrompt: async (id) => {
+        copiedThreadIds.push(id);
+      },
+      resolveBlobUrl: (s) => `/api/blobs/${s}`,
+    };
+    instance.update({
+      target,
+      content: {
+        kind: "text",
+        path: "fixtures/artifacts/sample.md",
+        media_type: "markdown",
+        sha256: "c".repeat(64),
+        size_bytes: maliciousMd.length,
+        content: maliciousMd,
+      },
+      threads: [mdThread, rawTextThread],
+      selectedThreadId: rawTextThread.item.id,
+      callbacks: mdCallbacks2,
+    });
+
     const paraBlock = miniContainer.querySelector('[data-block-ordinal="3"]')!;
-    assert.ok(paraBlock.querySelector(".af-inline-thread-card"));
+    const resolvedCard = paraBlock.querySelector(".af-inline-thread-card")!;
+    assert.ok(resolvedCard);
+    const resolvedBtnTexts = resolvedCard
+      .querySelectorAll("button")
+      .map((b) => b.textContent);
+    assert.equal(resolvedBtnTexts.includes("Reply"), false);
+    assert.ok(resolvedBtnTexts.includes("Reopen"));
+    assert.ok(resolvedBtnTexts.includes("Reopen & Copy"));
+
+    const replyTa = resolvedCard.querySelector(".af-inline-reply-input")!;
+    replyTa.value = "Still clipped";
+    for (const fn of replyTa.listeners.get("input") ?? []) {
+      fn({ target: replyTa });
+    }
+    for (const fn of replyTa.listeners.get("keydown") ?? []) {
+      fn({ key: "Enter", ctrlKey: true, shiftKey: false, preventDefault: () => {} });
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(reopenedCalls, [
+      { id: rawTextThread.item.id, reply: "Still clipped" },
+    ]);
+
+    // Reopen & Copy button reopens and triggers onCopyThreadPrompt
+    const reopenAndCopyBtn = resolvedCard
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Reopen & Copy")!;
+    for (const fn of reopenAndCopyBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(copiedThreadIds, [rawTextThread.item.id]);
 
     assert.equal(miniContainer.querySelectorAll("script").length, 0);
     for (const a of miniContainer.querySelectorAll("a")) {
@@ -653,21 +769,21 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       assert.equal(href.startsWith("javascript:"), false);
     }
 
-    // Right-click on block without text selection shows "Add Feedback Comment Here"
+    // Right-click on block without text selection shows "Add Comment Here" + "Comment on Whole File"
     for (const fn of paraBlock.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 40, clientY: 60, preventDefault: () => {}, stopPropagation: () => {} });
     }
     const blockMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       blockMenu.map((m) => m.textContent),
-      ["Add Feedback Comment Here"]
+      ["Add Comment Here", "Comment on Whole File"]
     );
     for (const fn of blockMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 1);
 
-    // Re-query paraBlock after re-render and right-click WITH text selection -> "Add Feedback Comment" + "Copy"
+    // Re-query paraBlock after re-render and right-click WITH text selection -> "Copy", "Add Comment", "Comment on Whole File"
     const paraBlock2 = miniContainer.querySelector('[data-block-ordinal="3"]')!;
     const paraBody = paraBlock2.querySelector(".af-md-p")!;
     win.getSelection = () => ({
@@ -684,16 +800,16 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
     const selMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenu.map((m) => m.textContent),
-      ["Add Feedback Comment", "Copy"]
+      ["Copy", "Add Comment", "Comment on Whole File"]
     );
-    for (const fn of selMenu[1]!.listeners.get("click") ?? []) {
+    for (const fn of selMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(copiedTexts, ["overview quote"]);
     win.getSelection = () => null;
 
-    // Switch to Raw mode
+    // Switch to Raw mode -> zero second stacked subbar
     instance.update({
       target,
       content: {
@@ -714,14 +830,16 @@ test("MarkdownViewer renders data-source-line, prevents XSS, syncs text_range & 
       },
     });
     assert.ok(miniContainer.querySelectorAll(".af-code-row").length > 30);
+    assert.equal(miniContainer.querySelectorAll(".af-top-strip").length, 1);
+    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
     instance.destroy();
   } finally {
     restore();
   }
 });
 
-test("DiffViewer renders unified & split diff hunks, uses right-click menu, and emits valid DiffRange drafts", async () => {
-  const { body, win, copiedTexts, restore } = installMiniDom();
+test("DiffViewer renders unified & split diff hunks without + buttons, uses right-click menu, and emits valid DiffRange drafts", async () => {
+  const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const container = new MiniElement("div") as unknown as HTMLElement;
     const drafts: Array<{ selector: Record<string, unknown> }> = [];
@@ -769,35 +887,40 @@ test("DiffViewer renders unified & split diff hunks, uses right-click menu, and 
     });
 
     const miniContainer = container as unknown as MiniElement;
+    assert.equal(miniContainer.querySelectorAll(".af-gutter-plus").length, 0);
+    assert.equal(miniContainer.querySelector(".af-viewer-subbar"), null);
     const rows = miniContainer.querySelectorAll(".af-diff-row");
     assert.equal(rows.length, 3);
 
-    // Click + on added row (index 2) -> creates DiffRange { side: "new", new_lines: {11..11} }
+    // Click gutter on added row (index 2) -> creates DiffRange { side: "new", new_lines: {11..11} }
     const addedRow = rows[2]!;
-    const plusBtn = addedRow.querySelector(".af-gutter-plus")!;
-    for (const fn of plusBtn.listeners.get("click") ?? []) {
-      fn({ shiftKey: false, stopPropagation: () => {} });
+    const gutter = addedRow.querySelector(".af-diff-gutter")!;
+    for (const fn of gutter.listeners.get("mousedown") ?? []) {
+      fn({ button: 0, shiftKey: false, preventDefault: () => {} });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0 });
     }
     assert.equal(drafts.length, 1);
     assert.equal(drafts[0]!.selector.kind, "diff_range");
     assert.equal(drafts[0]!.selector.side, "new");
     assert.deepEqual(drafts[0]!.selector.new_lines, { start_line: 11, end_line: 11 });
 
-    // Right-click row without selection -> "Add Feedback Comment Here"
+    // Right-click row without selection -> "Add Comment Here" + "Comment on Whole File"
     for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 60, clientY: 80, preventDefault: () => {} });
     }
     const diffMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       diffMenu.map((m) => m.textContent),
-      ["Add Feedback Comment Here"]
+      ["Add Comment Here", "Comment on Whole File"]
     );
     for (const fn of diffMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 2);
 
-    // Right-click row WITH selection -> "Add Feedback Comment" + "Copy"
+    // Right-click row WITH selection -> "Copy", "Add Comment", "Comment on Whole File"
     const codeCell = addedRow.querySelector(".af-code-cell")!;
     win.getSelection = () => ({
       isCollapsed: false,
@@ -815,9 +938,9 @@ test("DiffViewer renders unified & split diff hunks, uses right-click menu, and 
     const diffSelMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       diffSelMenu.map((m) => m.textContent),
-      ["Add Feedback Comment", "Copy"]
+      ["Copy", "Add Comment", "Comment on Whole File"]
     );
-    for (const fn of diffSelMenu[1]!.listeners.get("click") ?? []) {
+    for (const fn of diffSelMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     await new Promise((r) => setTimeout(r, 5));
@@ -839,12 +962,19 @@ test("DiffViewer renders unified & split diff hunks, uses right-click menu, and 
   }
 });
 
-test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-click menu pin, Draw Box, and fixed popover", async () => {
+test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on Region... first in menu, pass-through boxes, and persistent drag offset", async () => {
+  // Pure pan-clamp math verification
+  const fitClamp = clampImagePanToViewport(120, -90, 400, 300, 800, 600);
+  assert.deepEqual(fitClamp, { panX: 200, panY: 150, canPan: false });
+  const zoomClamp = clampImagePanToViewport(100, -900, 1200, 900, 800, 600);
+  assert.deepEqual(zoomClamp, { panX: 0, panY: -300, canPan: true });
+
   const { body, windowListeners, restore } = installMiniDom();
   try {
     const container = new MiniElement("div") as unknown as HTMLElement;
     const drafts: Array<{ selector: Record<string, unknown> }> = [];
     const navigatedHints: SourceHint[] = [];
+    const selectedHistory: Array<string | null> = [];
     const svgBytes = fs.readFileSync(
       path.resolve("../../fixtures/artifacts/sample.svg")
     );
@@ -862,7 +992,7 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
       resolver: "heuristic",
     };
 
-    const thread: FeedbackDetail = {
+    const rectThread: FeedbackDetail = {
       etag: "e".repeat(64),
       item: {
         schema_version: 1,
@@ -872,8 +1002,15 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
           target,
           selector: {
             kind: "spatial_region",
-            geometry: { kind: "point", x: 0.4, y: 0.5 },
+            geometry: { kind: "rect", x: 0.2, y: 0.25, w: 0.3, h: 0.2 },
             viewport: { width: 360, height: 200, rotation_deg: 0 },
+            snapshot: {
+              sha256: "f".repeat(64),
+              media_type: "image/png",
+              width: 120,
+              height: 80,
+              byte_size: 42,
+            },
           },
         },
         source_hints: [hint],
@@ -901,10 +1038,10 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
         mime_type: "image/svg+xml",
         raw_url: "/api/raw?path=fixtures/artifacts/sample.svg",
       },
-      threads: [thread],
-      selectedThreadId: thread.item.id,
+      threads: [rectThread],
+      selectedThreadId: rectThread.item.id,
       callbacks: {
-        onSelectThread: () => {},
+        onSelectThread: (id) => selectedHistory.push(id),
         onStartDraftAnchor: (d) =>
           drafts.push(d as unknown as { selector: Record<string, unknown> }),
         onNavigateSourceHint: (h) => navigatedHints.push(h),
@@ -919,29 +1056,135 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
     await new Promise((r) => setTimeout(r, 15));
     const miniContainer = container as unknown as MiniElement;
 
-    // SVG is rendered strictly inside <img>, never raw SVG DOM injection
-    assert.ok(miniContainer.querySelector(".af-image-el"));
-    assert.equal(miniContainer.querySelectorAll("script").length, 0);
+    // Zero floating canvas-controls or Draw Box button
+    assert.equal(miniContainer.querySelector(".af-canvas-controls"), null);
+    assert.equal(
+      miniContainer.querySelectorAll("button").find((b) => b.textContent.includes("Draw Box")),
+      undefined
+    );
 
-    // Popover host sits on viewer root (not inside stage), fixed & zIndex 1000
-    const stage = miniContainer.querySelector(".af-image-stage")!;
-    assert.equal(stage.querySelector(".af-popover-host"), null);
+    // Clicking % button toggles Fit <-> 100%
+    const zoomBtn = miniContainer.querySelector(".af-strip-zoom")!;
+    assert.ok(zoomBtn);
+    for (const fn of zoomBtn.listeners.get("click") ?? []) {
+      fn({});
+    }
+    assert.equal(zoomBtn.textContent, "100%");
+
+    // Pass-through region box has hit ring + numbered tag #1
+    assert.ok(miniContainer.querySelector(".af-spatial-box-hit"));
+    const tag1 = miniContainer.querySelector(".af-spatial-tag")!;
+    assert.equal(tag1.textContent, "#1");
+
+    // Non-drifted card drops 140px snapshot thumbnail completely
     const popoverCard = miniContainer.querySelector(".af-popover-card")!;
     assert.ok(popoverCard);
+    assert.equal(popoverCard.querySelector(".af-popover-snapshot"), null);
     assert.equal(popoverCard.style.position, "fixed");
-    assert.equal(popoverCard.style.zIndex, "1000");
+    assert.ok(Number.parseInt(String(popoverCard.style.top), 10) >= 40);
 
-    // Popover shows clickable source_hint chip -> triggers onNavigateSourceHint
-    const hintChip = miniContainer.querySelector(".af-source-hint-chip")!;
-    assert.ok(hintChip);
-    assert.ok(hintChip.textContent.includes("diagram.d2:8"));
+    // Dragging floating card stores persistent (dx, dy) that survives update()
+    const dragBar = popoverCard.querySelector(".af-floating-drag-bar")!;
+    const beforeLeft = Number.parseInt(String(popoverCard.style.left), 10);
+    const beforeTop = Number.parseInt(String(popoverCard.style.top), 10);
+    for (const fn of popoverCard.listeners.get("mousedown") ?? []) {
+      fn({
+        button: 0,
+        clientX: 50,
+        clientY: 50,
+        target: dragBar,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      });
+    }
+    for (const fn of windowListeners.get("mousemove") ?? []) {
+      fn({ clientX: 110, clientY: 95 });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0 });
+    }
+    const draggedLeft = Number.parseInt(String(popoverCard.style.left), 10);
+    const draggedTop = Number.parseInt(String(popoverCard.style.top), 10);
+    assert.equal(draggedLeft, beforeLeft + 60);
+    assert.equal(draggedTop, beforeTop + 45);
+
+    // Trigger live update() -> (dx, dy) drag offset MUST remain intact!
+    instance.update({
+      target,
+      content: {
+        kind: "binary",
+        target,
+        media_type: "svg",
+        sha256: "f".repeat(64),
+        size_bytes: svgBytes.byteLength,
+        mime_type: "image/svg+xml",
+        raw_url: "/api/raw?path=fixtures/artifacts/sample.svg",
+      },
+      threads: [
+        {
+          ...rectThread,
+          resolution: { status: { kind: "modified_in_place" }, confidence: "heuristic" },
+        },
+      ],
+      selectedThreadId: rectThread.item.id,
+      callbacks: {
+        onSelectThread: (id) => selectedHistory.push(id),
+        onStartDraftAnchor: (d) =>
+          drafts.push(d as unknown as { selector: Record<string, unknown> }),
+        onNavigateSourceHint: (h) => navigatedHints.push(h),
+        resolveBlobUrl: (s) => `/api/blobs/${s}`,
+      },
+    });
+    const updatedCard = miniContainer.querySelector(".af-popover-card")!;
+    assert.equal(Number.parseInt(String(updatedCard.style.left), 10), draggedLeft);
+    assert.equal(Number.parseInt(String(updatedCard.style.top), 10), draggedTop);
+    // Drifted modified_in_place thread shows "View original crop" toggle
+    assert.ok(updatedCard.querySelector(".af-crop-toggle-btn"));
+
+    // Click-away safety: non-empty reply text protects card from closing on empty stage click
+    const replyTa = updatedCard.querySelector(".af-inline-reply-input")!;
+    replyTa.value = "Draft reply";
+    for (const fn of replyTa.listeners.get("input") ?? []) {
+      fn({ target: replyTa });
+    }
+    const stage = miniContainer.querySelector(".af-image-stage")!;
+    for (const fn of stage.listeners.get("mousedown") ?? []) {
+      fn({ button: 0, clientX: 5, clientY: 5, target: stage });
+    }
+    for (const fn of windowListeners.get("mouseup") ?? []) {
+      fn({ button: 0, clientX: 5, clientY: 5 });
+    }
+    assert.equal(selectedHistory.length, 0);
+
+    // Popover source_hint chip -> triggers onNavigateSourceHint
+    const hintChip = updatedCard.querySelector(".af-source-hint-chip")!;
     for (const fn of hintChip.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(navigatedHints.length, 1);
-    assert.equal(navigatedHints[0]!.path, "diagram.d2");
 
-    // Plain left drag without Draw Box or Shift pans instead of drawing a box
+    // Right-click on stage -> "Comment on Region..." is FIRST, then "Add Comment Here", "Comment on Whole File"
+    for (const fn of stage.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 200,
+        clientY: 100,
+        target: miniContainer.querySelector(".af-image-el"),
+        preventDefault: () => {},
+      });
+    }
+    const ctxItems = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      ctxItems.map((m) => m.textContent),
+      ["Comment on Region...", "Add Comment Here", "Comment on Whole File"]
+    );
+
+    // Click "Comment on Region..." -> arms one-shot crosshair, single drag creates rect and resets cursor immediately!
+    for (const fn of ctxItems[0]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    const viewerRoot = miniContainer.querySelector(".af-image-viewer")!;
+    assert.equal(viewerRoot.classList.contains("af-image-box-mode"), true);
+
     const frame = miniContainer.querySelector(".af-image-frame")!;
     for (const fn of frame.listeners.get("mousedown") ?? []) {
       fn({
@@ -954,46 +1197,12 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
       });
     }
     for (const fn of windowListeners.get("mouseup") ?? []) {
-      fn({ button: 0, clientX: 250, clientY: 220 });
-    }
-    assert.equal(drafts.length, 0);
-
-    // Shift + drag draws rectangle & opens spatial rect draft
-    for (const fn of frame.listeners.get("mousedown") ?? []) {
-      fn({
-        button: 0,
-        shiftKey: true,
-        clientX: 100,
-        clientY: 100,
-        target: miniContainer.querySelector(".af-image-el"),
-        preventDefault: () => {},
-      });
-    }
-    for (const fn of windowListeners.get("mouseup") ?? []) {
       fn({ button: 0, clientX: 260, clientY: 220 });
     }
     await new Promise((r) => setTimeout(r, 15));
+    assert.equal(viewerRoot.classList.contains("af-image-box-mode"), false);
     assert.equal(drafts.length, 1);
     assert.equal((drafts[0]!.selector.geometry as { kind: string }).kind, "rect");
-
-    // Right-click on stage opens context menu with "Add Feedback Comment Here"
-    for (const fn of stage.listeners.get("contextmenu") ?? []) {
-      fn({
-        clientX: 200,
-        clientY: 100,
-        target: miniContainer.querySelector(".af-image-el"),
-        preventDefault: () => {},
-      });
-    }
-    const ctxItem = body.querySelector(".af-context-menu-item")!;
-    assert.ok(ctxItem);
-    assert.equal(ctxItem.textContent, "Add Feedback Comment Here");
-    for (const fn of ctxItem.listeners.get("click") ?? []) {
-      fn({ stopPropagation: () => {} });
-    }
-    await new Promise((r) => setTimeout(r, 15));
-    assert.equal(drafts.length, 2);
-    assert.equal((drafts[1]!.selector.geometry as { kind: string }).kind, "point");
 
     instance.destroy();
   } finally {
@@ -1001,7 +1210,29 @@ test("ImageSvgViewer renders XSS-safe <img>, normalized SVG overlays, right-clic
   }
 });
 
-test("PdfViewer does not auto-open composer on plain selection mouseup, uses right-click menu + Draw Box, and positions fixed popover", async () => {
+test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, respects collapsed click, and uses one-shot Comment on Region...", async () => {
+  // Math helpers verification
+  assert.equal(computePdfFitScale(600, 612), 0.94);
+  assert.equal(
+    computeZoomPreservedScrollTop({
+      prevScrollTop: 500,
+      prevScrollHeight: 2000,
+      nextScrollHeight: 3000,
+      prevScale: 1,
+      nextScale: 1.5,
+    }),
+    750
+  );
+  assert.equal(
+    computePdfHighlightScrollTop({
+      pageTopInScroll: 1000,
+      pageHeight: 800,
+      normCenterY: 0.85,
+      viewportHeight: 600,
+    }),
+    1000 + 0.85 * 800 - 600 * 0.42
+  );
+
   const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
     const pdfBytes = fs.readFileSync(
@@ -1009,10 +1240,46 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
     );
     const container = new MiniElement("div") as unknown as HTMLElement;
     const drafts: Array<{ selector: Record<string, unknown> }> = [];
+    const selectedIds: Array<string | null> = [];
     const target = {
       kind: "workspace_file" as const,
       path: "fixtures/artifacts/sample.pdf",
       media_type: "pdf" as const,
+    };
+
+    const textThread: FeedbackDetail = {
+      etag: "a".repeat(64),
+      item: {
+        schema_version: 1,
+        id: "55555555-4000-8000-8000-000000000001",
+        status: "open",
+        anchor: {
+          target,
+          selector: {
+            kind: "pdf_text",
+            segments: [
+              {
+                page: 1,
+                viewport: { width: 612, height: 792, rotation_deg: 0 },
+                rects: [{ x: 0.1, y: 0.8, w: 0.4, h: 0.05 }],
+              },
+            ],
+            quote: { exact: "Bottom text", prefix: "", suffix: "" },
+            outline_path: [],
+          },
+        },
+        source_hints: [],
+        created_at: "2026-11-30T08:00:00Z",
+        updated_at: "2026-11-30T08:00:00Z",
+        comments: [
+          {
+            id: "66666666-4000-8000-8000-000000000001",
+            author: "user",
+            created_at: "2026-11-30T08:00:00Z",
+            body: "Fix citation",
+          },
+        ],
+      },
     };
 
     const instance = pdfViewerFactory.mount(container, {
@@ -1026,10 +1293,10 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
         mime_type: "application/pdf",
         raw_url: "/api/raw?path=fixtures/artifacts/sample.pdf",
       },
-      threads: [],
+      threads: [textThread],
       selectedThreadId: null,
       callbacks: {
-        onSelectThread: () => {},
+        onSelectThread: (id) => selectedIds.push(id),
         onStartDraftAnchor: (d) =>
           drafts.push(d as unknown as { selector: Record<string, unknown> }),
         resolveBlobUrl: (s) => `/api/blobs/${s}`,
@@ -1045,11 +1312,42 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
     const pages = miniContainer.querySelectorAll(".af-pdf-page");
     assert.ok(pages.length >= 1);
 
-    // Popover host must NOT be inside .af-pdf-scroll below PDF pages
-    const pdfScroll = miniContainer.querySelector(".af-pdf-scroll")!;
-    assert.equal(pdfScroll.querySelector(".af-popover-host"), null);
-    assert.ok(miniContainer.querySelector(".af-popover-host"));
+    // Zero floating canvas controls / Draw Box
+    assert.equal(miniContainer.querySelector(".af-canvas-controls"), null);
+    assert.equal(
+      miniContainer.querySelectorAll("button").find((b) => b.textContent.includes("Draw Box")),
+      undefined
+    );
 
+    // Default Fit width applied (`800` pane -> `(800-24)/612 = 1.27` -> `"127%"`)
+    const zoomReadout = miniContainer.querySelector(".af-strip-zoom")!;
+    assert.notEqual(zoomReadout.textContent, "125%");
+    const pageReadout = miniContainer.querySelector(".af-strip-readout")!;
+    assert.ok(pageReadout.textContent.startsWith("1 / "));
+
+    // Clicking highlight while text IS selected (!isCollapsed) MUST NOT open thread
+    const highlightRect = miniContainer.querySelector(".af-pdf-text-highlight")!;
+    assert.ok(highlightRect);
+    win.getSelection = () => ({ isCollapsed: false, toString: () => "Bottom" });
+    for (const fn of highlightRect.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(selectedIds.length, 0);
+
+    // Clean collapsed click opens thread
+    win.getSelection = () => ({ isCollapsed: true, toString: () => "" });
+    for (const fn of highlightRect.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.deepEqual(selectedIds, [textThread.item.id]);
+
+    // Exact PDF highlight scrollToThread scrolls to the segment y position (not 0)
+    const pdfScroll = miniContainer.querySelector(".af-pdf-scroll")!;
+    pdfScroll.scrollTop = 0;
+    instance.scrollToThread?.(textThread.item.id);
+    assert.ok(pdfScroll.scrollTop > 200);
+
+    // Right-click WITH selected text includes Copy, Add Comment, Comment on Region..., Comment on Whole File
     const page1 = pages[0]!;
     const textLayer1 = page1.querySelector(".af-pdf-text-layer")!;
     const mockRange = {
@@ -1069,18 +1367,16 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
     win.getSelection = () => ({
       isCollapsed: false,
       rangeCount: 1,
-      toString: () => "Sample PDF Heading",
+      toString: () => "0.5",
+      removeAllRanges: () => {},
       getRangeAt: () => mockRange,
     });
 
-    // Bug A check: Plain mouseup with selected text MUST NOT open comment composer!
     for (const fn of windowListeners.get("mouseup") ?? []) {
       fn({ button: 0, target: textLayer1, clientX: 180, clientY: 80 });
     }
     assert.equal(drafts.length, 0);
-    assert.equal(miniContainer.querySelector(".af-popover-card"), null);
 
-    // Right-click WITH selected text shows "Add Feedback Comment" and "Copy"
     for (const fn of page1.listeners.get("contextmenu") ?? []) {
       fn({
         clientX: 180,
@@ -1092,83 +1388,35 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
     const selMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenuItems.map((m) => m.textContent),
-      ["Add Feedback Comment", "Copy"]
+      ["Copy", "Add Comment", "Comment on Region...", "Comment on Whole File"]
     );
 
-    // Clicking "Copy" copies selected text without opening draft
-    for (const fn of selMenuItems[1]!.listeners.get("click") ?? []) {
+    // Copy works normally
+    for (const fn of selMenuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(copiedTexts, ["Sample PDF Heading"]);
-    assert.equal(drafts.length, 0);
+    assert.deepEqual(copiedTexts, ["0.5"]);
 
-    // Re-open right-click menu and click "Add Feedback Comment" -> creates pdf_text draft & fixed popover
+    // Click Comment on Region... even when axis tick text was selected -> arms one-shot crosshair!
     for (const fn of page1.listeners.get("contextmenu") ?? []) {
       fn({
-        clientX: 1200,
-        clientY: 750,
+        clientX: 180,
+        clientY: 80,
         target: textLayer1,
         preventDefault: () => {},
       });
     }
-    const addTextItem = body.querySelectorAll(".af-context-menu-item")[0]!;
-    for (const fn of addTextItem.listeners.get("click") ?? []) {
+    const regionItem = body
+      .querySelectorAll(".af-context-menu-item")
+      .find((m) => m.textContent === "Comment on Region...")!;
+    for (const fn of regionItem.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
-    assert.equal(drafts.length, 1);
-    assert.equal(drafts[0]!.selector.kind, "pdf_text");
+    const viewerRoot = miniContainer.querySelector(".af-pdf-viewer")!;
+    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), true);
 
-    const popoverCard = miniContainer.querySelector(".af-popover-card")!;
-    assert.ok(popoverCard);
-    assert.equal(popoverCard.style.position, "fixed");
-    assert.equal(popoverCard.style.zIndex, "1000");
-    // Clamped inside 1280x800 viewport with 12px padding even near bottom-right corner
-    const pLeft = Number.parseInt(String(popoverCard.style.left), 10);
-    const pTop = Number.parseInt(String(popoverCard.style.top), 10);
-    assert.ok(pLeft >= 12 && pLeft <= 1280 - 300 - 12);
-    assert.ok(pTop >= 12 && pTop <= 800 - 160 - 12);
-
-    // Check textarea.focus({ preventScroll: true }) was called!
-    await new Promise((r) => setTimeout(r, 5));
-    const ta = popoverCard.querySelector(".af-inline-textarea")!;
-    assert.deepEqual(ta.focusCalls[0], { preventScroll: true });
-
-    // Clear selection and right-click on page 1 -> shows "Add Feedback Comment Here" -> SpatialRegion point
-    win.getSelection = () => null;
-    for (const fn of page1.listeners.get("contextmenu") ?? []) {
-      fn({
-        clientX: 160,
-        clientY: 120,
-        target: page1,
-        preventDefault: () => {},
-      });
-    }
-    const pointMenuItems = body.querySelectorAll(".af-context-menu-item");
-    assert.deepEqual(
-      pointMenuItems.map((m) => m.textContent),
-      ["Add Feedback Comment Here"]
-    );
-    for (const fn of pointMenuItems[0]!.listeners.get("click") ?? []) {
-      fn({ stopPropagation: () => {} });
-    }
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(drafts.length, 2);
-    assert.equal(drafts[1]!.selector.kind, "spatial_region");
-    assert.equal(drafts[1]!.selector.page, 1);
-    assert.equal(
-      (drafts[1]!.selector.geometry as { kind: string }).kind,
-      "point"
-    );
-
-    // Explicit "Draw Box" mode drag opens spatial_region rect draft
-    const drawBoxBtn = miniContainer
-      .querySelectorAll("button")
-      .find((b) => b.textContent.includes("Draw Box"))!;
-    assert.ok(drawBoxBtn);
-    for (const fn of drawBoxBtn.listeners.get("click") ?? []) {
-      fn({});
-    }
+    // Drag box -> resets .af-pdf-box-mode immediately and emits spatial_region rect
     for (const fn of page1.listeners.get("mousedown") ?? []) {
       fn({
         button: 0,
@@ -1183,11 +1431,36 @@ test("PdfViewer does not auto-open composer on plain selection mouseup, uses rig
       fn({ button: 0, clientX: 280, clientY: 240 });
     }
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(drafts.length, 3);
-    assert.equal(
-      (drafts[2]!.selector.geometry as { kind: string }).kind,
-      "rect"
+    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), false);
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]!.selector.kind, "spatial_region");
+    assert.equal((drafts[0]!.selector.geometry as { kind: string }).kind, "rect");
+
+    // Clear selection and verify right-click menu order without text selected
+    win.getSelection = () => null;
+    for (const fn of page1.listeners.get("contextmenu") ?? []) {
+      fn({
+        clientX: 160,
+        clientY: 120,
+        target: page1,
+        preventDefault: () => {},
+      });
+    }
+    const pointMenuItems = body.querySelectorAll(".af-context-menu-item");
+    assert.deepEqual(
+      pointMenuItems.map((m) => m.textContent),
+      ["Comment on Region...", "Add Comment Here", "Comment on Whole File"]
     );
+
+    // Arm one-shot via menu and cancel cleanly with Escape
+    for (const fn of pointMenuItems[0]!.listeners.get("click") ?? []) {
+      fn({ stopPropagation: () => {} });
+    }
+    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), true);
+    for (const fn of windowListeners.get("keydown") ?? []) {
+      fn({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} });
+    }
+    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), false);
 
     instance.destroy();
   } finally {

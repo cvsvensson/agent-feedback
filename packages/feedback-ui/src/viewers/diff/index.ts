@@ -17,11 +17,12 @@ import type {
 } from "@agent-feedback/protocol";
 import { lineInSpan } from "../../core/selection.js";
 import { inferCodeLang, tokenizeCodeLine } from "../../core/tokenizer.js";
-import { createIcon } from "../../icons.js";
 import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
+  computeLocalReviewPosition,
+  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   highestPriorityStatus,
   renderCommentComposer,
@@ -319,7 +320,6 @@ function rowMatchesDiffSelector(
       Boolean(oldLines && lineInSpan(row.line.old_line, oldLines));
     return newMatch || oldMatch;
   }
-  // Hunk
   const newMatch =
     typeof row.line.new_line === "number" &&
     Boolean(newLines && lineInSpan(row.line.new_line, newLines));
@@ -408,17 +408,24 @@ export const diffViewerFactory: ViewerFactory = {
 
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
-    let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
+
+    const extInit = initialProps.callbacks as ExtendedViewerCallbacks;
+    const externalHeaderHost = extInit.headerControlsHost ?? null;
+    const standaloneTopStrip = externalHeaderHost
+      ? null
+      : el("div", { className: "af-top-strip af-viewer-top-strip" });
+    const headerControlsTarget = externalHeaderHost ?? standaloneTopStrip!;
 
     const root = el("div", { className: "af-viewer-shell af-diff-viewer" });
-    const subBar = el("div", { className: "af-viewer-subbar" });
     const scrollHost = el("div", { className: "af-diff-scroll" });
     const wholeSlot = el("div", { className: "af-whole-slot" });
     const tableHost = el("div", { className: "af-diff-table-host" });
 
     scrollHost.appendChild(wholeSlot);
     scrollHost.appendChild(tableHost);
-    root.appendChild(subBar);
+    if (standaloneTopStrip) {
+      root.appendChild(standaloneTopStrip);
+    }
     root.appendChild(scrollHost);
 
     clearChildren(container);
@@ -428,9 +435,11 @@ export const diffViewerFactory: ViewerFactory = {
     const splitRowEls = new Map<number, HTMLTableRowElement>();
     const inlineRows: HTMLTableRowElement[] = [];
 
-    function renderSubBar(): void {
+    function renderHeaderControls(): void {
       const info = getDiffContent(props);
-      clearChildren(subBar);
+      clearChildren(headerControlsTarget);
+      if (info.isBinary) return;
+
       const toggle = el(
         "div",
         { className: "af-segmented" },
@@ -453,34 +462,7 @@ export const diffViewerFactory: ViewerFactory = {
           "Split"
         )
       );
-
-      subBar.appendChild(
-        el(
-          "div",
-          { className: "af-viewer-subbar-left" },
-          el(
-            "span",
-            { className: "af-viewer-path af-mono" },
-            info.oldPath && info.oldPath !== info.path
-              ? `${info.oldPath} \u2192 ${info.path}`
-              : info.path
-          ),
-          el("span", { className: "af-lang-badge" }, info.changeKind.toUpperCase()),
-          !info.isBinary ? toggle : null,
-          !props.readonly
-            ? el(
-                "button",
-                {
-                  type: "button",
-                  className: "af-btn af-btn-ghost af-btn-xs",
-                  onClick: () => startWholeDiffDraft(),
-                },
-                createIcon("messageSquare", 12),
-                "File comment"
-              )
-            : null
-        )
-      );
+      headerControlsTarget.appendChild(toggle);
     }
 
     function setDiffView(next: "unified" | "split"): void {
@@ -495,7 +477,7 @@ export const diffViewerFactory: ViewerFactory = {
       );
       renderDiffTable();
       syncDecorations();
-      renderSubBar();
+      renderHeaderControls();
     }
 
     function openDraftForRowRange(
@@ -544,6 +526,31 @@ export const diffViewerFactory: ViewerFactory = {
       syncDecorations();
     }
 
+    function resolveReviewPos(threadId: ThreadId) {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      return (
+        ext.getThreadReviewPosition?.(threadId) ??
+        computeLocalReviewPosition(props.threads, threadId)
+      );
+    }
+
+    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      if (ext.onStepThread) {
+        void ext.onStepThread(direction, threadId);
+        return;
+      }
+      if (props.threads.length === 0) return;
+      const idx = props.threads.findIndex((t) => t.item.id === threadId);
+      const nextIdx =
+        idx >= 0
+          ? direction === "next"
+            ? (idx + 1) % props.threads.length
+            : (idx - 1 + props.threads.length) % props.threads.length
+          : 0;
+      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
+    }
+
     function renderDiffTable(): void {
       const info = getDiffContent(props);
       const lang = inferCodeLang(info.path);
@@ -568,7 +575,7 @@ export const diffViewerFactory: ViewerFactory = {
                     ? el(
                         "div",
                         { className: "af-diff-binary-pane" },
-                        el("span", { className: "af-lang-badge" }, "BEFORE"),
+                        el("span", { className: "af-diff-binary-badge" }, "BEFORE"),
                         el("img", { src: info.oldRawUrl, alt: "Old binary version" })
                       )
                     : null,
@@ -576,7 +583,7 @@ export const diffViewerFactory: ViewerFactory = {
                     ? el(
                         "div",
                         { className: "af-diff-binary-pane" },
-                        el("span", { className: "af-lang-badge" }, "AFTER"),
+                        el("span", { className: "af-diff-binary-badge" }, "AFTER"),
                         el("img", { src: info.newRawUrl, alt: "New binary version" })
                       )
                     : null
@@ -631,25 +638,6 @@ export const diffViewerFactory: ViewerFactory = {
                   ? "\\"
                   : " ";
 
-          const plusBtn = el(
-            "button",
-            {
-              type: "button",
-              className: "af-gutter-plus",
-              title: "Add comment on diff line (Shift+click for range)",
-              onClick: (e: MouseEvent) => {
-                e.stopPropagation();
-                if (e.shiftKey && anchorRowIdx !== null) {
-                  openDraftForRowRange(anchorRowIdx, row.rowIdx);
-                } else {
-                  anchorRowIdx = row.rowIdx;
-                  openDraftForRowRange(row.rowIdx, row.rowIdx);
-                }
-              },
-            },
-            createIcon("plus", 12)
-          );
-
           const tr = el(
             "tr",
             {
@@ -670,14 +658,18 @@ export const diffViewerFactory: ViewerFactory = {
                       : row.rowIdx;
                   openContextMenu(e.clientX, e.clientY, [
                     {
-                      label: "Add Feedback Comment",
-                      onSelect: () => openDraftForRowRange(start, end),
-                    },
-                    {
                       label: "Copy",
                       onSelect: () => {
                         void copyTextToClipboard(textSel.rawSelected);
                       },
+                    },
+                    {
+                      label: "Add Comment",
+                      onSelect: () => openDraftForRowRange(start, end),
+                    },
+                    {
+                      label: "Comment on Whole File",
+                      onSelect: () => startWholeDiffDraft(),
                     },
                   ]);
                   return;
@@ -697,8 +689,12 @@ export const diffViewerFactory: ViewerFactory = {
                     : row.rowIdx;
                 openContextMenu(e.clientX, e.clientY, [
                   {
-                    label: "Add Feedback Comment Here",
+                    label: "Add Comment Here",
                     onSelect: () => openDraftForRowRange(start, end),
+                  },
+                  {
+                    label: "Comment on Whole File",
+                    onSelect: () => startWholeDiffDraft(),
                   },
                 ]);
               },
@@ -707,9 +703,9 @@ export const diffViewerFactory: ViewerFactory = {
               "td",
               {
                 className: "af-diff-gutter",
+                title: "Click or drag to comment",
                 onMouseDown: (e: MouseEvent) => {
                   if (e.button !== 0 || props.readonly) return;
-                  if ((e.target as HTMLElement).closest(".af-gutter-plus")) return;
                   e.preventDefault();
                   if (e.shiftKey && anchorRowIdx !== null) {
                     openDraftForRowRange(anchorRowIdx, row.rowIdx);
@@ -730,7 +726,6 @@ export const diffViewerFactory: ViewerFactory = {
                   syncSelectionClasses();
                 },
               },
-              plusBtn,
               el("span", { className: "af-gutter-dot" })
             ),
             el(
@@ -802,22 +797,17 @@ export const diffViewerFactory: ViewerFactory = {
               ),
               el(
                 "td",
-                { className: `af-diff-gutter ${kindClass}` },
-                !props.readonly
-                  ? el(
-                      "button",
-                      {
-                        type: "button",
-                        className: "af-gutter-plus",
-                        title: `Comment on ${side} line ${lineNum ?? ""}`,
-                        onClick: (e: MouseEvent) => {
-                          e.stopPropagation();
-                          openDraftForRowRange(sideRow.rowIdx, sideRow.rowIdx, side);
-                        },
-                      },
-                      createIcon("plus", 12)
-                    )
-                  : null,
+                {
+                  className: `af-diff-gutter ${kindClass}`,
+                  title: !props.readonly
+                    ? `Click to comment on ${side} line ${lineNum ?? ""}`
+                    : undefined,
+                  onClick: (e: MouseEvent) => {
+                    if (props.readonly) return;
+                    e.stopPropagation();
+                    openDraftForRowRange(sideRow.rowIdx, sideRow.rowIdx, side);
+                  },
+                },
                 el("span", { className: "af-gutter-dot" })
               ),
               el(
@@ -840,23 +830,31 @@ export const diffViewerFactory: ViewerFactory = {
                           : sideRow.rowIdx;
                       openContextMenu(e.clientX, e.clientY, [
                         {
-                          label: "Add Feedback Comment",
-                          onSelect: () => openDraftForRowRange(start, end, side),
-                        },
-                        {
                           label: "Copy",
                           onSelect: () => {
                             void copyTextToClipboard(textSel.rawSelected);
                           },
+                        },
+                        {
+                          label: "Add Comment",
+                          onSelect: () => openDraftForRowRange(start, end, side),
+                        },
+                        {
+                          label: "Comment on Whole File",
+                          onSelect: () => startWholeDiffDraft(),
                         },
                       ]);
                       return;
                     }
                     openContextMenu(e.clientX, e.clientY, [
                       {
-                        label: "Add Feedback Comment Here",
+                        label: "Add Comment Here",
                         onSelect: () =>
                           openDraftForRowRange(sideRow.rowIdx, sideRow.rowIdx, side),
+                      },
+                      {
+                        label: "Comment on Whole File",
+                        onSelect: () => startWholeDiffDraft(),
                       },
                     ]);
                   },
@@ -963,6 +961,7 @@ export const diffViewerFactory: ViewerFactory = {
               expanded: isSelected || expandedThreadIds.has(detail.item.id),
               selected: isSelected,
               readonly: props.readonly,
+              reviewPosition: resolveReviewPos(detail.item.id),
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
               onToggleExpand: (id) => {
@@ -970,6 +969,7 @@ export const diffViewerFactory: ViewerFactory = {
                 else expandedThreadIds.add(id);
                 syncDecorations();
               },
+              onStepThread: stepThread,
               callbacks: props.callbacks,
             })
           );
@@ -983,6 +983,7 @@ export const diffViewerFactory: ViewerFactory = {
               onBodyChange: (b) => {
                 draftBody = b;
               },
+              onSubmitted: clearDraft,
               onCancel: clearDraft,
               callbacks: props.callbacks,
             })
@@ -1105,6 +1106,7 @@ export const diffViewerFactory: ViewerFactory = {
             expanded: isSelected || expandedThreadIds.has(detail.item.id),
             selected: isSelected,
             readonly: props.readonly,
+            reviewPosition: resolveReviewPos(detail.item.id),
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             onToggleExpand: (id) => {
@@ -1112,6 +1114,7 @@ export const diffViewerFactory: ViewerFactory = {
               else expandedThreadIds.add(id);
               syncDecorations();
             },
+            onStepThread: stepThread,
             callbacks: props.callbacks,
           })
         );
@@ -1125,6 +1128,7 @@ export const diffViewerFactory: ViewerFactory = {
             onBodyChange: (b) => {
               draftBody = b;
             },
+            onSubmitted: clearDraft,
             onCancel: clearDraft,
             callbacks: props.callbacks,
           })
@@ -1146,10 +1150,7 @@ export const diffViewerFactory: ViewerFactory = {
     }
 
     const onComposerSubmit = () => {
-      activeDraft = null;
-      activeDraftRowIdx = null;
-      draftBody = "";
-      selectedRange = null;
+      clearDraft();
     };
     root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
@@ -1163,26 +1164,13 @@ export const diffViewerFactory: ViewerFactory = {
     if (initialProps.selectedThreadId) {
       expandedThreadIds.add(initialProps.selectedThreadId);
     }
-    renderSubBar();
+    renderHeaderControls();
     renderDiffTable();
     syncDecorations();
 
     return {
       update(nextProps: ViewerProps): void {
-        const prevThreadCount = props.threads.length;
         props = nextProps;
-        if (
-          activeDraft &&
-          nextProps.selectedThreadId &&
-          nextProps.selectedThreadId !== lastSelectedThreadId &&
-          nextProps.threads.length > prevThreadCount
-        ) {
-          activeDraft = null;
-          activeDraftRowIdx = null;
-          draftBody = "";
-          selectedRange = null;
-        }
-        lastSelectedThreadId = nextProps.selectedThreadId;
         if (nextProps.selectedThreadId) {
           expandedThreadIds.add(nextProps.selectedThreadId);
         }
@@ -1192,7 +1180,7 @@ export const diffViewerFactory: ViewerFactory = {
           renderedSig = nextSig;
           renderDiffTable();
         }
-        renderSubBar();
+        renderHeaderControls();
         syncDecorations();
       },
 
@@ -1213,6 +1201,9 @@ export const diffViewerFactory: ViewerFactory = {
         }
         root.removeEventListener("af-submit-draft", onComposerSubmit);
         root.removeEventListener("af-clear-inline-draft", clearDraft);
+        if (externalHeaderHost) {
+          clearChildren(externalHeaderHost);
+        }
         clearChildren(container);
       },
     };

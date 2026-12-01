@@ -18,11 +18,12 @@ import {
   lineRangeFromDrag,
 } from "../../core/selection.js";
 import { inferCodeLang, tokenizeCodeLines } from "../../core/tokenizer.js";
-import { createIcon } from "../../icons.js";
 import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
 import {
+  computeLocalReviewPosition,
+  type ExtendedViewerCallbacks,
   getEffectiveSelector,
   highestPriorityStatus,
   renderCommentComposer,
@@ -165,10 +166,8 @@ export const codeViewerFactory: ViewerFactory = {
 
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
-    let lastSelectedThreadId: ThreadId | null = initialProps.selectedThreadId;
 
     const root = el("div", { className: "af-viewer-shell af-code-viewer" });
-    const subBar = el("div", { className: "af-viewer-subbar" });
     const scrollHost = el("div", { className: "af-code-scroll" });
     const wholeSlot = el("div", { className: "af-whole-slot" });
     const table = el("table", { className: "af-code-table" });
@@ -176,7 +175,6 @@ export const codeViewerFactory: ViewerFactory = {
     table.appendChild(tbody);
     scrollHost.appendChild(wholeSlot);
     scrollHost.appendChild(table);
-    root.appendChild(subBar);
     root.appendChild(scrollHost);
 
     clearChildren(container);
@@ -184,33 +182,6 @@ export const codeViewerFactory: ViewerFactory = {
 
     const lineRows = new Map<number, HTMLTableRowElement>();
     const inlineRows: HTMLTableRowElement[] = [];
-
-    function renderSubBar(): void {
-      const info = getTextContentValue(props);
-      const lang = inferCodeLang(info.path);
-      clearChildren(subBar);
-      subBar.appendChild(
-        el(
-          "div",
-          { className: "af-viewer-subbar-left" },
-          el("span", { className: "af-viewer-path af-mono" }, info.path),
-          el("span", { className: "af-lang-badge" }, lang.toUpperCase()),
-          el("span", { className: "af-line-count-pill" }, `${lines.length} lines`),
-          !props.readonly
-            ? el(
-                "button",
-                {
-                  type: "button",
-                  className: "af-btn af-btn-ghost af-btn-xs",
-                  onClick: () => startWholeFileDraft(),
-                },
-                createIcon("messageSquare", 12),
-                "File comment"
-              )
-            : null
-        )
-      );
-    }
 
     function buildDraftForSpan(span: LineSpan): DraftAnchorInput {
       const info = getTextContentValue(props);
@@ -252,7 +223,33 @@ export const codeViewerFactory: ViewerFactory = {
       activeDraft = null;
       activeDraftEndLine = null;
       draftBody = "";
+      selectedSpan = null;
       syncDecorationsAndInlineRows();
+    }
+
+    function resolveReviewPos(threadId: ThreadId) {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      return (
+        ext.getThreadReviewPosition?.(threadId) ??
+        computeLocalReviewPosition(props.threads, threadId)
+      );
+    }
+
+    function stepThread(direction: "prev" | "next", threadId: ThreadId): void {
+      const ext = props.callbacks as ExtendedViewerCallbacks;
+      if (ext.onStepThread) {
+        void ext.onStepThread(direction, threadId);
+        return;
+      }
+      if (props.threads.length === 0) return;
+      const idx = props.threads.findIndex((t) => t.item.id === threadId);
+      const nextIdx =
+        idx >= 0
+          ? direction === "next"
+            ? (idx + 1) % props.threads.length
+            : (idx - 1 + props.threads.length) % props.threads.length
+          : 0;
+      props.callbacks.onSelectThread(props.threads[nextIdx]!.item.id);
     }
 
     function renderCodeRows(): void {
@@ -269,23 +266,6 @@ export const codeViewerFactory: ViewerFactory = {
         const lineNum = i + 1;
         const tokens = tokenized[i] ?? [];
 
-        const plusBtn = el(
-          "button",
-          {
-            type: "button",
-            className: "af-gutter-plus",
-            title: `Add comment on line ${lineNum} (Shift+click for range)`,
-            "aria-label": `Add comment on line ${lineNum}`,
-            onClick: (e: MouseEvent) => {
-              e.stopPropagation();
-              const sel = extendLineSelection(anchorLine, lineNum, e.shiftKey);
-              anchorLine = sel.anchorLine;
-              openDraftForSpan(sel.span);
-            },
-          },
-          createIcon("plus", 12)
-        );
-
         const dotEl = el("span", { className: "af-gutter-dot" });
         const numSpan = el("span", { className: "af-line-num" }, String(lineNum));
 
@@ -293,9 +273,9 @@ export const codeViewerFactory: ViewerFactory = {
           "td",
           {
             className: "af-code-gutter",
+            title: `Line ${lineNum} (click or drag to comment)`,
             onMouseDown: (e: MouseEvent) => {
               if (e.button !== 0 || props.readonly) return;
-              if ((e.target as HTMLElement).closest(".af-gutter-plus")) return;
               e.preventDefault();
               if (e.shiftKey && anchorLine !== null) {
                 const sel = extendLineSelection(anchorLine, lineNum, true);
@@ -315,7 +295,6 @@ export const codeViewerFactory: ViewerFactory = {
               syncSelectionClasses();
             },
           },
-          plusBtn,
           dotEl,
           numSpan
         );
@@ -361,17 +340,21 @@ export const codeViewerFactory: ViewerFactory = {
                   textSel ?? { start_line: lineNum, end_line: lineNum };
                 openContextMenu(e.clientX, e.clientY, [
                   {
-                    label: "Add Feedback Comment",
+                    label: "Copy",
+                    onSelect: () => {
+                      void copyTextToClipboard(rawSelected);
+                    },
+                  },
+                  {
+                    label: "Add Comment",
                     onSelect: () => {
                       anchorLine = span.start_line;
                       openDraftForSpan(span);
                     },
                   },
                   {
-                    label: "Copy",
-                    onSelect: () => {
-                      void copyTextToClipboard(rawSelected);
-                    },
+                    label: "Comment on Whole File",
+                    onSelect: () => startWholeFileDraft(),
                   },
                 ]);
                 return;
@@ -383,11 +366,15 @@ export const codeViewerFactory: ViewerFactory = {
                   : { start_line: lineNum, end_line: lineNum };
               openContextMenu(e.clientX, e.clientY, [
                 {
-                  label: "Add Feedback Comment Here",
+                  label: "Add Comment Here",
                   onSelect: () => {
                     anchorLine = span.start_line;
                     openDraftForSpan(span);
                   },
+                },
+                {
+                  label: "Comment on Whole File",
+                  onSelect: () => startWholeFileDraft(),
                 },
               ]);
             },
@@ -476,6 +463,7 @@ export const codeViewerFactory: ViewerFactory = {
               expanded,
               selected: isSelected,
               readonly: props.readonly,
+              reviewPosition: resolveReviewPos(detail.item.id),
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (text) =>
                 replyDrafts.set(detail.item.id, text),
@@ -484,6 +472,7 @@ export const codeViewerFactory: ViewerFactory = {
                 else expandedThreadIds.add(id);
                 syncDecorationsAndInlineRows();
               },
+              onStepThread: stepThread,
               callbacks: props.callbacks,
             })
           );
@@ -497,6 +486,7 @@ export const codeViewerFactory: ViewerFactory = {
               onBodyChange: (b) => {
                 draftBody = b;
               },
+              onSubmitted: clearDraft,
               onCancel: clearDraft,
               callbacks: props.callbacks,
             })
@@ -545,6 +535,7 @@ export const codeViewerFactory: ViewerFactory = {
                 expanded,
                 selected: isSelected,
                 readonly: props.readonly,
+                reviewPosition: resolveReviewPos(detail.item.id),
                 initialReplyText: replyDrafts.get(detail.item.id) ?? "",
                 onReplyTextChange: (text) =>
                   replyDrafts.set(detail.item.id, text),
@@ -553,6 +544,7 @@ export const codeViewerFactory: ViewerFactory = {
                   else expandedThreadIds.add(id);
                   syncDecorationsAndInlineRows();
                 },
+                onStepThread: stepThread,
                 callbacks: props.callbacks,
               })
             );
@@ -571,6 +563,7 @@ export const codeViewerFactory: ViewerFactory = {
                 onBodyChange: (b) => {
                   draftBody = b;
                 },
+                onSubmitted: clearDraft,
                 onCancel: clearDraft,
                 callbacks: props.callbacks,
               })
@@ -616,16 +609,12 @@ export const codeViewerFactory: ViewerFactory = {
     }
 
     const onComposerSubmit = () => {
-      activeDraft = null;
-      activeDraftEndLine = null;
-      draftBody = "";
-      selectedSpan = null;
+      clearDraft();
     };
     root.addEventListener("af-submit-draft", onComposerSubmit);
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
     renderCodeRows();
-    renderSubBar();
     if (initialProps.selectedThreadId) {
       expandedThreadIds.add(initialProps.selectedThreadId);
     }
@@ -635,21 +624,8 @@ export const codeViewerFactory: ViewerFactory = {
       update(nextProps: ViewerProps): void {
         const prevInfo = getTextContentValue(props);
         const nextInfo = getTextContentValue(nextProps);
-        const prevThreadCount = props.threads.length;
         props = nextProps;
 
-        if (
-          activeDraft &&
-          nextProps.selectedThreadId &&
-          nextProps.selectedThreadId !== lastSelectedThreadId &&
-          nextProps.threads.length > prevThreadCount
-        ) {
-          activeDraft = null;
-          activeDraftEndLine = null;
-          draftBody = "";
-          selectedSpan = null;
-        }
-        lastSelectedThreadId = nextProps.selectedThreadId;
         if (nextProps.selectedThreadId) {
           expandedThreadIds.add(nextProps.selectedThreadId);
         }
@@ -672,7 +648,6 @@ export const codeViewerFactory: ViewerFactory = {
           }
           renderCodeRows();
         }
-        renderSubBar();
         syncDecorationsAndInlineRows();
         if (nextInfo.path === prevInfo.path) {
           scrollHost.scrollTop = prevTop;

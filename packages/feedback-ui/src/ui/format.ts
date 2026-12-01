@@ -51,6 +51,12 @@ export function driftSlug(
   return drift.kind;
 }
 
+export function formatExactTimestamp(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  return new Date(ts).toLocaleString();
+}
+
 export function formatRelativeTime(iso: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
@@ -74,15 +80,6 @@ export function renderAuthorBadge(author: AuthorKind): HTMLElement {
     },
     createIcon(isAgent ? "bot" : "user", 11),
     el("span", {}, authorLabel(author))
-  );
-}
-
-export function renderStatusPill(status: FeedbackStatus): HTMLElement {
-  return el(
-    "span",
-    { className: `af-status-pill af-status-${statusSlug(status)}` },
-    el("span", { className: "af-status-dot" }),
-    statusLabel(status)
   );
 }
 
@@ -112,20 +109,28 @@ export function renderSourceHintChip(
   );
 }
 
+/**
+ * Renders a flat, unnested message row separated by 1px hairlines.
+ * Exact timestamps appear on hover tooltip rather than inline clutter.
+ */
 export function renderCommentEntry(msg: CommentMessage): HTMLElement {
+  const isAgent = msg.author === "agent";
+  const exactTime = formatExactTimestamp(msg.created_at);
   return el(
     "div",
-    { className: `af-comment-entry af-comment-${msg.author}` },
+    {
+      className: `af-comment-entry af-comment-${msg.author}`,
+      title: exactTime,
+    },
     el(
-      "div",
-      { className: "af-comment-header" },
-      renderAuthorBadge(msg.author),
-      el(
-        "span",
-        { className: "af-comment-time", title: msg.created_at },
-        formatRelativeTime(msg.created_at)
-      )
+      "span",
+      {
+        className: `af-comment-author ${isAgent ? "af-author-agent" : "af-author-user"}`,
+        title: exactTime,
+      },
+      `${authorLabel(msg.author)}:`
     ),
-    el("div", { className: "af-comment-body" }, msg.body)
+    " ",
+    el("span", { className: "af-comment-body" }, msg.body)
   );
 }

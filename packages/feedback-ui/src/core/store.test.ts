@@ -58,7 +58,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     "fixtures/artifacts/sample.rs"
   );
 
-  // 1. User creates comment -> status is "open"
+  // 1. User creates comment -> status is "open" and composer closes cleanly (selectedThreadId === null)
   const t1 = await store.createThread(
     {
       target: store.getSnapshot().target!,
@@ -71,6 +71,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     "Verify clamp lower bound handling."
   );
   assert.ok(t1);
+  assert.equal(store.getSnapshot().selectedThreadId, null);
   assert.equal(t1.item.status, "open");
   assert.equal(t1.item.comments.length, 1);
   assert.equal(t1.item.comments[0]!.author, "user");
@@ -88,6 +89,15 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(resolved.item.comments.length, 2);
   assert.equal(resolved.item.comments[1]!.author, "agent");
   assert.deepEqual(store.getDocumentCounts(), { open: 0, resolved: 1, total: 1 });
+  assert.equal(store.getVisibleTargetThreads().length, 0);
+
+  // Jumping to a single resolved thread temporarily reveals ONLY that resolved thread without flipping showResolved=true
+  await store.selectThread(t1.item.id);
+  assert.equal(store.getSnapshot().showResolved, false);
+  assert.equal(store.getSnapshot().revealedResolvedThreadId, t1.item.id);
+  assert.equal(store.getVisibleTargetThreads().length, 1);
+  await store.selectThread(null);
+  assert.equal(store.getSnapshot().showResolved, false);
   assert.equal(store.getVisibleTargetThreads().length, 0);
 
   // Toggling showResolved reveals the resolved thread
@@ -123,6 +133,9 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.ok(
     effects.some((e) => e.kind === "scroll_to_thread" && e.threadId === t2.item.id)
   );
+  const steppedBack = await store.stepThreadLocal("prev", t2.item.id);
+  assert.equal(steppedBack?.item.id, t1.item.id);
+  assert.deepEqual(store.getReviewPosition(t1.item.id), { index: 1, total: 2 });
 
   // 5. Live artifact.changed preserves active in-progress draft
   store.setDraftAnchor({

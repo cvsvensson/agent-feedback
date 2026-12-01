@@ -206,22 +206,44 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
     "feedback.get",
   ]);
 
-  // 4. Host event & selectThread notifications
+  // 4. Host event, selectThread & reviewState notifications
   const events: HostEvent[] = [];
   const selectedIds: Array<string | null> = [];
+  const reviewStates: Array<{ threadId?: string | null; index: number; total: number }> = [];
   transport.subscribe((ev) => events.push(ev));
   transport.onSelectThreadRequest((tid) => selectedIds.push(tid));
+  transport.onReviewState((st) => reviewStates.push(st));
 
   dispatchFromHost({
     type: "host.event",
     event: { event: "store.updated", thread_id: "t-1", action: "created" },
   });
-  dispatchFromHost({ type: "webview.selectThread", threadId: "t-1" });
+  dispatchFromHost({
+    type: "webview.selectThread",
+    threadId: "t-1",
+    reviewIndex: 2,
+    reviewTotal: 4,
+  });
+  dispatchFromHost({
+    type: "webview.reviewState",
+    threadId: "t-1",
+    index: 3,
+    total: 5,
+  });
 
   assert.equal(events.length, 1);
   assert.deepEqual(selectedIds, ["t-1"]);
+  assert.deepEqual(reviewStates, [
+    { threadId: "t-1", index: 2, total: 4 },
+    { threadId: "t-1", index: 3, total: 5 },
+  ]);
+  assert.deepEqual(transport.getLatestReviewState(), {
+    threadId: "t-1",
+    index: 3,
+    total: 5,
+  });
 
-  // 5. openSourceHint posts editor.openSourceHint
+  // 5. Outgoing bridge messages: openSourceHint, copyThreadPrompt, stepThread
   const hint: SourceHint = {
     path: "sample.tex",
     lines: { start_line: 14, end_line: 14 },
@@ -232,6 +254,19 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
   assert.deepEqual(posted[posted.length - 1], {
     type: "editor.openSourceHint",
     hint,
+  });
+
+  transport.copyThreadPrompt("t-1");
+  assert.deepEqual(posted[posted.length - 1], {
+    type: "clipboard.copyThreadPrompt",
+    threadId: "t-1",
+  });
+
+  transport.stepThread("next", "t-1");
+  assert.deepEqual(posted[posted.length - 1], {
+    type: "review.stepThread",
+    direction: "next",
+    currentThreadId: "t-1",
   });
 
   // Base64 roundtrip on > 16KB buffer (verifies chunked encoding without stack overflow)

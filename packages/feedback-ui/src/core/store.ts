@@ -73,15 +73,24 @@ export interface DocumentUiEffect {
   line?: number;
 }
 
+export interface ReviewPositionState {
+  threadId?: ThreadId | null;
+  index: number;
+  total: number;
+}
+
 export interface DocumentViewerState {
   workspaceName: string;
+  workspaceRoot?: string;
   files: WorkspaceFileEntry[];
   diffs: GitDiffFileSummary[];
   target: ArtifactTarget | null;
   content: ArtifactContent | null;
   threadsById: Map<ThreadId, FeedbackDetail>;
   showResolved: boolean;
+  revealedResolvedThreadId: ThreadId | null;
   selectedThreadId: ThreadId | null;
+  reviewState: ReviewPositionState | null;
   draftAnchor: DraftAnchorInput | null;
   draftBody: string;
   viewerModeByPath: Record<string, string>;
@@ -245,13 +254,16 @@ export class DocumentViewerStore {
     this.transport = transport;
     this.state = {
       workspaceName: options?.workspaceName ?? "Workspace",
+      workspaceRoot: undefined,
       files: [],
       diffs: [],
       target: null,
       content: null,
       threadsById: new Map(),
       showResolved: options?.showResolved ?? false,
+      revealedResolvedThreadId: null,
       selectedThreadId: null,
+      reviewState: null,
       draftAnchor: null,
       draftBody: "",
       viewerModeByPath: {},
@@ -327,8 +339,13 @@ export class DocumentViewerStore {
     }
     this.setState({
       showResolved: show,
+      revealedResolvedThreadId: null,
       selectedThreadId: nextSelected,
     });
+  }
+
+  setReviewState(reviewState: ReviewPositionState | null): void {
+    this.setState({ reviewState });
   }
 
   toggleShowResolved(): boolean {
@@ -391,7 +408,12 @@ export class DocumentViewerStore {
     if (this.state.showResolved) {
       return all;
     }
-    return all.filter((d) => d.item.status === "open");
+    const revealedId = this.state.revealedResolvedThreadId;
+    return all.filter(
+      (d) =>
+        d.item.status === "open" ||
+        (revealedId !== null && d.item.id === revealedId)
+    );
   }
 
   getDocumentCounts(): StatusCounts {
@@ -425,6 +447,8 @@ export class DocumentViewerStore {
       this.setState({
         workspaceName:
           options.serverInfo.workspace_name ?? this.state.workspaceName,
+        workspaceRoot:
+          options.serverInfo.workspace_root ?? this.state.workspaceRoot,
         capabilities:
           options.serverInfo.capabilities ?? this.state.capabilities,
       });
@@ -540,10 +564,15 @@ export class DocumentViewerStore {
     if (selectedId && !nextMap.has(selectedId)) {
       selectedId = null;
     }
+    let revealedId = this.state.revealedResolvedThreadId;
+    if (revealedId && !nextMap.has(revealedId)) {
+      revealedId = null;
+    }
 
     this.setState({
       threadsById: nextMap,
       selectedThreadId: selectedId,
+      revealedResolvedThreadId: revealedId,
     });
   }
 
@@ -593,6 +622,7 @@ export class DocumentViewerStore {
       loading: !isSame,
       error: null,
       selectedThreadId: isSame ? this.state.selectedThreadId : null,
+      revealedResolvedThreadId: isSame ? this.state.revealedResolvedThreadId : null,
       draftAnchor: isSame ? this.state.draftAnchor : null,
       draftBody: isSame ? this.state.draftBody : "",
     });
@@ -633,7 +663,10 @@ export class DocumentViewerStore {
     options?: { scroll?: boolean }
   ): Promise<FeedbackDetail | null> {
     if (!threadId) {
-      this.setState({ selectedThreadId: null });
+      this.setState({
+        selectedThreadId: null,
+        revealedResolvedThreadId: null,
+      });
       return null;
     }
 
@@ -651,12 +684,14 @@ export class DocumentViewerStore {
       const nextMap = new Map(this.state.threadsById);
       nextMap.set(detail.item.id, detail);
 
-      const showResolved =
-        detail.item.status === "resolved" ? true : this.state.showResolved;
+      const revealedResolvedThreadId =
+        detail.item.status === "resolved" && !this.state.showResolved
+          ? detail.item.id
+          : null;
 
       this.setState({
         threadsById: nextMap,
-        showResolved,
+        revealedResolvedThreadId,
       });
 
       if (options?.scroll ?? true) {
@@ -667,6 +702,42 @@ export class DocumentViewerStore {
       this.captureError(err);
       return null;
     }
+  }
+
+  getReviewPosition(threadId: ThreadId): { index: number; total: number } | null {
+    const hostState = this.state.reviewState;
+    if (
+      hostState &&
+      hostState.total > 0 &&
+      (!hostState.threadId || hostState.threadId === threadId)
+    ) {
+      return { index: hostState.index, total: hostState.total };
+    }
+    const visible = this.getVisibleTargetThreads();
+    const idx = visible.findIndex((d) => d.item.id === threadId);
+    if (idx < 0) return null;
+    return { index: idx + 1, total: visible.length };
+  }
+
+  async stepThreadLocal(
+    direction: "prev" | "next",
+    currentThreadId?: ThreadId | null
+  ): Promise<FeedbackDetail | null> {
+    const visible = this.getVisibleTargetThreads();
+    if (visible.length === 0) return null;
+
+    const refId = currentThreadId ?? this.state.selectedThreadId;
+    const curIdx = refId ? visible.findIndex((d) => d.item.id === refId) : -1;
+    let nextIdx: number;
+    if (curIdx >= 0) {
+      nextIdx =
+        direction === "next"
+          ? (curIdx + 1) % visible.length
+          : (curIdx - 1 + visible.length) % visible.length;
+    } else {
+      nextIdx = direction === "next" ? 0 : visible.length - 1;
+    }
+    return this.selectThread(visible[nextIdx]!.item.id, { scroll: true });
   }
 
   async cycleOpenThread(): Promise<FeedbackDetail | null> {
@@ -742,13 +813,12 @@ export class DocumentViewerStore {
 
       this.setState({
         threadsById: nextMap,
-        selectedThreadId: detail.item.id,
+        selectedThreadId: null,
         draftAnchor: null,
         draftBody: "",
       });
 
       await this.refreshTargetThreads();
-      this.emitEffect({ kind: "scroll_to_thread", threadId: detail.item.id });
       return detail;
     } catch (err) {
       this.captureError(err);
@@ -797,7 +867,10 @@ export class DocumentViewerStore {
       });
       await this.commitThreadUpdate(updated);
       if (!this.state.showResolved && this.state.selectedThreadId === threadId) {
-        this.setState({ selectedThreadId: null });
+        this.setState({
+          selectedThreadId: null,
+          revealedResolvedThreadId: null,
+        });
       }
       return updated;
     } catch (err) {
@@ -819,6 +892,9 @@ export class DocumentViewerStore {
         author,
         expected_etag: existing?.etag ?? null,
       });
+      if (this.state.revealedResolvedThreadId === threadId) {
+        this.setState({ revealedResolvedThreadId: null });
+      }
       await this.commitThreadUpdate(updated);
       return updated;
     } catch (err) {
@@ -842,6 +918,10 @@ export class DocumentViewerStore {
           this.state.selectedThreadId === threadId
             ? null
             : this.state.selectedThreadId,
+        revealedResolvedThreadId:
+          this.state.revealedResolvedThreadId === threadId
+            ? null
+            : this.state.revealedResolvedThreadId,
       });
       await this.refreshTargetThreads();
       return true;
@@ -906,6 +986,10 @@ export class DocumentViewerStore {
                   this.state.selectedThreadId === event.thread_id
                     ? null
                     : this.state.selectedThreadId,
+                revealedResolvedThreadId:
+                  this.state.revealedResolvedThreadId === event.thread_id
+                    ? null
+                    : this.state.revealedResolvedThreadId,
               });
             } else if (!event.etag || !cached || cached.etag !== event.etag) {
               try {
@@ -924,6 +1008,10 @@ export class DocumentViewerStore {
                     this.state.selectedThreadId === event.thread_id
                       ? null
                       : this.state.selectedThreadId,
+                  revealedResolvedThreadId:
+                    this.state.revealedResolvedThreadId === event.thread_id
+                      ? null
+                      : this.state.revealedResolvedThreadId,
                 });
               }
             }

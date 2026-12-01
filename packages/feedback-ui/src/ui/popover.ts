@@ -8,24 +8,40 @@ export interface PopoverAnchorCoords {
   height?: number;
 }
 
+export interface PopoverDragOffset {
+  dx: number;
+  dy: number;
+  placement?: "above" | "below";
+}
+
 export interface PositionedPopoverCoords {
   left: number;
   top: number;
+  placement: "above" | "below";
+}
+
+export interface PositionPopoverOptions {
+  maxWidth?: number;
+  gapPx?: number;
+  paddingPx?: number;
+  minTopPx?: number;
+  dragOffset?: PopoverDragOffset | null;
 }
 
 /**
  * Positions a viewport-anchored floating popover (`position: fixed; z-index: 1000`)
- * right next to `(anchor.left, anchor.top)`, clamped inside `window.innerWidth x window.innerHeight`
- * with 12px padding so it never overflows off-screen or scrolls the document.
+ * smartly above or below the target rect using real rendered `offsetHeight` while
+ * clearing the 32px top strip (`top >= 40px`) and preserving persistent `(dx, dy)` drag offsets.
  */
 export function positionFloatingPopover(
   popover: HTMLElement,
   anchor: PopoverAnchorCoords,
-  options?: { maxWidth?: number; offsetPx?: number; paddingPx?: number }
+  options?: PositionPopoverOptions
 ): PositionedPopoverCoords {
   const maxWidth = options?.maxWidth ?? 340;
-  const offsetPx = options?.offsetPx ?? 10;
+  const gap = options?.gapPx ?? 8;
   const pad = options?.paddingPx ?? 12;
+  const minTop = options?.minTopPx ?? 40;
 
   const viewportWidth =
     typeof window !== "undefined" && window.innerWidth > 0
@@ -39,21 +55,50 @@ export function positionFloatingPopover(
   const maxAllowedWidth = Math.max(220, viewportWidth - pad * 2);
   const measuredWidth = popover.offsetWidth > 0 ? popover.offsetWidth : maxWidth;
   const cardWidth = Math.min(measuredWidth, maxAllowedWidth);
-  const estHeight = popover.offsetHeight > 0 ? popover.offsetHeight : 220;
+  const cardHeight = popover.offsetHeight > 0 ? popover.offsetHeight : 220;
 
-  let left = anchor.left + (anchor.width ?? 0) + offsetPx;
-  if (left + cardWidth > viewportWidth - pad) {
-    left = anchor.left - cardWidth - offsetPx;
-  }
+  const targetTop = anchor.top;
+  const targetH = Math.max(0, anchor.height ?? 0);
+  const targetBottom = targetTop + targetH;
+
   const maxLeft = Math.max(pad, viewportWidth - cardWidth - pad);
-  left = Math.max(pad, Math.min(left, maxLeft));
+  const baseLeft = Math.max(pad, Math.min(anchor.left, maxLeft));
 
-  let top = anchor.top;
-  if (top + estHeight > viewportHeight - pad) {
-    top = viewportHeight - estHeight - pad;
+  const maxBottom = Math.max(minTop, viewportHeight - pad);
+  const spaceBelow = maxBottom - Math.max(minTop, targetBottom) - gap;
+  const spaceAbove = Math.min(maxBottom, targetTop) - minTop - gap;
+
+  const lockedPlacement = options?.dragOffset?.placement;
+  let placement: "above" | "below";
+  if (lockedPlacement) {
+    placement = lockedPlacement;
+  } else if (spaceBelow >= cardHeight) {
+    placement = "below";
+  } else if (spaceAbove >= cardHeight) {
+    placement = "above";
+  } else {
+    placement = spaceAbove > spaceBelow ? "above" : "below";
   }
-  const maxTop = Math.max(pad, viewportHeight - estHeight - pad);
-  top = Math.max(pad, Math.min(top, maxTop));
+
+  let baseTop: number;
+  if (placement === "below") {
+    baseTop =
+      spaceBelow >= cardHeight
+        ? targetBottom + gap
+        : Math.max(minTop, maxBottom - cardHeight);
+  } else {
+    baseTop =
+      spaceAbove >= cardHeight
+        ? targetTop - gap - cardHeight
+        : minTop;
+  }
+
+  const dx = options?.dragOffset?.dx ?? 0;
+  const dy = options?.dragOffset?.dy ?? 0;
+  const maxTop = Math.max(minTop, maxBottom - cardHeight);
+
+  const left = Math.max(pad, Math.min(baseLeft + dx, maxLeft));
+  const top = Math.max(minTop, Math.min(baseTop + dy, maxTop));
 
   const roundedLeft = Math.round(left);
   const roundedTop = Math.round(top);
@@ -61,7 +106,80 @@ export function positionFloatingPopover(
   popover.style.zIndex = "1000";
   popover.style.left = `${roundedLeft}px`;
   popover.style.top = `${roundedTop}px`;
-  return { left: roundedLeft, top: roundedTop };
+  return { left: roundedLeft, top: roundedTop, placement };
+}
+
+const NON_DRAG_SELECTOR =
+  "textarea, input, select, button, a, .af-comment-body, .af-source-hint-chip, [data-no-drag='true']";
+
+export interface CardDragOptions {
+  getDragOffset: () => PopoverDragOffset | null;
+  getCurrentPlacement: () => "above" | "below";
+  onDragOffsetChange: (offset: PopoverDragOffset) => void;
+}
+
+/**
+ * Makes the floating card's 26px drag header AND any non-interactive padding/footer
+ * area draggable while keeping text selection in `.af-comment-body` and all controls clickable.
+ */
+export function attachCardDragBehavior(
+  card: HTMLElement,
+  opts: CardDragOptions
+): () => void {
+  let activeCleanup: (() => void) | null = null;
+
+  const onMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target && typeof target.closest === "function" && target.closest(NON_DRAG_SELECTOR)) {
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const initial = opts.getDragOffset();
+    const baseDx = initial?.dx ?? 0;
+    const baseDy = initial?.dy ?? 0;
+    const lockedPlacement = initial?.placement ?? opts.getCurrentPlacement();
+
+    card.classList.add("is-dragging");
+
+    const onWindowMouseMove = (moveEv: MouseEvent) => {
+      opts.onDragOffsetChange({
+        dx: baseDx + (moveEv.clientX - startClientX),
+        dy: baseDy + (moveEv.clientY - startClientY),
+        placement: lockedPlacement,
+      });
+    };
+
+    const cleanup = () => {
+      card.classList.remove("is-dragging");
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mousemove", onWindowMouseMove);
+        window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
+      }
+      if (activeCleanup === cleanup) {
+        activeCleanup = null;
+      }
+    };
+
+    activeCleanup = cleanup;
+    if (typeof window !== "undefined") {
+      window.addEventListener("mousemove", onWindowMouseMove);
+      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
+    }
+  };
+
+  card.addEventListener("mousedown", onMouseDown);
+  return () => {
+    card.removeEventListener("mousedown", onMouseDown);
+    activeCleanup?.();
+  };
 }
 
 /**
@@ -187,7 +305,7 @@ export function openContextMenu(
     // Clamp inside viewport after layout
     const vw = typeof window !== "undefined" ? window.innerWidth : 1200;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    const mw = menu.offsetWidth || 140;
+    const mw = menu.offsetWidth || 160;
     const mh = menu.offsetHeight || 36;
     if (clientX + mw > vw - 8) {
       menu.style.left = `${Math.max(8, vw - mw - 8)}px`;
