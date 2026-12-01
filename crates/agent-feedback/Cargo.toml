@@ -25,7 +25,5 @@ base64.workspace = true
 image.workspace = true
 lopdf.workspace = true
 regex.workspace = true
-predicates.workspace = true
 pretty_assertions.workspace = true
-reqwest.workspace = true
 tempfile.workspace = true

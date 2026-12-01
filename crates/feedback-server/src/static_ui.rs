@@ -5,6 +5,7 @@ use axum::extract::State;
 use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
+use feedback_app::mime_type_for_path;
 
 use crate::error::ApiError;
 use crate::routes::AppState;
@@ -105,9 +106,7 @@ fn try_serve_from_dev_dir(dev_dir: &Path, rel_path: &str) -> Option<Response> {
     };
 
     let bytes = fs::read(&target).ok()?;
-    let mime = mime_guess::from_path(&target)
-        .first_or_octet_stream()
-        .to_string();
+    let mime = mime_type_for_path(&target, None);
     Some((StatusCode::OK, [(CONTENT_TYPE, mime)], bytes).into_response())
 }
 
@@ -131,8 +130,6 @@ fn try_serve_embedded(rel_path: &str) -> Option<Response> {
         Some(file) => (rel_path, file),
         None => ("index.html", EmbeddedUiAssets::get("index.html")?),
     };
-    let mime = mime_guess::from_path(asset_path)
-        .first_or_octet_stream()
-        .to_string();
+    let mime = mime_type_for_path(asset_path, None);
     Some((StatusCode::OK, [(CONTENT_TYPE, mime)], asset.data.into_owned()).into_response())
 }

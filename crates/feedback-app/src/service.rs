@@ -379,7 +379,7 @@ impl FeedbackService {
                         })
                     }
                     MediaType::Pdf | MediaType::RasterImage | MediaType::Svg => {
-                        let mime_type = mime_type_for_path(path, Some(*media_type)).to_string();
+                        let mime_type = mime_type_for_path(path.as_str(), Some(*media_type)).to_string();
                         let raw_url = format!("/api/raw?path={}", url_encode(path.as_str()));
                         Ok(ArtifactContent::Binary {
                             target: ArtifactTarget::WorkspaceFile {
@@ -435,7 +435,7 @@ impl FeedbackService {
         let abs_path = self.resolve_jailed_path(path)?;
         let bytes = read_workspace_bytes(&abs_path, path.as_str())?;
         let media_type = classify_workspace_media_type(path, &abs_path).ok().flatten();
-        let mime = mime_type_for_path(path, media_type);
+        let mime = mime_type_for_path(path.as_str(), media_type);
         Ok((bytes, mime))
     }
 

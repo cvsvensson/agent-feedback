@@ -45,14 +45,12 @@ futures-util = "0.3"
 # Embedded UI & Compression
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 flate2 = "1"
-mime_guess = "2"
 
 # Storage, Locks & Filesystem
 fd-lock = "4"
 tempfile = "3"
 notify = "9"
 ignore = "0.4"
-walkdir = "2"
 lru = "0.19"
 parking_lot = "0.13"
 rand = "0.10"
@@ -76,8 +74,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # Test & Dev
 assert_cmd = "2"
-predicates = "3"
 pretty_assertions = "1"
 tokio-tungstenite = "0.30"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 proptest = "1"

@@ -146,8 +146,10 @@ pub fn classify_workspace_media_type(
     }
 }
 
-pub fn mime_type_for_path(rel: &SafeRelativePath, media_type: Option<MediaType>) -> &'static str {
-    if let Some(ext) = rel.extension().map(|e| e.to_ascii_lowercase()) {
+/// The `Content-Type` for a file at `path`: by its extension, else by `media_type`.
+pub fn mime_type_for_path(path: impl AsRef<Path>, media_type: Option<MediaType>) -> &'static str {
+    let ext = path.as_ref().extension().and_then(|e| e.to_str());
+    if let Some(ext) = ext.map(str::to_ascii_lowercase) {
         match ext.as_str() {
             "pdf" => return "application/pdf",
             "svg" => return "image/svg+xml",
