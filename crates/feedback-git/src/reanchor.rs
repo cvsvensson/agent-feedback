@@ -9,6 +9,9 @@ use feedback_domain::{
     Sha256Hex, SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_resolvers::locate_pdf_quote;
+use feedback_resolvers::util::{
+    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, tail_chars,
+};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
@@ -1031,7 +1034,7 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
                 }
 
                 if let Some(level) = active.heading_level {
-                    let lvl_num = heading_level_num(level);
+                    let lvl_num = level as u8;
                     while heading_stack
                         .last()
                         .is_some_and(|(existing_lvl, _)| *existing_lvl >= lvl_num)
@@ -1141,17 +1144,6 @@ fn number_blocks_like_the_viewer(blocks: &mut [ParsedMarkdownBlock]) {
         if block.kind == MarkdownBlockKind::Blockquote {
             quote_end = block.end_byte;
         }
-    }
-}
-
-fn heading_level_num(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 1,
-        HeadingLevel::H2 => 2,
-        HeadingLevel::H3 => 3,
-        HeadingLevel::H4 => 4,
-        HeadingLevel::H5 => 5,
-        HeadingLevel::H6 => 6,
     }
 }
 
@@ -1912,67 +1904,6 @@ fn normalize_crlf(s: &str) -> String {
 
 fn normalize_ws_and_crlf(s: &str) -> String {
     collapse_whitespace(&normalize_crlf(s))
-}
-
-fn tail_chars(s: &str, count: usize) -> &str {
-    if count == 0 || s.is_empty() {
-        return "";
-    }
-    let start = s
-        .char_indices()
-        .rev()
-        .take(count)
-        .last()
-        .map_or(0, |(idx, _)| idx);
-    &s[start..]
-}
-
-fn head_chars(s: &str, count: usize) -> &str {
-    if count == 0 || s.is_empty() {
-        return "";
-    }
-    let end = s
-        .char_indices()
-        .nth(count)
-        .map_or(s.len(), |(idx, _)| idx);
-    &s[..end]
-}
-
-fn common_prefix_chars(a: &str, b: &str) -> usize {
-    a.chars().zip(b.chars()).take_while(|(ca, cb)| ca == cb).count()
-}
-
-fn common_suffix_chars(a: &str, b: &str) -> usize {
-    a.chars()
-        .rev()
-        .zip(b.chars().rev())
-        .take_while(|(ca, cb)| ca == cb)
-        .count()
-}
-
-fn line_byte_ranges(source: &str) -> Vec<(usize, usize)> {
-    let mut lines = Vec::new();
-    let bytes = source.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        match bytes[pos..].iter().position(|&b| b == b'\n') {
-            Some(rel_nl) => {
-                let nl = pos + rel_nl;
-                let content_end = if nl > pos && bytes[nl - 1] == b'\r' {
-                    nl - 1
-                } else {
-                    nl
-                };
-                lines.push((pos, content_end));
-                pos = nl + 1;
-            }
-            None => {
-                lines.push((pos, bytes.len()));
-                pos = bytes.len();
-            }
-        }
-    }
-    lines
 }
 
 fn locate_line(lines: &[(usize, usize)], byte_idx: usize) -> Option<usize> {

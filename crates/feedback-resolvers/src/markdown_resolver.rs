@@ -318,7 +318,7 @@ fn match_text_in_markdown_source(
         let abs_end = body_offset + range.end;
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
-                in_heading = Some((heading_level_num(level), abs_start, String::new()));
+                in_heading = Some((level as u8, abs_start, String::new()));
             }
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((lvl, start_off, title)) = in_heading.take() {
@@ -621,7 +621,7 @@ fn collect_md_blocks(
                     active.kind = MarkdownBlockKind::MathBlock;
                 }
                 if let Some(level) = active.heading_level {
-                    let lvl = heading_level_num(level);
+                    let lvl = level as u8;
                     while heading_stack.last().is_some_and(|(l, _)| *l >= lvl) {
                         heading_stack.pop();
                     }
@@ -669,17 +669,6 @@ fn collect_md_blocks(
     }
 
     out
-}
-
-fn heading_level_num(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 1,
-        HeadingLevel::H2 => 2,
-        HeadingLevel::H3 => 3,
-        HeadingLevel::H4 => 4,
-        HeadingLevel::H5 => 5,
-        HeadingLevel::H6 => 6,
-    }
 }
 
 fn heading_bonus_at(

@@ -365,11 +365,11 @@ pub fn head_chars(s: &str, count: usize) -> &str {
     &s[..end]
 }
 
-fn common_prefix_chars(a: &str, b: &str) -> usize {
+pub fn common_prefix_chars(a: &str, b: &str) -> usize {
     a.chars().zip(b.chars()).take_while(|(ca, cb)| ca == cb).count()
 }
 
-fn common_suffix_chars(a: &str, b: &str) -> usize {
+pub fn common_suffix_chars(a: &str, b: &str) -> usize {
     a.chars()
         .rev()
         .zip(b.chars().rev())
