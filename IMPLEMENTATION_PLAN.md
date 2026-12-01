@@ -24,11 +24,10 @@ Run the gates and build the `.vsix` on Windows, macOS and Linux in CI. Needs a h
 
 ## Phase 5 — Code-Health Cleanup
 After two discarded UIs, remove what the audit found. The TypeScript packages are done except the last item below.
-- dead code and tests in the Rust crates;
 - layering violations (see [AGENTS.md](./AGENTS.md));
 - format- or host-specific special-casing in the Rust crates outside the resolver pipeline;
 - logic duplicated across adapters (extension, server, CLI);
-- dependencies that are no longer needed;
+- `feedback-git` (re-anchoring) and `feedback-resolvers` (`MarkdownDomResolver`) each walk Markdown blocks, and number them differently: the resolver counts per heading and kind, while stored `block_ordinal`s count across the document as the viewer does;
 - the PDF and image viewers each carry their own region-comment popover, draft state, card drag and PNG crop code; extract one shared module.
 
 Prefer deleting to adding.
