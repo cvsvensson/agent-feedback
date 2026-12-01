@@ -16,7 +16,8 @@ function errorCode(err: unknown): unknown {
 /**
  * Uses or dismisses threads in one request. The server stops at the first thread that
  * changed since it was shown, so on failure each thread is retried alone and the ones
- * that still fail are returned as skipped instead of holding back the rest.
+ * that changed or are gone are returned as skipped instead of holding back the rest.
+ * Any other failure is thrown, so the caller can show it.
  */
 export async function decideIncoming(
   request: (method: IncomingDecision, params: unknown) => Promise<unknown>,
@@ -36,8 +37,10 @@ export async function decideIncoming(
       await request(method, { threads: [thread] });
       result.done.push(thread.id);
     } catch (err) {
+      const code = errorCode(err);
+      if (code !== "etag_conflict" && code !== "not_found") throw err;
       // The failed batch may already have dismissed it.
-      const gone = method === "feedback.dismiss" && errorCode(err) === "not_found";
+      const gone = method === "feedback.dismiss" && code === "not_found";
       (gone ? result.done : result.skipped).push(thread.id);
     }
   }

@@ -330,7 +330,12 @@ export function activate(context: vscode.ExtensionContext): void {
       treeProvider?.setSkipped(target.key, skipped);
       return;
     }
-    await commentsManager.decideIncomingThreads([target], method);
+    const skipped = await commentsManager.decideIncomingThreads([target], method);
+    if (skipped > 0) {
+      void vscode.window.showWarningMessage(
+        "Comment thread was updated concurrently and has been refreshed. Please try again."
+      );
+    }
   };
 
   const getTargetSessions = (): WorkspaceSession[] => {

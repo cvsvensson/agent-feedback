@@ -994,17 +994,25 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           this.detailsByKey.get(this.threadKey(session.workspaceRoot, id))?.detail.etag ??
           null,
       }));
-      const result = await decideIncoming(
-        (m, params) => session.rpc.request(m, params),
-        method,
-        refs
-      );
-      if (result.skipped.length > 0) {
-        this.options.onLog(
-          `${method}: skipped ${result.skipped.length} changed thread(s): ${result.skipped.join(", ")}`
+      try {
+        const result = await decideIncoming(
+          (m, params) => session.rpc.request(m, params),
+          method,
+          refs
+        );
+        if (result.skipped.length > 0) {
+          this.options.onLog(
+            `${method}: skipped ${result.skipped.length} changed thread(s): ${result.skipped.join(", ")}`
+          );
+        }
+        skipped += result.skipped.length;
+      } catch (err) {
+        const action = method === "feedback.adopt" ? "keep" : "delete";
+        this.options.onLog(`${method} failed: ${formatError(err)}`);
+        void vscode.window.showErrorMessage(
+          `Failed to ${action} feedback thread: ${formatError(err)}`
         );
       }
-      skipped += result.skipped.length;
       await this.syncWorkspace(session, false);
     }
     return skipped;

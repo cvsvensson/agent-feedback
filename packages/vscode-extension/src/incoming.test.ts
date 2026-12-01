@@ -41,3 +41,13 @@ test("Use on a group still adopts the rest when one thread changed", async () =>
   assert.deepEqual(result, { done: ["a", "c"], skipped: ["b"] });
   assert.ok(server.adopted.includes("c"));
 });
+
+test("A failure other than a changed thread is thrown, not reported as skipped", async () => {
+  const request = async () => {
+    throw Object.assign(new Error("trust record is locked"), { code: "internal_error" });
+  };
+  await assert.rejects(
+    decideIncoming(request, "feedback.adopt", [{ id: "a" }]),
+    /trust record is locked/
+  );
+});
