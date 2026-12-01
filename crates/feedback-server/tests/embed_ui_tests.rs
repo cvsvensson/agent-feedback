@@ -3,19 +3,22 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{Method, Request, StatusCode};
 use feedback_app::{FeedbackService, ServiceConfig};
 use feedback_server::{build_server_router, ServerConfig};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+/// Keeps trust records out of the real per-user data directory.
+fn test_config(ws: &std::path::Path) -> ServiceConfig {
+    ServiceConfig::new(ws).with_data_dir(std::env::temp_dir().join("agent-feedback-test-data"))
+}
 #[tokio::test]
 async fn embedded_ui_serves_compiled_studio_index_and_assets() {
     let ws = TempDir::new().expect("create temp workspace");
-    let service = Arc::new(
-        FeedbackService::open(ServiceConfig::new(ws.path())).expect("open feedback service"),
-    );
+    let service =
+        Arc::new(FeedbackService::open(test_config(ws.path())).expect("open feedback service"));
 
     let (router, _token) = build_server_router(
         service,
@@ -39,6 +42,15 @@ async fn embedded_ui_serves_compiled_studio_index_and_assets() {
         .unwrap();
 
     assert_eq!(root_resp.status(), StatusCode::OK);
+    let csp = root_resp
+        .headers()
+        .get(CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    for directive in ["img-src 'self' data: blob:", "connect-src 'self'", "script-src 'self'"] {
+        assert!(csp.contains(directive), "missing `{directive}` in CSP `{csp}`");
+    }
     let root_bytes = axum::body::to_bytes(root_resp.into_body(), 1024 * 1024)
         .await
         .unwrap();
@@ -51,6 +63,10 @@ async fn embedded_ui_serves_compiled_studio_index_and_assets() {
         !root_html.contains("AGENT_FEEDBACK_DEV_UI_DIR"),
         "expected embedded Studio UI instead of fallback stub"
     );
+    // The CSP allows no inline script, so every script must be loaded from a file.
+    assert!(root_html
+        .match_indices("<script")
+        .all(|(at, _)| root_html[at..].split('>').next().unwrap().contains("src=")));
 
     let js_resp = router
         .clone()

@@ -2,12 +2,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use axum::extract::State;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::error::ApiError;
 use crate::routes::AppState;
+
+/// The viewer loads only its own scripts, styles, images and workers and talks only to this
+/// server, so content shown in it cannot fetch remote images or send data elsewhere.
+const UI_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; \
+connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; \
+form-action 'none'; frame-ancestors 'none'";
 
 const FALLBACK_HTML: &str = r#"<!doctype html>
 <html lang="en">
@@ -56,6 +63,15 @@ pub async fn serve_static_fallback(
 }
 
 fn serve_asset_or_fallback(state: &AppState, rel_path: &str) -> Response {
+    let mut response = asset_or_fallback(state, rel_path);
+    response.headers_mut().insert(
+        CONTENT_SECURITY_POLICY,
+        axum::http::HeaderValue::from_static(UI_CONTENT_SECURITY_POLICY),
+    );
+    response
+}
+
+fn asset_or_fallback(state: &AppState, rel_path: &str) -> Response {
     if let Some(dev_dir) = &state.dev_ui_dir {
         if let Some(resp) = try_serve_from_dev_dir(dev_dir, rel_path) {
             return resp;
