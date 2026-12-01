@@ -5,7 +5,6 @@ import type {
 } from "@agent-feedback/protocol";
 import type {
   DraftAnchorInput,
-  ViewerDescriptor,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -927,19 +926,5 @@ export const markdownViewerFactory: ViewerFactory = {
         clearChildren(container);
       },
     };
-  },
-};
-
-export const markdownViewerDescriptor: ViewerDescriptor = {
-  id: "markdown",
-  displayName: "Markdown Viewer",
-  priority: 10,
-  supports(target) {
-    return (
-      target.kind !== "git_diff_entry" && target.media_type === "markdown"
-    );
-  },
-  async load() {
-    return markdownViewerFactory;
   },
 };

@@ -4,7 +4,6 @@ import type {
 } from "@agent-feedback/protocol";
 import type {
   DraftAnchorInput,
-  ViewerDescriptor,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -646,22 +645,5 @@ export const codeViewerFactory: ViewerFactory = {
         clearChildren(container);
       },
     };
-  },
-};
-
-export const codeViewerDescriptor: ViewerDescriptor = {
-  id: "code",
-  displayName: "Code & Text Viewer",
-  priority: 20,
-  supports(target) {
-    if (target.kind === "git_diff_entry") return false;
-    return (
-      target.media_type === "text" ||
-      target.media_type === "markdown" ||
-      target.media_type === "svg"
-    );
-  },
-  async load() {
-    return codeViewerFactory;
   },
 };

@@ -41,13 +41,6 @@ export function computeLineRanges(source: string): LineRange[] {
   return ranges;
 }
 
-/** Splits source into 1-based indexed line contents matching `computeLineRanges`. */
-export function splitSourceLines(source: string): string[] {
-  return computeLineRanges(source).map((r) =>
-    source.slice(r.startOffset, r.endOffset)
-  );
-}
-
 /** Normalizes any two 1-based line numbers into a valid `LineSpan`. */
 export function normalizeLineRange(a: number, b: number): LineSpan {
   const safeA = Math.max(1, Math.trunc(a));
@@ -153,100 +146,6 @@ export function assertValidUtf16Col(line: string, col: number): number {
     );
   }
   return col;
-}
-
-/** Converts a 0-based Unicode code-point index in `line` to a 0-based UTF-16 code-unit column. */
-export function codePointOffsetToUtf16Col(
-  line: string,
-  codePointOffset: number
-): number {
-  if (!Number.isInteger(codePointOffset) || codePointOffset < 0) {
-    throw new RangeError(`Invalid code-point offset: ${codePointOffset}`);
-  }
-  let utf16 = 0;
-  let cpIndex = 0;
-  for (const ch of line) {
-    if (cpIndex === codePointOffset) {
-      return utf16;
-    }
-    utf16 += ch.length;
-    cpIndex += 1;
-  }
-  if (cpIndex === codePointOffset) {
-    return utf16;
-  }
-  throw new RangeError(
-    `Code-point offset ${codePointOffset} exceeds line length ${cpIndex}`
-  );
-}
-
-/** Converts a 0-based UTF-16 code-unit column in `line` to a Unicode code-point index. */
-export function utf16ColToCodePointOffset(
-  line: string,
-  utf16Col: number
-): number {
-  assertValidUtf16Col(line, utf16Col);
-  let utf16 = 0;
-  let cpIndex = 0;
-  for (const ch of line) {
-    if (utf16 === utf16Col) {
-      return cpIndex;
-    }
-    utf16 += ch.length;
-    cpIndex += 1;
-  }
-  return cpIndex;
-}
-
-/** Converts a UTF-8 byte offset within `line` to a 0-based UTF-16 code-unit column. */
-export function utf8ByteOffsetToUtf16Col(
-  line: string,
-  byteOffset: number
-): number {
-  if (!Number.isInteger(byteOffset) || byteOffset < 0) {
-    throw new RangeError(`Invalid UTF-8 byte offset: ${byteOffset}`);
-  }
-  let bytes = 0;
-  let utf16 = 0;
-  for (const ch of line) {
-    if (bytes === byteOffset) {
-      return utf16;
-    }
-    const cp = ch.codePointAt(0)!;
-    const step = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
-    if (bytes + step > byteOffset) {
-      throw new RangeError(
-        `UTF-8 byte offset ${byteOffset} is not a character boundary`
-      );
-    }
-    bytes += step;
-    utf16 += ch.length;
-  }
-  if (bytes === byteOffset) {
-    return utf16;
-  }
-  throw new RangeError(
-    `UTF-8 byte offset ${byteOffset} exceeds line byte length ${bytes}`
-  );
-}
-
-/** Converts a 0-based UTF-16 code-unit column in `line` to a UTF-8 byte offset. */
-export function utf16ColToUtf8ByteOffset(
-  line: string,
-  utf16Col: number
-): number {
-  assertValidUtf16Col(line, utf16Col);
-  let bytes = 0;
-  let utf16 = 0;
-  for (const ch of line) {
-    if (utf16 === utf16Col) {
-      return bytes;
-    }
-    const cp = ch.codePointAt(0)!;
-    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
-    utf16 += ch.length;
-  }
-  return bytes;
 }
 
 /** Slices `contextChars` Unicode scalar values backward from `endOffset` without splitting surrogate pairs. */

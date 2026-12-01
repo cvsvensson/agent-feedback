@@ -34,26 +34,21 @@ test("ViewerRegistry routes all 5 target/media kinds in priority order and lazy-
   assert.equal(pngDescriptor.id, "image");
   assert.equal(pngDescriptor.priority, 10);
 
-  const svgAll = registry.resolveAll({
+  const svgDescriptor = registry.resolve({
     kind: "workspace_file",
     path: "fixtures/artifacts/sample.svg",
     media_type: "svg",
   });
-  assert.deepEqual(
-    svgAll.map((d) => d.id),
-    ["image", "code"]
-  );
+  assert.equal(svgDescriptor?.id, "image");
 
-  // 3. Markdown -> MarkdownViewer (priority 10), fallback CodeViewer (priority 20)
-  const mdAll = registry.resolveAll({
+  // 3. Markdown -> MarkdownViewer (priority 10) ahead of CodeViewer (priority 20)
+  const mdDescriptor = registry.resolve({
     kind: "workspace_file",
     path: "fixtures/artifacts/sample.md",
     media_type: "markdown",
   });
-  assert.deepEqual(
-    mdAll.map((d) => d.id),
-    ["markdown", "code"]
-  );
+  assert.ok(mdDescriptor);
+  assert.equal(mdDescriptor.id, "markdown");
 
   // 4. Git Diff -> DiffViewer (priority 10), even if media_type is markdown or pdf
   const diffDescriptor = registry.resolve({
@@ -81,7 +76,7 @@ test("ViewerRegistry routes all 5 target/media kinds in priority order and lazy-
   for (const desc of [
     pdfDescriptor,
     pngDescriptor,
-    mdAll[0]!,
+    mdDescriptor,
     diffDescriptor,
     rsDescriptor,
   ]) {

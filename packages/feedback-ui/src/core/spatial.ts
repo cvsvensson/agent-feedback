@@ -139,24 +139,6 @@ export function isSignificantDrag(
   return Math.hypot(dx, dy) >= thresholdPx;
 }
 
-export function geometryToNormRect(
-  geometry: Geometry2D,
-  pointBoxSize = 0.08
-): NormRect {
-  if (geometry.kind === "rect") {
-    return clampNormRect(geometry);
-  }
-  const half = Math.max(0.005, Math.min(0.5, pointBoxSize / 2));
-  const x = clamp01(geometry.x - half);
-  const y = clamp01(geometry.y - half);
-  return clampNormRect({
-    x,
-    y,
-    w: Math.min(half * 2, 1 - x),
-    h: Math.min(half * 2, 1 - y),
-  });
-}
-
 export function geometryAnchorPoint(geometry: Geometry2D): {
   x: number;
   y: number;
@@ -167,19 +149,6 @@ export function geometryAnchorPoint(geometry: Geometry2D): {
   return {
     x: clamp01(geometry.x + geometry.w),
     y: clamp01(geometry.y),
-  };
-}
-
-export function geometryCenterPoint(geometry: Geometry2D): {
-  x: number;
-  y: number;
-} {
-  if (geometry.kind === "point") {
-    return { x: clamp01(geometry.x), y: clamp01(geometry.y) };
-  }
-  return {
-    x: clamp01(geometry.x + geometry.w / 2),
-    y: clamp01(geometry.y + geometry.h / 2),
   };
 }
 

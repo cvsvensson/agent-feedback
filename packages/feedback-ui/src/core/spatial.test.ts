@@ -6,7 +6,6 @@ import {
   computeContextCropPixelRegion,
   computeCropPixelRegion,
   geometryAnchorPoint,
-  geometryCenterPoint,
   isSignificantDrag,
   MAX_CROP_EDGE_PX,
   pointFromClientCoords,
@@ -54,15 +53,7 @@ test("pointFromClientCoords, drag threshold, and anchor helpers", () => {
     geometryAnchorPoint({ kind: "rect", x: 0.2, y: 0.1, w: 0.3, h: 0.4 }),
     { x: 0.5, y: 0.1 }
   );
-  const center = geometryCenterPoint({
-    kind: "rect",
-    x: 0.2,
-    y: 0.1,
-    w: 0.3,
-    h: 0.4,
-  });
-  assert.ok(Math.abs(center.x - 0.35) < 1e-9);
-  assert.ok(Math.abs(center.y - 0.3) < 1e-9);
+
 });
 
 test("computeCropPixelRegion adds ~6% context margin and caps longest edge at <= 1568px", () => {

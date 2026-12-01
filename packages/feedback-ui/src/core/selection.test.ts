@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   assertValidUtf16Col,
-  codePointOffsetToUtf16Col,
   computeLineRanges,
   extendLineSelection,
   extractSelectorLineSpan,
@@ -15,9 +14,6 @@ import {
   lineRangeFromDrag,
   lineSpanOverlaps,
   normalizeLineRange,
-  utf16ColToCodePointOffset,
-  utf16ColToUtf8ByteOffset,
-  utf8ByteOffsetToUtf16Col,
 } from "./selection.js";
 
 test("line range normalization, click/shift-click extension, and drag math", () => {
@@ -84,7 +80,7 @@ test("computeLineRanges handles LF, CRLF, and trailing newline identically to Ru
   );
 });
 
-test("UTF-16 column conversions handle emojis and reject split surrogate pairs on sample.rs", () => {
+test("UTF-16 columns reject split surrogate pairs and quote emoji text on sample.rs", () => {
   const sampleRs = fs.readFileSync(
     path.resolve("../../fixtures/artifacts/sample.rs"),
     "utf8"
@@ -103,15 +99,6 @@ test("UTF-16 column conversions handle emojis and reject split surrogate pairs o
   assert.equal(isValidUtf16Boundary(line38, rocketIdx + 1), false);
   assert.equal(isValidUtf16Boundary(line38, rocketIdx + 2), true);
   assert.throws(() => assertValidUtf16Col(line38, rocketIdx + 1));
-
-  // Code point at `rocketIdx` is `rocketIdx` (all preceding chars are ASCII)
-  assert.equal(utf16ColToCodePointOffset(line38, rocketIdx), rocketIdx);
-  assert.equal(utf16ColToCodePointOffset(line38, rocketIdx + 2), rocketIdx + 1);
-  assert.equal(codePointOffsetToUtf16Col(line38, rocketIdx + 1), rocketIdx + 2);
-
-  // UTF-8 byte offset after rocket is +4 bytes vs +2 UTF-16 code units
-  assert.equal(utf16ColToUtf8ByteOffset(line38, rocketIdx + 2), rocketIdx + 4);
-  assert.equal(utf8ByteOffsetToUtf16Col(line38, rocketIdx + 4), rocketIdx + 2);
 
   // Extract quote covering `"Status 🚀"` using 0-based UTF-16 columns
   const startCol = line38.indexOf("Status");

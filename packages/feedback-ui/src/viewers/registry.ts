@@ -1,8 +1,7 @@
 import { ViewerRegistry, type ViewerDescriptor } from "@agent-feedback/protocol";
 
-export const pdfLazyDescriptor: ViewerDescriptor = {
+const pdfLazyDescriptor: ViewerDescriptor = {
   id: "pdf",
-  displayName: "PDF Viewer",
   priority: 10,
   supports(target) {
     return target.kind !== "git_diff_entry" && target.media_type === "pdf";
@@ -13,9 +12,8 @@ export const pdfLazyDescriptor: ViewerDescriptor = {
   },
 };
 
-export const imageLazyDescriptor: ViewerDescriptor = {
+const imageLazyDescriptor: ViewerDescriptor = {
   id: "image",
-  displayName: "Image & SVG Viewer",
   priority: 10,
   supports(target) {
     return (
@@ -31,7 +29,6 @@ export const imageLazyDescriptor: ViewerDescriptor = {
 
 export const markdownLazyDescriptor: ViewerDescriptor = {
   id: "markdown",
-  displayName: "Markdown Viewer",
   priority: 10,
   supports(target) {
     return (
@@ -44,9 +41,8 @@ export const markdownLazyDescriptor: ViewerDescriptor = {
   },
 };
 
-export const diffLazyDescriptor: ViewerDescriptor = {
+const diffLazyDescriptor: ViewerDescriptor = {
   id: "diff",
-  displayName: "Git Diff Viewer",
   priority: 10,
   supports(target) {
     return target.kind === "git_diff_entry";
@@ -57,9 +53,8 @@ export const diffLazyDescriptor: ViewerDescriptor = {
   },
 };
 
-export const codeLazyDescriptor: ViewerDescriptor = {
+const codeLazyDescriptor: ViewerDescriptor = {
   id: "code",
-  displayName: "Code & Text Viewer",
   priority: 20,
   supports(target) {
     if (target.kind === "git_diff_entry") return false;

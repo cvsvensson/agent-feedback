@@ -1,17 +1,11 @@
 import type {
   AnchorDriftStatus,
-  AuthorKind,
   CommentMessage,
   FeedbackDetail,
   FeedbackStatus,
   SourceHint,
 } from "@agent-feedback/protocol";
-import { createIcon } from "../icons.js";
 import { el } from "./dom.js";
-
-export function statusLabel(status: FeedbackStatus): string {
-  return status === "open" ? "Open" : "Resolved";
-}
 
 export function statusSlug(status: FeedbackStatus): string {
   return status === "open" ? "open" : "resolved";
@@ -24,10 +18,6 @@ export function statusSlug(status: FeedbackStatus): string {
 export function markerSlug(detail: FeedbackDetail): string {
   if (detail.item.incoming) return "incoming";
   return detail.item.awaiting_review ? "review" : statusSlug(detail.item.status);
-}
-
-export function authorLabel(author: AuthorKind): string {
-  return author === "agent" ? "Agent" : "You";
 }
 
 export function driftLabel(
@@ -61,36 +51,10 @@ export function driftSlug(
   return drift.kind;
 }
 
-export function formatExactTimestamp(iso: string): string {
+function formatExactTimestamp(iso: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
   return new Date(ts).toLocaleString();
-}
-
-export function formatRelativeTime(iso: string): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return iso;
-  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return iso.slice(0, 10);
-}
-
-export function renderAuthorBadge(author: AuthorKind): HTMLElement {
-  const isAgent = author === "agent";
-  return el(
-    "span",
-    {
-      className: `af-author-badge ${isAgent ? "af-author-agent" : "af-author-user"}`,
-    },
-    createIcon(isAgent ? "bot" : "user", 11),
-    el("span", {}, authorLabel(author))
-  );
 }
 
 export function renderSourceHintChip(
@@ -125,7 +89,7 @@ export function renderSourceHintChip(
  */
 export function renderCommentEntry(
   msg: CommentMessage,
-  authorName: string = authorLabel(msg.author)
+  authorName: string
 ): HTMLElement {
   const isAgent = msg.author === "agent";
   const exactTime = formatExactTimestamp(msg.created_at);

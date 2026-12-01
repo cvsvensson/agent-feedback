@@ -1,12 +1,10 @@
 import type {
-  FeedbackDetail,
   Geometry2D,
   ThreadId,
   ViewportInfo,
 } from "@agent-feedback/protocol";
 import type {
   DraftAnchorInput,
-  ViewerDescriptor,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -1098,20 +1096,5 @@ export const imageViewerFactory: ViewerFactory = {
         clearChildren(container);
       },
     };
-  },
-};
-
-export const imageViewerDescriptor: ViewerDescriptor = {
-  id: "image",
-  displayName: "Image & SVG Viewer",
-  priority: 10,
-  supports(target) {
-    return (
-      target.kind !== "git_diff_entry" &&
-      (target.media_type === "raster_image" || target.media_type === "svg")
-    );
-  },
-  async load() {
-    return imageViewerFactory;
   },
 };

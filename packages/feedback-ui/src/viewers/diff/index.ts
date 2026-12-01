@@ -10,7 +10,6 @@ import type {
 } from "@agent-feedback/protocol";
 import type {
   DraftAnchorInput,
-  ViewerDescriptor,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -1170,17 +1169,5 @@ export const diffViewerFactory: ViewerFactory = {
         clearChildren(container);
       },
     };
-  },
-};
-
-export const diffViewerDescriptor: ViewerDescriptor = {
-  id: "diff",
-  displayName: "Git Diff Viewer",
-  priority: 10,
-  supports(target) {
-    return target.kind === "git_diff_entry";
-  },
-  async load() {
-    return diffViewerFactory;
   },
 };

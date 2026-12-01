@@ -22,46 +22,6 @@ import type {
 } from "@agent-feedback/protocol";
 import { TransportError } from "@agent-feedback/protocol";
 
-export interface StorageAdapter {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-export function createSafeStorageAdapter(): StorageAdapter {
-  const memory = new Map<string, string>();
-  return {
-    getItem(key: string): string | null {
-      try {
-        if (
-          typeof globalThis !== "undefined" &&
-          "localStorage" in globalThis &&
-          globalThis.localStorage
-        ) {
-          const val = globalThis.localStorage.getItem(key);
-          if (val !== null) return val;
-        }
-      } catch {
-        // Restricted sandbox / CSP frames may throw SecurityError.
-      }
-      return memory.get(key) ?? null;
-    },
-    setItem(key: string, value: string): void {
-      memory.set(key, value);
-      try {
-        if (
-          typeof globalThis !== "undefined" &&
-          "localStorage" in globalThis &&
-          globalThis.localStorage
-        ) {
-          globalThis.localStorage.setItem(key, value);
-        }
-      } catch {
-        // Keep in-memory fallback silently when storage is blocked.
-      }
-    },
-  };
-}
-
 export interface DocumentServerInfo {
   workspace_root?: string;
   workspace_name?: string;
@@ -89,12 +49,9 @@ export interface DocumentViewerState {
   selectedThreadId: ThreadId | null;
   reviewState: HostReviewState | null;
   draftAnchor: DraftAnchorInput | null;
-  draftBody: string;
   viewerModeByPath: Record<string, string>;
   hasExplicitInitialTarget: boolean;
   capabilities: TransportCapabilities;
-  loading: boolean;
-  wsConnected: boolean;
   error: string | null;
 }
 
@@ -267,12 +224,9 @@ export class DocumentViewerStore {
       selectedThreadId: null,
       reviewState: null,
       draftAnchor: null,
-      draftBody: "",
       viewerModeByPath: {},
       hasExplicitInitialTarget: false,
       capabilities: { ...transport.capabilities },
-      loading: false,
-      wsConnected: false,
       error: null,
     };
   }
@@ -308,12 +262,6 @@ export class DocumentViewerStore {
     }
   }
 
-  setWsConnected(connected: boolean): void {
-    if (this.state.wsConnected !== connected) {
-      this.setState({ wsConnected: connected });
-    }
-  }
-
   clearError(): void {
     if (this.state.error !== null) {
       this.setState({ error: null });
@@ -327,7 +275,7 @@ export class DocumentViewerStore {
         : err instanceof Error
           ? err.message
           : String(err);
-    this.setState({ error: message, loading: false });
+    this.setState({ error: message });
   }
 
   setShowResolved(show: boolean): void {
@@ -371,22 +319,10 @@ export class DocumentViewerStore {
   }
 
   setDraftAnchor(draft: DraftAnchorInput | null): void {
-    const sameAnchor =
-      draft !== null &&
-      this.state.draftAnchor !== null &&
-      getTargetKey(draft.target) === getTargetKey(this.state.draftAnchor.target) &&
-      JSON.stringify(draft.selector) ===
-        JSON.stringify(this.state.draftAnchor.selector);
-
     this.setState({
       draftAnchor: draft,
-      draftBody: sameAnchor ? this.state.draftBody : "",
       selectedThreadId: draft ? null : this.state.selectedThreadId,
     });
-  }
-
-  setDraftBody(body: string): void {
-    this.setState({ draftBody: body });
   }
 
   getAllTargetThreads(): FeedbackDetail[] {
@@ -446,11 +382,6 @@ export class DocumentViewerStore {
     return this.getVisibleTargetThreads().filter((d) => !d.item.incoming);
   }
 
-  getSelectedThreadDetail(): FeedbackDetail | null {
-    if (!this.state.selectedThreadId) return null;
-    return this.state.threadsById.get(this.state.selectedThreadId) ?? null;
-  }
-
   async boot(options?: {
     initialTarget?: ArtifactTarget | string | null;
     serverInfo?: DocumentServerInfo;
@@ -484,11 +415,7 @@ export class DocumentViewerStore {
     const rawInitial =
       options?.initialTarget ?? options?.serverInfo?.initial_target ?? null;
     const hasExplicitInitial = Boolean(rawInitial);
-    this.setState({
-      hasExplicitInitialTarget: hasExplicitInitial,
-      loading: true,
-      error: null,
-    });
+    this.setState({ hasExplicitInitialTarget: hasExplicitInitial, error: null });
 
     try {
       // Only fetch file/diff catalog in standalone mode without an explicit target,
@@ -511,7 +438,6 @@ export class DocumentViewerStore {
       } else if (this.state.diffs.length > 0) {
         await this.openDiffEntry(this.state.diffs[0]!);
       }
-      this.setState({ loading: false });
     } catch (err) {
       this.captureError(err);
     }
@@ -648,12 +574,10 @@ export class DocumentViewerStore {
 
     this.setState({
       target,
-      loading: !isSame,
       error: null,
       selectedThreadId: isSame ? this.state.selectedThreadId : null,
       revealedResolvedThreadId: isSame ? this.state.revealedResolvedThreadId : null,
       draftAnchor: isSame ? this.state.draftAnchor : null,
-      draftBody: isSame ? this.state.draftBody : "",
     });
 
     try {
@@ -677,7 +601,6 @@ export class DocumentViewerStore {
       this.setState({
         target: enrichedTarget,
         content,
-        loading: false,
       });
       await this.refreshTargetThreads();
     } catch (err) {
@@ -702,7 +625,6 @@ export class DocumentViewerStore {
     this.setState({
       selectedThreadId: threadId,
       draftAnchor: null,
-      draftBody: "",
       error: null,
     });
 
@@ -858,8 +780,7 @@ export class DocumentViewerStore {
         threadsById: nextMap,
         selectedThreadId: null,
         draftAnchor: null,
-        draftBody: "",
-      });
+        });
 
       await this.refreshTargetThreads();
       return detail;

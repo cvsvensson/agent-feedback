@@ -164,10 +164,8 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     target: store.getSnapshot().target!,
     selector: { kind: "whole_artifact" },
   });
-  store.setDraftBody("Keep this draft alive");
   transport.setFileContent("fixtures/artifacts/sample.rs", `${sampleRs}\n// updated\n`);
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(store.getSnapshot().draftBody, "Keep this draft alive");
   assert.ok(store.getSnapshot().draftAnchor !== null);
   const content = store.getSnapshot().content;
   assert.ok(content?.kind === "text" && content.content.includes("// updated"));

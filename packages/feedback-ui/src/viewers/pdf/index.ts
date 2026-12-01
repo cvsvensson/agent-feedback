@@ -7,7 +7,6 @@ import type {
 } from "@agent-feedback/protocol";
 import type {
   DraftAnchorInput,
-  ViewerDescriptor,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -1825,17 +1824,5 @@ export const pdfViewerFactory: ViewerFactory = {
         clearChildren(container);
       },
     };
-  },
-};
-
-export const pdfViewerDescriptor: ViewerDescriptor = {
-  id: "pdf",
-  displayName: "PDF Viewer",
-  priority: 10,
-  supports(target) {
-    return target.kind !== "git_diff_entry" && target.media_type === "pdf";
-  },
-  async load() {
-    return pdfViewerFactory;
   },
 };

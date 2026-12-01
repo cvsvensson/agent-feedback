@@ -80,7 +80,6 @@ export interface ViewerFactory {
  */
 export interface ViewerDescriptor {
   readonly id: string;
-  readonly displayName: string;
   /** Lower numeric priority wins when multiple descriptors support a target. */
   readonly priority: number;
   supports(target: ArtifactTarget): boolean;
@@ -109,32 +108,7 @@ export class ViewerRegistry {
     this.descriptors.sort((a, b) => a.priority - b.priority);
   }
 
-  unregister(id: string): boolean {
-    const idx = this.descriptors.findIndex((entry) => entry.id === id);
-    if (idx < 0) {
-      return false;
-    }
-    this.descriptors.splice(idx, 1);
-    return true;
-  }
-
-  get(id: string): ViewerDescriptor | undefined {
-    return this.descriptors.find((entry) => entry.id === id);
-  }
-
-  list(): readonly ViewerDescriptor[] {
-    return [...this.descriptors];
-  }
-
   resolve(target: ArtifactTarget): ViewerDescriptor | undefined {
     return this.descriptors.find((entry) => entry.supports(target));
-  }
-
-  resolveAll(target: ArtifactTarget): ViewerDescriptor[] {
-    return this.descriptors.filter((entry) => entry.supports(target));
-  }
-
-  clear(): void {
-    this.descriptors.length = 0;
   }
 }
