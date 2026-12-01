@@ -3,14 +3,15 @@
 > **Spec:** [DESIGN.md](./DESIGN.md) · **Rules:** [AGENTS.md](./AGENTS.md)
 
 ## Current State
-Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.4.0 is packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
+Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.5.0 is packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
 
 ## Phase 1 — Playtest Loop
-The owner uses the 0.4.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
+The owner uses the 0.5.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
 
-## Phase 2 — Correctness Fixes
-Each fix comes with a test that reproduces the defect.
-1. UI for Incoming threads (VS Code sidebar and webviews): an Incoming group per source with Use / Use all / Dismiss, and an origin label on adopted threads (wire: DESIGN.md §3.5).
+## Phase 2 — Open Review Items
+- Review the provenance / Incoming code (trust record, adopt, dismiss, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.
+- Clean/smudge filters set in a repository's own Git config can still run during `git status`.
+- Load the standalone viewer in a real browser to confirm it works under its Content-Security-Policy.
 
 ## Phase 3 — Tests That Check What the Agent Receives
 - **Golden corpus:** fixture files of every kind (code, Markdown, diff, LaTeX and Typst PDFs, image) with comments at known spots; compare the copied prompt and MCP output with stored expectations (file, line, quote, source hint, crop), and check that comments follow scripted edits.
