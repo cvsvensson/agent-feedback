@@ -587,6 +587,53 @@ fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() 
 }
 
 #[test]
+fn heuristic_resolver_gives_no_hint_on_weak_evidence() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("reviewed.pdf"), b"%PDF-1.4\n").unwrap();
+    fs::write(
+        dir.path().join("CHECKLIST.md"),
+        "# Checklist\n\n- Open the PDF. It shows a highlight on \"1 Introduction\".\n",
+    )
+    .unwrap();
+    let sentence = "Deterministic artifact digests eliminate silent anchor drift across edits.";
+    for name in ["a.md", "b.md"] {
+        fs::write(dir.path().join(name), format!("{sentence}\n")).unwrap();
+    }
+    let pdf_quote = |exact: &str| ArtifactAnchor {
+        target: ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("reviewed.pdf").unwrap(),
+            media_type: MediaType::Pdf,
+            sha256: None,
+            git_head_oid: None,
+        },
+        selector: AnchorSelector::PdfText {
+            segments: vec![PdfPageHighlight {
+                page: 1,
+                viewport: letter_viewport(0),
+                rects: vec![NormRect {
+                    x: 0.1,
+                    y: 0.1,
+                    w: 0.3,
+                    h: 0.03,
+                }],
+            }],
+            quote: TextQuote {
+                exact: exact.to_string(),
+                prefix: String::new(),
+                suffix: String::new(),
+            },
+            outline_path: Vec::new(),
+        },
+    };
+    let heuristic = HeuristicTextResolver::new();
+
+    // A short heading-like quote that an unrelated file happens to contain.
+    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote("1 Introduction")).unwrap(), vec![]);
+    // A long quote found equally well in two files.
+    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote(sentence)).unwrap(), vec![]);
+}
+
+#[test]
 fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
     use feedback_resolvers::{
         extract_pdf_annotations_from_bytes, PdfAnnotationSubtype,

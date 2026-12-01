@@ -16,11 +16,18 @@ use crate::util::{
 const SOURCE_EXTENSIONS: &[&str] = &["tex", "typ", "md", "qmd", "rst"];
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules"];
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
-const MIN_QUERY_CHARS: usize = 6;
+/// Shorter quotes, such as a numbered heading, turn up in unrelated files too often to trust.
+const MIN_QUERY_CHARS: usize = 20;
+const MIN_QUERY_WORDS: usize = 3;
 const MIN_TRIGRAM_DICE: f64 = 0.65;
+/// How far the best match must score above the next one to be taken.
+const AMBIGUITY_MARGIN: f64 = 0.05;
 
 /// Priority 30 fallback quote matcher using normalized substring & sliding-window
 /// character-trigram similarity across workspace text sources (`.tex`, `.typ`, `.md`, `.qmd`, `.rst`).
+///
+/// It gives at most one hint, and none when the quote is short or matches more than one place
+/// about equally well: a wrong hint sends the agent to the wrong file.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HeuristicTextResolver;
 
@@ -63,7 +70,9 @@ impl SourceResolver for HeuristicTextResolver {
         };
 
         let norm_query = normalize_text(raw_query);
-        if norm_query.chars().count() < MIN_QUERY_CHARS {
+        if norm_query.chars().count() < MIN_QUERY_CHARS
+            || norm_query.split(' ').count() < MIN_QUERY_WORDS
+        {
             return Ok(Vec::new());
         }
         let norm_prefix = normalize_text(raw_prefix);
@@ -94,7 +103,7 @@ impl SourceResolver for HeuristicTextResolver {
                 continue;
             };
 
-            if let Some((score, lines)) = match_file_heuristic(
+            for (score, lines) in match_file_heuristic(
                 &source,
                 &norm_query,
                 &query_trigrams,
@@ -105,7 +114,7 @@ impl SourceResolver for HeuristicTextResolver {
                 scored.push((
                     score,
                     SourceHint {
-                        path: rel,
+                        path: rel.clone(),
                         lines,
                         confidence: SourceConfidence::Heuristic,
                         resolver: self.name().to_string(),
@@ -115,25 +124,12 @@ impl SourceResolver for HeuristicTextResolver {
             }
         }
 
-        if scored.is_empty() {
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let ambiguous = scored.len() > 1 && scored[0].0 - scored[1].0 < AMBIGUITY_MARGIN;
+        if ambiguous {
             return Ok(Vec::new());
         }
-
-        scored.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.1.path.cmp(&b.1.path))
-                .then_with(|| a.1.lines.start_line.cmp(&b.1.lines.start_line))
-        });
-
-        let top_score = scored[0].0;
-        let hints = scored
-            .into_iter()
-            .take(2)
-            .filter(|(score, _)| top_score - *score <= 0.05)
-            .map(|(_, hint)| hint)
-            .collect();
-        Ok(hints)
+        Ok(scored.into_iter().take(1).map(|(_, hint)| hint).collect())
     }
 }
 
@@ -184,6 +180,7 @@ fn collect_source_files(
     }
 }
 
+/// Every exact occurrence of the query in `source`, or else its best fuzzy match, scored.
 fn match_file_heuristic(
     source: &str,
     norm_query: &str,
@@ -191,17 +188,17 @@ fn match_file_heuristic(
     query_line_est: usize,
     norm_prefix: &str,
     norm_suffix: &str,
-) -> Option<(f64, LineSpan)> {
+) -> Vec<(f64, LineSpan)> {
     let line_ranges = line_byte_ranges(source);
     if line_ranges.is_empty() {
-        return None;
+        return Vec::new();
     }
 
     let stripped_chars = strip_light_markup(source);
     let (norm_doc, byte_map) = normalize_char_stream(&stripped_chars);
 
     // 1) Exact normalized substring match.
-    let mut best_exact: Option<(f64, LineSpan)> = None;
+    let mut exact = Vec::new();
     let mut from = 0;
     while let Some(rel) = norm_doc[from..].find(norm_query) {
         let ns = from + rel;
@@ -210,20 +207,17 @@ fn match_file_heuristic(
         let orig_e = byte_map[ne.saturating_sub(1)];
         let lines = bytes_to_line_span(&line_ranges, orig_s, orig_e + 1);
         let ctx = score_affix_context(&norm_doc, ns, ne, norm_prefix, norm_suffix);
-        let score = 0.85 + 0.15 * ctx;
-        if best_exact.is_none_or(|(bs, _)| score > bs) {
-            best_exact = Some((score, lines));
-        }
+        exact.push((0.85 + 0.15 * ctx, lines));
         let step = norm_doc[ns..].chars().next().map_or(1, char::len_utf8);
         from = ns + step;
     }
-    if best_exact.is_some() {
-        return best_exact;
+    if !exact.is_empty() {
+        return exact;
     }
 
     // 2) Sliding-window character-trigram Dice matcher over line windows.
     if query_trigrams.is_empty() {
-        return None;
+        return Vec::new();
     }
     let min_win = 1usize;
     let max_win = (query_line_est + 3).clamp(2, 6).min(line_ranges.len());
@@ -255,7 +249,7 @@ fn match_file_heuristic(
         }
     }
 
-    best_window
+    best_window.into_iter().collect()
 }
 
 fn strip_light_markup(source: &str) -> Vec<(usize, char)> {
