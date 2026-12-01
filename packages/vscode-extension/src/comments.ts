@@ -12,7 +12,11 @@ import type {
   TextQuote,
   ThreadId,
 } from "@agent-feedback/protocol";
-import { resolveThreadReviewPosition, threadSection } from "./feedback-view-model";
+import {
+  type PinnedWalk,
+  resolveThreadReviewPosition,
+  threadSection,
+} from "./feedback-view-model";
 import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {
@@ -198,7 +202,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
 
   private pendingSelection: PendingSelectionHint | null = null;
   private activeInspectedThreadKey: string | null = null;
-  private pinnedReviewThreadIds: ThreadId[] | null = null;
+  private pinnedWalk: PinnedWalk | null = null;
 
   constructor(options: CommentsManagerOptions) {
     this.options = options;
@@ -231,7 +235,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     this.detailsByKey.clear();
     this.diffCacheByRoot.clear();
     this.activeInspectedThreadKey = null;
-    this.pinnedReviewThreadIds = null;
+    this.pinnedWalk = null;
     for (const d of this.disposables) {
       d.dispose();
     }
@@ -257,20 +261,30 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     return this.detailsByKey.get(this.activeInspectedThreadKey) ?? null;
   }
 
-  getPinnedReviewThreadIds(): readonly ThreadId[] | null {
-    return this.pinnedReviewThreadIds;
+  getPinnedWalk(): PinnedWalk | null {
+    return this.pinnedWalk;
   }
 
-  setPinnedReviewThreadIds(ids: readonly ThreadId[] | null): void {
-    this.pinnedReviewThreadIds = ids ? [...ids] : null;
+  setPinnedWalk(walk: PinnedWalk | null): void {
+    this.pinnedWalk = walk;
     this.refreshThreadLabels();
   }
 
+  /** Keeps the current walkthrough if it contains the thread, else pins the thread's section. */
+  private pinWalkOf(session: WorkspaceSession, id: ThreadId): void {
+    if (!this.detailsByKey.has(this.threadKey(session.workspaceRoot, id))) return;
+    this.setPinnedWalk(
+      resolveThreadReviewPosition(this.getAllThreads(), id, this.pinnedWalk).pinned
+    );
+  }
+
+  /** Makes `id` the current thread of stepping and pins its walkthrough. */
   setActiveInspectedThread(
     session: WorkspaceSession,
     id: ThreadId | null,
     options?: { collapsePreviousResolved?: boolean; expandCurrent?: boolean }
   ): void {
+    if (id) this.pinWalkOf(session, id);
     const nextKey = id ? this.threadKey(session.workspaceRoot, id) : null;
     const prevKey = this.activeInspectedThreadKey;
     if (
@@ -435,7 +449,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       const pos = resolveThreadReviewPosition(
         records,
         entry.detail.item.id,
-        this.pinnedReviewThreadIds
+        this.pinnedWalk
       );
       entry.thread.label = formatThreadLabel(entry.detail, pos);
     }
@@ -827,9 +841,27 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     return this.resolveAsUser(target, false);
   }
 
-  /** Accepts a thread awaiting review; it stays inspected so stepping continues from it. */
+  /** Accepts a thread awaiting review; stepping continues from it within its walkthrough. */
   acceptThread(target: vscode.CommentThread | ThreadActionTarget): Promise<void> {
     return this.resolveAsUser(target, true);
+  }
+
+  /**
+   * Pins the walkthrough of a thread about to be accepted or reopened, while it is
+   * still in its section. Acting from its comment header also makes it inspected.
+   */
+  private keepWalkthroughOf(resolved: {
+    session: WorkspaceSession;
+    id: ThreadId;
+    thread?: vscode.CommentThread;
+  }): void {
+    if (resolved.thread) {
+      this.setActiveInspectedThread(resolved.session, resolved.id, {
+        expandCurrent: false,
+      });
+    } else {
+      this.pinWalkOf(resolved.session, resolved.id);
+    }
   }
 
   private async resolveAsUser(
@@ -840,6 +872,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     if (!resolved) return;
     const key = this.threadKey(resolved.session.workspaceRoot, resolved.id);
     const managed = this.detailsByKey.get(key);
+    if (keepInspected) this.keepWalkthroughOf(resolved);
     try {
       const updated = await resolved.session.rpc.request<FeedbackDetail>(
         "feedback.resolve",
@@ -874,6 +907,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const managed = this.detailsByKey.get(
       this.threadKey(resolved.session.workspaceRoot, resolved.id)
     );
+    this.keepWalkthroughOf(resolved);
     try {
       const updated = await resolved.session.rpc.request<FeedbackDetail>(
         "feedback.reopen",
@@ -1201,7 +1235,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const pos = resolveThreadReviewPosition(
       this.getAllThreads(),
       detail.item.id,
-      this.pinnedReviewThreadIds
+      this.pinnedWalk
     );
     thread.label = formatThreadLabel(detail, pos);
 

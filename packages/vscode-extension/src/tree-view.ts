@@ -179,21 +179,13 @@ export async function revealFeedbackThread(
   const target = detail.item.anchor.target;
   const sel = effectiveSelector(detail);
 
-  const existingPinned = commentsManager.getPinnedReviewThreadIds();
-  if (!existingPinned || !existingPinned.includes(detail.item.id)) {
-    commentsManager.setPinnedReviewThreadIds(
-      resolveThreadReviewPosition(commentsManager.getAllThreads(), detail.item.id)
-        .pinnedThreadIds
-    );
-  }
-
   commentsManager.setActiveInspectedThread(session, detail.item.id);
   const pos =
     deps.reviewPosition ??
     resolveThreadReviewPosition(
       commentsManager.getAllThreads(),
       detail.item.id,
-      commentsManager.getPinnedReviewThreadIds()
+      commentsManager.getPinnedWalk()
     );
 
   try {

@@ -228,7 +228,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const step = stepReviewThread(commentsManager.getAllThreads(), {
       direction,
       currentThreadId,
-      pinnedThreadIds: commentsManager.getPinnedReviewThreadIds(),
+      pinned: commentsManager.getPinnedWalk(),
     });
 
     if (!step.target) {
@@ -238,7 +238,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    commentsManager.setPinnedReviewThreadIds(step.pinnedThreadIds);
+    commentsManager.setPinnedWalk(step.pinned);
     await revealFeedbackThread(step.target.session, step.target.detail, {
       commentsManager,
       webviewEditors,
@@ -256,7 +256,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const pos = resolveThreadReviewPosition(
         commentsManager.getAllThreads(),
         threadId,
-        commentsManager.getPinnedReviewThreadIds()
+        commentsManager.getPinnedWalk()
       );
       return { index: pos.index, total: pos.total };
     },

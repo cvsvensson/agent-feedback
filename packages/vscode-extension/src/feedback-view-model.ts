@@ -17,17 +17,23 @@ export interface FeedbackTreeGroupData<T extends { detail: FeedbackDetail }> {
   items: T[];
 }
 
+/** The thread list of a to-review or resolved walkthrough, kept while its threads change section. */
+export interface PinnedWalk {
+  section: ThreadSection;
+  threadIds: ThreadId[];
+}
+
 export interface ReviewPositionResult<T extends { detail: FeedbackDetail }> {
   list: T[];
   index: number;
   total: number;
-  pinnedThreadIds: ThreadId[] | null;
+  pinned: PinnedWalk | null;
 }
 
 export interface StepReviewOptions {
   direction: "prev" | "next";
   currentThreadId?: ThreadId | null;
-  pinnedThreadIds?: readonly ThreadId[] | null;
+  pinned?: PinnedWalk | null;
 }
 
 export interface StepReviewResult<T extends { detail: FeedbackDetail }> {
@@ -35,7 +41,7 @@ export interface StepReviewResult<T extends { detail: FeedbackDetail }> {
   index: number;
   total: number;
   list: T[];
-  pinnedThreadIds: ThreadId[] | null;
+  pinned: PinnedWalk | null;
 }
 
 function getTargetRelPath(detail: FeedbackDetail): string {
@@ -228,13 +234,18 @@ export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
   }));
 }
 
+interface ReviewScope<T> {
+  list: T[];
+  pinned: PinnedWalk | null;
+}
+
 function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
   entries: readonly T[],
   currentThreadId?: ThreadId | null,
-  pinnedThreadIds?: readonly ThreadId[] | null
-): { list: T[]; pinnedThreadIds: ThreadId[] | null } {
+  pinned?: PinnedWalk | null
+): ReviewScope<T> {
   if (entries.length === 0) {
-    return { list: [], pinnedThreadIds: null };
+    return { list: [], pinned: null };
   }
 
   const groups = groupBySection(entries);
@@ -245,25 +256,34 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
 
   // Open threads are stepped live; review and resolved walkthroughs are pinned so
   // a thread keeps its place after it is accepted or reopened.
-  const scopeOf = (section: ThreadSection) => ({
+  const scopeOf = (section: ThreadSection): ReviewScope<T> => ({
     list: groups[section],
-    pinnedThreadIds:
-      section === "open" ? null : groups[section].map((r) => r.detail.item.id),
+    pinned:
+      section === "open"
+        ? null
+        : { section, threadIds: groups[section].map((r) => r.detail.item.id) },
   });
 
   if (currentThreadId && byId.has(currentThreadId)) {
-    if (pinnedThreadIds && pinnedThreadIds.includes(currentThreadId)) {
-      const pinnedRecords: T[] = [];
-      for (const id of pinnedThreadIds) {
-        const rec = byId.get(id);
-        if (rec) {
-          pinnedRecords.push(rec);
-        }
-      }
-      if (pinnedRecords.length > 0) {
+    if (pinned) {
+      // A review walkthrough also takes in threads that came up for review since it began.
+      const ids =
+        pinned.section === "review"
+          ? [
+              ...pinned.threadIds,
+              ...groups.review
+                .map((r) => r.detail.item.id)
+                .filter((id) => !pinned.threadIds.includes(id)),
+            ]
+          : pinned.threadIds;
+      if (ids.includes(currentThreadId)) {
+        const list = ids.flatMap((id) => byId.get(id) ?? []);
         return {
-          list: pinnedRecords,
-          pinnedThreadIds: pinnedRecords.map((r) => r.detail.item.id),
+          list,
+          pinned: {
+            section: pinned.section,
+            threadIds: list.map((r) => r.detail.item.id),
+          },
         };
       }
     }
@@ -283,15 +303,15 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
 export function resolveThreadReviewPosition<T extends { detail: FeedbackDetail }>(
   entries: readonly T[],
   threadId: ThreadId,
-  pinnedThreadIds?: readonly ThreadId[] | null
+  pinned?: PinnedWalk | null
 ): ReviewPositionResult<T> {
-  const scope = resolveReviewListForScope(entries, threadId, pinnedThreadIds);
+  const scope = resolveReviewListForScope(entries, threadId, pinned);
   const idx = scope.list.findIndex((r) => r.detail.item.id === threadId);
   return {
     list: scope.list,
     index: idx >= 0 ? idx + 1 : 0,
     total: scope.list.length,
-    pinnedThreadIds: scope.pinnedThreadIds,
+    pinned: scope.pinned,
   };
 }
 
@@ -303,10 +323,10 @@ export function stepReviewThread<T extends { detail: FeedbackDetail }>(
   entries: readonly T[],
   options: StepReviewOptions
 ): StepReviewResult<T> {
-  const { list, pinnedThreadIds } = resolveReviewListForScope(
+  const { list, pinned } = resolveReviewListForScope(
     entries,
     options.currentThreadId,
-    options.pinnedThreadIds
+    options.pinned
   );
 
   if (list.length === 0) {
@@ -315,7 +335,7 @@ export function stepReviewThread<T extends { detail: FeedbackDetail }>(
       index: 0,
       total: 0,
       list: [],
-      pinnedThreadIds: null,
+      pinned: null,
     };
   }
 
@@ -337,7 +357,7 @@ export function stepReviewThread<T extends { detail: FeedbackDetail }>(
     index: nextIdx + 1,
     total: list.length,
     list,
-    pinnedThreadIds,
+    pinned,
   };
 }
 

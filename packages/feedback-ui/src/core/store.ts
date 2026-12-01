@@ -761,13 +761,11 @@ export class DocumentViewerStore {
   private async cycleThreadAmong(
     include: (detail: FeedbackDetail) => boolean
   ): Promise<FeedbackDetail | null> {
-    const threads = this.getAllTargetThreads().filter(include);
-    if (threads.length === 0) return null;
-
-    const curIdx = this.state.selectedThreadId
-      ? threads.findIndex((d) => d.item.id === this.state.selectedThreadId)
-      : -1;
-    const next = threads[(curIdx + 1) % threads.length]!;
+    // Positioned among all threads, so the current one may itself no longer match.
+    const all = this.getAllTargetThreads();
+    const curIdx = all.findIndex((d) => d.item.id === this.state.selectedThreadId);
+    const next = all.slice(curIdx + 1).find(include) ?? all.find(include);
+    if (!next) return null;
     return this.selectThread(next.item.id, { scroll: true });
   }
 
@@ -878,19 +876,24 @@ export class DocumentViewerStore {
     this.setState({ error: null });
     try {
       const existing = await this.ensureDetail(threadId);
+      const accepting = Boolean(existing?.item.awaiting_review);
+      // An accepted thread stays shown so the review can step on from it. It is
+      // revealed before the request because the store event can arrive first.
+      if (accepting && this.state.selectedThreadId === threadId) {
+        this.setState({ revealedResolvedThreadId: threadId });
+      }
       const updated = await this.transport.resolveFeedback(threadId, {
         reply: reply?.trim() ? reply.trim() : null,
         author,
         expected_etag: existing?.etag ?? null,
       });
       await this.commitThreadUpdate(updated);
-      if (!this.state.showResolved && this.state.selectedThreadId === threadId) {
-        // An accepted thread stays shown so the review can step on from it.
-        const keepShown = existing?.item.awaiting_review ? threadId : null;
-        this.setState({
-          selectedThreadId: keepShown,
-          revealedResolvedThreadId: keepShown,
-        });
+      if (
+        !accepting &&
+        !this.state.showResolved &&
+        this.state.selectedThreadId === threadId
+      ) {
+        this.setState({ selectedThreadId: null, revealedResolvedThreadId: null });
       }
       return updated;
     } catch (err) {

@@ -277,3 +277,56 @@ test("MockMemoryTransport enforces etag CAS on reply/resolve and standalone boot
   assert.equal(getTargetPath(store.getSnapshot().target), "a.rs");
   store.dispose();
 });
+
+async function bootWithAgentResolved(count: number) {
+  const transport = new MockMemoryTransport({
+    initialTarget: "a.rs",
+    files: [{ path: "a.rs", content: "fn main() {}\n", mediaType: "text" }],
+  });
+  for (let i = 0; i < count; i++) {
+    await transport.createFeedback({
+      author: "user",
+      body: `Comment ${i}`,
+      anchor: {
+        target: { kind: "workspace_file", path: "a.rs", media_type: "text" },
+        selector: { kind: "whole_artifact" },
+      },
+    });
+  }
+  const store = new DocumentViewerStore(transport);
+  await store.boot({ serverInfo: await transport.fetchServerInfo() });
+  const ids = store.getAllTargetThreads().map((d) => d.item.id);
+  const resolveAll = async () => {
+    for (const id of ids) {
+      await transport.resolveFeedback(id, { author: "agent", reply: "Done." });
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  return { store, ids, resolveAll };
+}
+
+test("the to-review button steps on to the next thread after Accept", async () => {
+  const { store, ids, resolveAll } = await bootWithAgentResolved(3);
+  await resolveAll();
+  const [, b, c] = ids;
+  await store.selectThread(b!);
+  await store.resolveThread(b!);
+  assert.equal((await store.cycleReviewThread())?.item.id, c);
+  store.dispose();
+});
+
+test("accepting a thread resolved while its card was open keeps the card shown", async () => {
+  const { store, ids, resolveAll } = await bootWithAgentResolved(1);
+  const id = ids[0]!;
+  await store.selectThread(id);
+  await resolveAll();
+
+  let hidden = false;
+  store.subscribe((s) => {
+    const shown = store.getVisibleTargetThreads().some((d) => d.item.id === id);
+    if (!shown || s.selectedThreadId !== id) hidden = true;
+  });
+  await store.resolveThread(id);
+  assert.equal(hidden, false);
+  store.dispose();
+});

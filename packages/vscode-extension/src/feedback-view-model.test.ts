@@ -228,7 +228,6 @@ test("buildFeedbackTreeGroups sorts Open asc by created_at, To review asc, and R
     groups.map((g) => g.label),
     ["Open (2)", "To review (1)", "Resolved (3)"]
   );
-  assert.equal(groups[0]!.label, "Open (2)");
   assert.equal(groups[0]!.expandedByDefault, true);
   assert.deepEqual(
     groups[0]!.items.map((i) => i.detail.item.id),
@@ -318,7 +317,7 @@ test("formatCommentPreview front-loads '↳ Agent: ' when latest reply is from a
 test("stepReviewThread steps and wraps across mixed open/resolved & multi-file threads", () => {
   assert.deepEqual(
     stepReviewThread([], { direction: "next" }),
-    { target: null, index: 0, total: 0, list: [], pinnedThreadIds: null }
+    { target: null, index: 0, total: 0, list: [], pinned: null }
   );
 
   const openCode = makeDetail({
@@ -428,7 +427,7 @@ test("stepReviewThread steps and wraps across mixed open/resolved & multi-file t
   const step3 = stepReviewThread(mixed, {
     direction: "next",
     currentThreadId: resPy.item.id,
-    pinnedThreadIds: step2.pinnedThreadIds,
+    pinned: step2.pinned,
   });
   assert.equal(step3.target?.detail.item.id, resPdf3.item.id);
   assert.equal(step3.index, 3);
@@ -445,7 +444,7 @@ test("stepReviewThread steps and wraps across mixed open/resolved & multi-file t
   const step4 = stepReviewThread(mixedAfterReopen, {
     direction: "next",
     currentThreadId: resPdf3.item.id,
-    pinnedThreadIds: step3.pinnedThreadIds,
+    pinned: step3.pinned,
   });
   assert.equal(step4.target?.detail.item.id, resPdf6.item.id);
   assert.equal(step4.index, 4);
@@ -510,7 +509,7 @@ test("stepReviewThread walks To review threads and keeps the walkthrough after A
   const s2 = stepReviewThread(afterAccept, {
     direction: "next",
     currentThreadId: r2.item.id,
-    pinnedThreadIds: s1.pinnedThreadIds,
+    pinned: s1.pinned,
   });
   assert.equal(s2.target?.detail.item.id, r3.item.id);
   assert.equal(s2.index, 3);
@@ -521,6 +520,50 @@ test("stepReviewThread walks To review threads and keeps the walkthrough after A
   const fresh = stepReviewThread(reviewOnly, { direction: "next" });
   assert.equal(fresh.target?.detail.item.id, r1.item.id);
   assert.equal(fresh.total, 3);
+});
+
+test("a To review walkthrough reaches threads that come up for review after it began", () => {
+  const make = (n: number, awaitingReview: boolean) =>
+    makeDetail({
+      id: `0000000${n}-0000-4000-8000-00000000000${n}`,
+      status: awaitingReview ? "resolved" : "open",
+      awaitingReview,
+      createdAt: `2026-11-30T10:0${n}:00Z`,
+      body: `Comment ${n}`,
+      target: { kind: "workspace_file", path: "a.rs", media_type: "text" },
+      selector: { kind: "whole_artifact" },
+    });
+  const accept = (d: FeedbackDetail): FeedbackDetail => ({
+    ...d,
+    item: { ...d.item, awaiting_review: false },
+  });
+  const [r1, r2, r3, r4] = [make(1, true), make(2, true), make(3, false), make(4, false)];
+
+  // Walk r1 -> r2, accepting both.
+  const s1 = stepReviewThread([r1, r2, r3, r4].map((detail) => ({ detail })), {
+    direction: "next",
+    currentThreadId: r1.item.id,
+  });
+  assert.equal(s1.target?.detail.item.id, r2.item.id);
+
+  // The agent then resolves r4 and r3; they join the walkthrough after r2.
+  const later = [accept(r1), accept(r2), make(3, true), make(4, true)].map(
+    (detail) => ({ detail })
+  );
+  const pos = resolveThreadReviewPosition(later, r2.item.id, s1.pinned);
+  assert.deepEqual([pos.index, pos.total], [2, 4]);
+  const s2 = stepReviewThread(later, {
+    direction: "next",
+    currentThreadId: r2.item.id,
+    pinned: s1.pinned,
+  });
+  assert.equal(s2.target?.detail.item.id, r3.item.id);
+  const s3 = stepReviewThread(later, {
+    direction: "next",
+    currentThreadId: r3.item.id,
+    pinned: s2.pinned,
+  });
+  assert.equal(s3.target?.detail.item.id, r4.item.id);
 });
 
 test("resolveChatOpenCandidates prioritizes workbench.action.chat.open and IDE chat fallbacks", () => {
