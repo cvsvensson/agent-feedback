@@ -77,12 +77,6 @@ impl From<DomainError> for CliError {
     }
 }
 
-impl From<StoreError> for CliError {
-    fn from(err: StoreError) -> Self {
-        Self::App(AppError::from(err))
-    }
-}
-
 const fn app_error_code(err: &AppError) -> &'static str {
     match err {
         AppError::Domain(domain_err) => domain_err.error_code(),

@@ -39,34 +39,6 @@ pub trait GitProvider: Send + Sync {
     ) -> Result<ArtifactContent, AppError>;
 }
 
-/// Default no-op [`GitProvider`] used before `feedback-git` is wired in.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopGitProvider;
-
-impl GitProvider for NoopGitProvider {
-    fn is_enabled(&self) -> bool {
-        false
-    }
-
-    fn list_diffs(
-        &self,
-        _canonical_workspace_root: &Path,
-        _basis: Option<&DiffBasis>,
-    ) -> Result<Vec<GitDiffFileSummary>, AppError> {
-        Ok(Vec::new())
-    }
-
-    fn read_diff(
-        &self,
-        _canonical_workspace_root: &Path,
-        _target: &ArtifactTarget,
-    ) -> Result<ArtifactContent, AppError> {
-        Err(AppError::Unsupported(
-            "Git diff reading requires feedback-git provider".to_string(),
-        ))
-    }
-}
-
 /// Layer 1 provider resolving inverse-search source hints (`file:line`) from rendered anchors.
 pub trait SourceResolver: Send + Sync {
     fn resolve_hints(
@@ -74,20 +46,6 @@ pub trait SourceResolver: Send + Sync {
         canonical_workspace_root: &Path,
         anchor: &ArtifactAnchor,
     ) -> Vec<SourceHint>;
-}
-
-/// Default no-op [`SourceResolver`] used before `feedback-resolvers` is wired in.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopSourceResolver;
-
-impl SourceResolver for NoopSourceResolver {
-    fn resolve_hints(
-        &self,
-        _canonical_workspace_root: &Path,
-        _anchor: &ArtifactAnchor,
-    ) -> Vec<SourceHint> {
-        Vec::new()
-    }
 }
 
 impl GitProvider for feedback_git::CliGitProvider {

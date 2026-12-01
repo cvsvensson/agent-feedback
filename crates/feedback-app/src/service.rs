@@ -14,7 +14,7 @@ use feedback_domain::{
     Sha256Hex, ShowChangeResponse, SourceHint, StatusCounts, TextBaseline, ThreadId,
     WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
-use feedback_git::{CliGitProvider, GitAnchorReconciler};
+use feedback_git::{relocate_lines, CliGitProvider, GitAnchorReconciler};
 use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
     default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
@@ -31,8 +31,8 @@ use crate::paths::{
     resolve_untrusted_workspace_path, url_encode,
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
-use crate::providers::{GitProvider, NoopGitProvider, NoopSourceResolver, SourceResolver};
-use crate::reanchor::{relocate_lines, AnchorReconciler, CachedArtifactFile};
+use crate::providers::{GitProvider, SourceResolver};
+use crate::reanchor::AnchorReconciler;
 use crate::watcher::{start_workspace_watcher_with_pdf_sync, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
@@ -119,46 +119,21 @@ impl FeedbackService {
             layout.root(),
             config.lock_timeout,
         ));
-        let store: Arc<dyn FeedbackStore> = disk.clone();
-        let blobs: Arc<dyn BlobStore> = disk;
-
-        Ok(Self::with_components(
-            canonical_workspace_root,
-            store,
-            blobs,
-            Arc::new(GitAnchorReconciler::new()),
-            config.watch_debounce,
-        )
-        .with_git_provider(Arc::new(CliGitProvider::new()))
-        .with_source_resolver(Arc::new(ResolverPipeline::default_pipeline())))
-    }
-
-    pub fn with_components(
-        canonical_workspace_root: PathBuf,
-        store: Arc<dyn FeedbackStore>,
-        blobs: Arc<dyn BlobStore>,
-        reconciler: Arc<dyn AnchorReconciler>,
-        watch_debounce: Duration,
-    ) -> Self {
         let (events_tx, _) = broadcast::channel(EVENT_BUS_CAPACITY);
-        Self {
+
+        Ok(Self {
             canonical_workspace_root,
-            store,
-            blobs,
-            reconciler,
-            git_provider: Arc::new(NoopGitProvider),
-            source_resolver: Arc::new(NoopSourceResolver),
+            store: disk.clone(),
+            blobs: disk,
+            reconciler: Arc::new(GitAnchorReconciler::new()),
+            git_provider: Arc::new(CliGitProvider::new()),
+            source_resolver: Arc::new(ResolverPipeline::default_pipeline()),
             hide_incoming: false,
-            watch_debounce,
+            watch_debounce: config.watch_debounce,
             events_tx,
             recent_writes: Arc::new(Mutex::new(RecentWriteTracker::default())),
             pdf_scan_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    pub fn with_reconciler(mut self, reconciler: Arc<dyn AnchorReconciler>) -> Self {
-        self.reconciler = reconciler;
-        self
+        })
     }
 
     pub fn with_git_provider(mut self, git_provider: Arc<dyn GitProvider>) -> Self {
@@ -171,12 +146,6 @@ impl FeedbackService {
         self
     }
 
-    pub fn with_blob_store(mut self, blobs: Arc<dyn BlobStore>) -> Self {
-        self.blobs = blobs;
-        self
-    }
-
-
     /// Restricts this service to what agents may see: Incoming threads are invisible and cannot
     /// be read, changed, kept or deleted.
     pub fn for_agents(mut self) -> Self {
@@ -186,18 +155,6 @@ impl FeedbackService {
 
     pub fn hides_incoming(&self) -> bool {
         self.hide_incoming
-    }
-
-    pub fn set_reconciler(&mut self, reconciler: Arc<dyn AnchorReconciler>) {
-        self.reconciler = reconciler;
-    }
-
-    pub fn set_git_provider(&mut self, git_provider: Arc<dyn GitProvider>) {
-        self.git_provider = git_provider;
-    }
-
-    pub fn set_source_resolver(&mut self, source_resolver: Arc<dyn SourceResolver>) {
-        self.source_resolver = source_resolver;
     }
 
     pub fn workspace_root(&self) -> &Path {
@@ -729,7 +686,7 @@ impl FeedbackService {
         let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT) as usize;
 
         let blobs_dir = self.store.layout().blobs_dir();
-        let mut file_cache: HashMap<String, Option<CachedArtifactFile>> = HashMap::new();
+        let mut file_cache = HashMap::new();
         let items = matched
             .into_iter()
             .skip(offset)

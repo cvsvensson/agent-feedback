@@ -629,6 +629,52 @@ fn normalize_crlf_with_map(text: &str) -> (String, Vec<usize>) {
     (norm, map)
 }
 
+/// Where `lines` of `baseline` are in `current`: found by their text when it occurs exactly once,
+/// else the same line numbers limited to the length of `current`.
+pub fn relocate_lines(baseline: &str, current: &str, lines: LineSpan) -> LineSpan {
+    let line_count = line_byte_ranges(current).len();
+    let last = u32::try_from(line_count.max(1)).unwrap_or(u32::MAX);
+    let fallback = LineSpan::new(lines.start_line.min(last), lines.end_line.min(last));
+    let Ok(quote) = extract_text_quote(baseline, &lines, 0) else {
+        return fallback;
+    };
+    if extract_text_quote(current, &lines, 0).is_ok_and(|now| now.exact == quote.exact) {
+        return lines;
+    }
+    if quote.exact.is_empty() {
+        return if lines.end_line as usize <= line_count {
+            lines
+        } else {
+            fallback
+        };
+    }
+    let whole_lines = lines.start_col.is_none() && lines.end_col.is_none();
+    match find_quote_spans(current, &quote.exact, whole_lines)[..] {
+        [found] => found,
+        _ => fallback,
+    }
+}
+
+/// Every place `quote` occurs in `text`: as a run of whole lines when `whole_lines`, else as
+/// any substring.
+fn find_quote_spans(text: &str, quote: &str, whole_lines: bool) -> Vec<LineSpan> {
+    let lines = line_byte_ranges(text);
+    if !whole_lines {
+        return find_raw_substrings(text, quote)
+            .into_iter()
+            .filter_map(|(start, end)| bytes_to_line_span(text, &lines, start, end, false))
+            .collect();
+    }
+    let quote = normalize_crlf(quote);
+    let count = quote.split('\n').count();
+    lines
+        .windows(count)
+        .enumerate()
+        .filter(|(_, window)| normalize_crlf(&text[window[0].0..window[count - 1].1]) == quote)
+        .map(|(idx, _)| LineSpan::new((idx + 1) as u32, (idx + count) as u32))
+        .collect()
+}
+
 // ============================================================================
 // MarkdownBlock re-anchoring (`pulldown-cmark` AST + bookend fallback)
 // ============================================================================
