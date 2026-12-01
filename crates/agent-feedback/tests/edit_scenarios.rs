@@ -184,7 +184,6 @@ fn a_markdown_paragraph_moved_under_another_heading_takes_its_comment_along() {
 }
 
 #[test]
-#[ignore = "known defect: re-anchoring numbers Markdown blocks per section, the viewer across the document"]
 fn a_moved_markdown_block_gets_the_ordinal_the_viewer_uses() {
     let seeded = Seeded::new();
     move_paragraph_under_details(&seeded);
@@ -236,7 +235,6 @@ fn pdf_comments_follow_text_onto_the_next_page_of_a_rebuilt_pdf() {
 }
 
 #[test]
-#[ignore = "known defect: PDF re-anchoring finds a quote's page but never moves its highlight"]
 fn a_pdf_highlight_follows_text_moved_down_its_page() {
     let seeded = Seeded::new();
     let path = seeded.workspace.path().join("sample.pdf");

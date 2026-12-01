@@ -323,7 +323,7 @@ fn reanchor_markdown_block_shifts_ordinal_and_source_lines() {
         AnchorSelector::MarkdownBlock {
             heading_path: vec!["Guide".into(), "Usage".into()],
             block_kind: MarkdownBlockKind::Paragraph,
-            block_ordinal: 1,
+            block_ordinal: 3,
             quote: quote.clone(),
             source_lines: Some(orig_lines),
         },
@@ -355,7 +355,7 @@ fn reanchor_markdown_block_shifts_ordinal_and_source_lines() {
         Some(AnchorSelector::MarkdownBlock {
             heading_path: vec!["Guide".into(), "Usage".into()],
             block_kind: MarkdownBlockKind::Paragraph,
-            block_ordinal: 2,
+            block_ordinal: 6,
             quote,
             source_lines: Some(LineSpan::new(13, 13)),
         })

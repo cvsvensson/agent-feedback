@@ -649,8 +649,6 @@ export const checks = [
   }),
 
   // ------------------------------------------------------------------ after edits to the files
-  // The stored block ordinal is wrong after the move (see the ignored test in edit_scenarios.rs),
-  // but the viewer places cards by the re-anchored source lines.
   doc("sample.md", "after its paragraph moves to another section, the card follows it", "edit_scenarios.rs a_moved_markdown_block_gets_the_ordinal_the_viewer_uses", async (ctx) => {
     const file = path.join(ctx.workspace, "sample.md");
     const paragraph = "Every thread lives in its own deterministic JSON file under `.agent-feedback/threads/` so parallel branches merge cleanly.";
@@ -670,7 +668,7 @@ export const checks = [
     await sleep(300);
     await open(ctx, "sample.pdf");
     await expectHighlightOnIntro(ctx);
-  }, { knownFailure: "PDF re-anchoring finds a quote's page but never moves its highlight" }),
+  }),
 ];
 
 /** `pdf` (one uncompressed content stream, classic xref) with its content moved by `dy` points. */

@@ -19,7 +19,8 @@ pub use error::ResolverError;
 pub use heuristic::HeuristicTextResolver;
 pub use markdown_resolver::{strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver};
 pub use pdf_annots::{
-    extract_pdf_annotations, extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation,
+    extract_pdf_annotations, extract_pdf_annotations_from_bytes, locate_pdf_quote,
+    ExtractedPdfAnnotation,
     PdfAnnotationSubtype, MAX_ANNOTATIONS_PER_PDF, MAX_PDF_BYTES,
 };
 pub use pipeline::{ResolverPipeline, SourceResolver};

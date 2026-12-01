@@ -5,9 +5,10 @@ use std::path::Path;
 use feedback_domain::{
     extract_text_quote, utf8_byte_to_utf16_col, AnchorDriftStatus, AnchorResolution,
     AnchorSelector, ArtifactTarget, DiffBasis, DiffChangeKind, DiffHunk, DiffLineKind, DiffSide,
-    FeedbackItem, LineSpan, MarkdownBlockKind, PdfPageHighlight, SafeRelativePath, Sha256Hex,
-    SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
+    FeedbackItem, LineSpan, MarkdownBlockKind, NormRect, PdfPageHighlight, SafeRelativePath,
+    Sha256Hex, SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
+use feedback_resolvers::locate_pdf_quote;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
@@ -637,7 +638,8 @@ struct ParsedMarkdownBlock {
     kind: MarkdownBlockKind,
     heading_path: Vec<String>,
     parent_heading_path: Vec<String>,
-    section_ordinal: u32,
+    /// Position among the blocks the viewer draws, counted across the document.
+    ordinal: u32,
     lines: LineSpan,
     start_byte: usize,
     end_byte: usize,
@@ -677,7 +679,7 @@ fn reanchor_markdown_block(
         let text_match = if norm_quote.is_empty() {
             block.kind == target_kind
                 && block.heading_path == target_heading_path
-                && block.section_ordinal == target_ordinal
+                && block.ordinal == target_ordinal
         } else {
             block_plain_norm == norm_quote
                 || block_raw_norm == norm_quote
@@ -721,7 +723,7 @@ fn reanchor_markdown_block(
                 1.0 / (1.0 + delta / 50.0)
             }
             None => {
-                let delta = block.section_ordinal.abs_diff(target_ordinal) as f64;
+                let delta = block.ordinal.abs_diff(target_ordinal) as f64;
                 1.0 / (1.0 + delta / 5.0)
             }
         };
@@ -748,9 +750,9 @@ fn reanchor_markdown_block(
             b.0.partial_cmp(&a.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| {
-                    a.1.section_ordinal
+                    a.1.ordinal
                         .abs_diff(target_ordinal)
-                        .cmp(&b.1.section_ordinal.abs_diff(target_ordinal))
+                        .cmp(&b.1.ordinal.abs_diff(target_ordinal))
                 })
         });
 
@@ -778,10 +780,9 @@ fn reanchor_markdown_block(
         let same_heading = best_block.heading_path == target_heading_path
             || (best_block.kind == MarkdownBlockKind::Heading
                 && best_block.parent_heading_path == target_heading_path);
-        // The viewer numbers blocks across the document, this parser within each section, so
-        // an unmoved block keeps the ordinal it was stored with.
-        let same_ordinal =
-            orig_source_lines.is_some() || best_block.section_ordinal == target_ordinal;
+        // This parser and the viewer's can disagree on block boundaries in corner cases, so an
+        // unmoved block keeps the ordinal it was stored with.
+        let same_ordinal = orig_source_lines.is_some() || best_block.ordinal == target_ordinal;
 
         let resolved_selector = AnchorSelector::MarkdownBlock {
             heading_path: best_block.heading_path.clone(),
@@ -789,7 +790,7 @@ fn reanchor_markdown_block(
             block_ordinal: if same_lines && same_heading {
                 target_ordinal
             } else {
-                best_block.section_ordinal
+                best_block.ordinal
             },
             quote: quote.clone(),
             source_lines: Some(best_block.lines),
@@ -843,7 +844,6 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
     let lines = line_byte_ranges(text);
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut block_stack: Vec<ActiveBlock> = Vec::new();
-    let mut section_counts: HashMap<(Vec<String>, MarkdownBlockKind), u32> = HashMap::new();
     let mut blocks = Vec::new();
 
     for (event, range) in Parser::new_ext(text, Options::all()).into_offset_iter() {
@@ -1001,17 +1001,11 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
                 let end_byte = range.end.saturating_sub(1).max(active.start_byte);
                 let line_span = bytes_to_line_span(text, &lines, active.start_byte, end_byte, true)
                     .unwrap_or_else(|| LineSpan::new(1, 1));
-                let ordinal_ref = section_counts
-                    .entry((active.heading_path.clone(), active.kind))
-                    .or_insert(0);
-                let ordinal = *ordinal_ref;
-                *ordinal_ref += 1;
-
                 blocks.push(ParsedMarkdownBlock {
                     kind: active.kind,
                     heading_path: active.heading_path,
                     parent_heading_path: active.parent_heading_path,
-                    section_ordinal: ordinal,
+                    ordinal: 0,
                     lines: LineSpan::new(line_span.start_line, line_span.end_line),
                     start_byte: active.start_byte,
                     end_byte: range.end,
@@ -1034,16 +1028,11 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
                     let end_byte = range.end.saturating_sub(1).max(range.start);
                     let line_span = bytes_to_line_span(text, &lines, range.start, end_byte, true)
                         .unwrap_or_else(|| LineSpan::new(1, 1));
-                    let ordinal_ref = section_counts
-                        .entry((heading_path.clone(), MarkdownBlockKind::MathBlock))
-                        .or_insert(0);
-                    let ordinal = *ordinal_ref;
-                    *ordinal_ref += 1;
                     blocks.push(ParsedMarkdownBlock {
                         kind: MarkdownBlockKind::MathBlock,
                         heading_path: heading_path.clone(),
                         parent_heading_path: heading_path,
-                        section_ordinal: ordinal,
+                        ordinal: 0,
                         lines: LineSpan::new(line_span.start_line, line_span.end_line),
                         start_byte: range.start,
                         end_byte: range.end,
@@ -1070,16 +1059,11 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
                 let end_byte = range.end.saturating_sub(1).max(range.start);
                 let line_span = bytes_to_line_span(text, &lines, range.start, end_byte, true)
                     .unwrap_or_else(|| LineSpan::new(1, 1));
-                let ordinal_ref = section_counts
-                    .entry((heading_path.clone(), MarkdownBlockKind::ThematicBreak))
-                    .or_insert(0);
-                let ordinal = *ordinal_ref;
-                *ordinal_ref += 1;
                 blocks.push(ParsedMarkdownBlock {
                     kind: MarkdownBlockKind::ThematicBreak,
                     heading_path: heading_path.clone(),
                     parent_heading_path: heading_path,
-                    section_ordinal: ordinal,
+                    ordinal: 0,
                     lines: LineSpan::new(line_span.start_line, line_span.end_line),
                     start_byte: range.start,
                     end_byte: range.end,
@@ -1091,7 +1075,27 @@ fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
         }
     }
 
+    number_blocks_like_the_viewer(&mut blocks);
     blocks
+}
+
+/// Numbers `blocks` in document order the way the viewer does: a blockquote is one block, so
+/// the blocks inside it share its number.
+fn number_blocks_like_the_viewer(blocks: &mut [ParsedMarkdownBlock]) {
+    blocks.sort_by_key(|b| b.start_byte);
+    let mut next = 0;
+    let mut quote_end = 0;
+    for block in blocks {
+        if block.start_byte < quote_end {
+            block.ordinal = next - 1;
+            continue;
+        }
+        block.ordinal = next;
+        next += 1;
+        if block.kind == MarkdownBlockKind::Blockquote {
+            quote_end = block.end_byte;
+        }
+    }
 }
 
 fn heading_level_num(level: HeadingLevel) -> u8 {
@@ -1676,8 +1680,14 @@ fn reanchor_pdf_text(
         }
     }
 
+    let first_rect = segments.first().and_then(|s| s.rects.first());
+    let located = locate_pdf_quote(bytes, best_page, quote, first_rect.map_or(0.0, |r| r.y));
     let page_delta = best_page as i64 - orig_page as i64;
-    if page_delta == 0 {
+    let moved_on_page = match (first_rect, located.as_ref().and_then(|l| l.rects.first())) {
+        (Some(old), Some(new)) => !still_under_highlight(old, new),
+        _ => false,
+    };
+    if page_delta == 0 && !moved_on_page {
         return AnchorResolution::exact(AnchorSelector::PdfText {
             segments: segments.to_vec(),
             quote: quote.clone(),
@@ -1685,17 +1695,23 @@ fn reanchor_pdf_text(
         });
     }
 
-    let shifted_segments: Vec<PdfPageHighlight> = segments
-        .iter()
-        .map(|seg| {
-            let new_page = (seg.page as i64 + page_delta).max(1) as u32;
-            PdfPageHighlight {
-                page: new_page,
+    let shifted_segments = match located {
+        Some(highlight) => vec![highlight],
+        // Only the quote's page is known, not where on it the quote is.
+        None => segments
+            .iter()
+            .map(|seg| PdfPageHighlight {
+                page: (seg.page as i64 + page_delta).max(1) as u32,
                 viewport: seg.viewport,
                 rects: seg.rects.clone(),
-            }
-        })
-        .collect();
+            })
+            .collect(),
+    };
+    let note = if page_delta == 0 {
+        format!("PDF quote moved within page {best_page}")
+    } else {
+        format!("PDF quote shifted from page {orig_page} to page {best_page}")
+    };
 
     AnchorResolution {
         status: AnchorDriftStatus::Shifted,
@@ -1705,8 +1721,16 @@ fn reanchor_pdf_text(
             quote: quote.clone(),
             outline_path: outline_path.to_vec(),
         }),
-        note: Some(format!("PDF quote shifted from page {orig_page} to page {best_page}")),
+        note: Some(note),
     }
+}
+
+/// Whether text located at `new` still lies under the stored highlight `old`: its line's middle
+/// is within the highlight's height and the two overlap horizontally. Located widths are
+/// estimates, so this tolerates small differences.
+fn still_under_highlight(old: &NormRect, new: &NormRect) -> bool {
+    let middle = new.y + new.h / 2.0;
+    (old.y..=old.y + old.h).contains(&middle) && new.x < old.x + old.w && old.x < new.x + new.w
 }
 
 fn score_pdf_occurrence(

@@ -240,9 +240,9 @@ The tool writes nothing into the workspace. Each workspace has a store in the pe
 ### 4.2 Ephemeral Re-Anchoring (`AnchorResolution`)
 Live reads pair threads with ephemeral `AnchorResolution { status, confidence, resolved_selector, note }` without mutating disk files:
 - **`TextRange`:** Exact match at `lines` -> `Exact`; unique `quote.exact` scored by prefix/suffix affix + line proximity -> `Shifted` / `Ambiguous`; bookend match -> `ModifiedInPlace` / `Detached`.
-- **`MarkdownBlock`:** Match `heading_path` + `block_kind` + `quote.exact` against `pulldown-cmark` AST, falling back to `source_lines` text re-anchoring.
+- **`MarkdownBlock`:** Match `heading_path` + `block_kind` + `quote.exact` against `pulldown-cmark` AST, falling back to `source_lines` text re-anchoring. `block_ordinal` counts blocks across the document, as the viewer does.
 - **`DiffRange`:** `CommitRange` is immutable (`Exact`); working-tree/staged diffs classify as `Exact`, `Shifted`, `ModifiedInPlace`, `CommittedInHead`, or `Reverted`.
-- **`PdfText` / `SpatialRegion`:** Normalize PDF text (NFKC ligatures, de-hyphenation, whitespace collapse) to re-locate quotes/highlights, and surface `ModifiedInPlace` when `sha256` changes so the viewer/agent can compare the saved crop with the current render.
+- **`PdfText` / `SpatialRegion`:** Normalize PDF text (NFKC ligatures, de-hyphenation, whitespace collapse) to re-locate quotes/highlights; a `PdfText` quote that moved, on its page or to another, gets one rectangle per line from the page's text positions (widths estimated from character counts). Surface `ModifiedInPlace` when `sha256` changes so the viewer/agent can compare the saved crop with the current render.
 
 ---
 

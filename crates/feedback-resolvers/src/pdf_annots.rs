@@ -17,7 +17,10 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::ResolverError;
-use crate::util::{canonicalize_workspace_root, head_chars, resolve_jailed_path, tail_chars};
+use crate::util::{
+    canonicalize_workspace_root, head_chars, normalize_char_stream, normalize_text,
+    resolve_jailed_path, score_affix_context, tail_chars,
+};
 
 const MAX_PAGE_TREE_DEPTH: usize = 256;
 const MAX_GRAPHICS_STACK_DEPTH: usize = 64;
@@ -1437,4 +1440,100 @@ fn extract_nearby_text(page_text: &PageTextIndex, pdf_boxes: &[PdfBox]) -> Optio
     } else {
         Some(head_chars(trimmed, MAX_NEARBY_TEXT_CHARS).trim().to_string())
     }
+}
+
+/// Where `quote` appears on `page` of `pdf`: one rectangle per text line it covers. Line
+/// positions and heights come from the page's text operators; widths are estimated from
+/// character counts. Of several occurrences, the one whose context matches best is taken,
+/// then the one nearest the normalized height `near_y`. `None` if the page lacks the quote.
+pub fn locate_pdf_quote(
+    pdf: &[u8],
+    page: u32,
+    quote: &TextQuote,
+    near_y: f64,
+) -> Option<PdfPageHighlight> {
+    if pdf.len() as u64 > MAX_PDF_BYTES {
+        return None;
+    }
+    catch_unwind(AssertUnwindSafe(|| locate_quote(pdf, page, quote, near_y))).ok()?
+}
+
+fn locate_quote(pdf: &[u8], page: u32, quote: &TextQuote, near_y: f64) -> Option<PdfPageHighlight> {
+    let doc = Document::load_mem(pdf).ok()?;
+    if doc.is_encrypted() {
+        return None;
+    }
+    let page_id = *doc.get_pages().get(&page)?;
+    let page_dict = doc.get_dictionary(page_id).ok()?;
+    let effective_box = resolve_effective_page_box(&doc, page_dict);
+    let rotation_deg = resolve_page_rotation(&doc, page_dict);
+    let runs = build_page_text_index(&doc, page_id).runs;
+
+    // Runs are joined by line breaks so hyphenated words rejoin as in the stored quote; each
+    // char carries its index in `origin`, its (run, char-in-run) position.
+    let mut origin: Vec<(usize, usize)> = Vec::new();
+    let mut stream: Vec<(usize, char)> = Vec::new();
+    for (r, run) in runs.iter().enumerate() {
+        for (c, ch) in run.text.chars().enumerate() {
+            stream.push((origin.len(), ch));
+            origin.push((r, c));
+        }
+        stream.push((origin.len().saturating_sub(1), '\n'));
+    }
+    let (text, byte_map) = normalize_char_stream(&stream);
+    let norm_quote = normalize_text(&quote.exact);
+    if norm_quote.is_empty() {
+        return None;
+    }
+    let norm_prefix = normalize_text(&quote.prefix);
+    let norm_suffix = normalize_text(&quote.suffix);
+
+    let mut best: Option<(f64, f64, Vec<NormRect>)> = None;
+    for (start, _) in text.match_indices(&norm_quote) {
+        let end = start + norm_quote.len();
+        let (first_run, first_char) = origin[byte_map[start]];
+        let (last_run, last_char) = origin[byte_map[end - 1]];
+        let mut lines: Vec<PdfBox> = Vec::new();
+        for (r, run) in runs.iter().enumerate().take(last_run + 1).skip(first_run) {
+            let count = run.text.chars().count();
+            let from = if r == first_run { first_char } else { 0 };
+            let to = if r == last_run { last_char + 1 } else { count };
+            let char_w = run.bbox.width() / count.max(1) as f64;
+            let part = PdfBox {
+                llx: run.bbox.llx + char_w * from as f64,
+                urx: run.bbox.llx + char_w * to as f64,
+                ..run.bbox
+            };
+            match lines.last_mut() {
+                Some(line) if (line.center().1 - part.center().1).abs() <= 4.0 => {
+                    line.llx = line.llx.min(part.llx);
+                    line.urx = line.urx.max(part.urx);
+                    line.lly = line.lly.min(part.lly);
+                    line.ury = line.ury.max(part.ury);
+                }
+                _ => lines.push(part),
+            }
+        }
+        let rects: Vec<NormRect> = lines
+            .into_iter()
+            .filter_map(|b| pdf_rect_to_norm_rect(b, effective_box, rotation_deg))
+            .collect();
+        let Some(first) = rects.first() else {
+            continue;
+        };
+        let context = score_affix_context(&text, start, end, &norm_prefix, &norm_suffix);
+        let distance = (first.y - near_y).abs();
+        let better = best.as_ref().is_none_or(|(bc, bd, _)| {
+            context > *bc + 1e-9 || ((context - *bc).abs() <= 1e-9 && distance < *bd)
+        });
+        if better {
+            best = Some((context, distance, rects));
+        }
+    }
+
+    best.map(|(_, _, rects)| PdfPageHighlight {
+        page,
+        viewport: viewport_for_page(effective_box, rotation_deg),
+        rects,
+    })
 }
