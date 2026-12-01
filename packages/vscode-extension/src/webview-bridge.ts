@@ -137,8 +137,8 @@ export async function handleWebviewBridgeMessage(
       return;
     }
     const detail = await ctx.getThreadDetail(threadId);
-    if (!detail) {
-      ctx.onLog(`clipboard.copyThreadPrompt: thread not found (${threadId})`);
+    if (!detail || detail.incoming) {
+      ctx.onLog(`clipboard.copyThreadPrompt: no usable thread (${threadId})`);
       return;
     }
     const prompt = formatThreadPromptForAgent(detail, {

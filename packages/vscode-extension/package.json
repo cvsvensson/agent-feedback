@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -78,6 +78,16 @@
         "command": "agentFeedback.deleteThread",
         "title": "Delete Comment",
         "icon": "$(trash)"
+      },
+      {
+        "command": "agentFeedback.useIncoming",
+        "title": "Use",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agentFeedback.dismissIncoming",
+        "title": "Dismiss",
+        "icon": "$(close)"
       },
       {
         "command": "agentFeedback.copyThreadInstructions",
@@ -214,6 +224,16 @@
       ],
       "view/item/context": [
         {
+          "command": "agentFeedback.useIncoming",
+          "when": "view == agentFeedback.threadsView && (viewItem == incomingSource || viewItem == incomingThread)",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentFeedback.dismissIncoming",
+          "when": "view == agentFeedback.threadsView && (viewItem == incomingSource || viewItem == incomingThread)",
+          "group": "inline@2"
+        },
+        {
           "command": "agentFeedback.copyOpenForAgent",
           "when": "view == agentFeedback.threadsView && viewItem == groupOpen",
           "group": "inline@1"
@@ -257,7 +277,7 @@
         },
         {
           "command": "agentFeedback.cancelComment",
-          "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != resolved",
+          "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != resolved && commentThread != incoming",
           "group": "inline@3"
         }
       ],
@@ -271,6 +291,16 @@
           "command": "agentFeedback.nextThread",
           "when": "commentController == agent-feedback",
           "group": "inline@2"
+        },
+        {
+          "command": "agentFeedback.useIncoming",
+          "when": "commentController == agent-feedback && commentThread == incoming",
+          "group": "inline@3"
+        },
+        {
+          "command": "agentFeedback.dismissIncoming",
+          "when": "commentController == agent-feedback && commentThread == incoming",
+          "group": "inline@4"
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
@@ -299,6 +329,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "agentFeedback.useIncoming",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.dismissIncoming",
+          "when": "false"
+        },
         {
           "command": "agentFeedback.submitComment",
           "when": "false"

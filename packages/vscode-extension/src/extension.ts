@@ -17,8 +17,10 @@ import {
 } from "@agent-feedback/protocol";
 import { StdioRpcClient } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
+import type { IncomingDecision } from "./incoming";
 import {
   FeedbackTreeDataProvider,
+  type FeedbackTreeSourceNode,
   type FeedbackTreeThreadNode,
   openFeedbackThreadNode,
   revealFeedbackThread,
@@ -98,11 +100,13 @@ export function activate(context: vscode.ExtensionContext): void {
     let open = 0;
     let resolved = 0;
     let toReview = 0;
+    let incoming = 0;
     let missingBinary = false;
     for (const session of sessions.values()) {
       open += session.counts.open;
       resolved += session.counts.resolved;
       toReview += session.counts.awaiting_review;
+      incoming += session.counts.incoming ?? 0;
       if (session.rpc.getStatus() === "missing_binary") {
         missingBinary = true;
       }
@@ -111,7 +115,7 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.commands.executeCommand(
       "setContext",
       "agentFeedback.hasComments",
-      open + resolved > 0
+      open + resolved + incoming > 0
     );
 
     if (missingBinary) {
@@ -124,14 +128,19 @@ export function activate(context: vscode.ExtensionContext): void {
     }
 
     const reviewSuffix = toReview > 0 ? ` · ${toReview} to review` : "";
-    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved.`;
+    const incomingSuffix = incoming > 0 ? ` · ${incoming} incoming` : "";
+    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming.`;
     if (open > 0) {
-      statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}`;
+      statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
       statusBar.tooltip = `${summary} Click to copy open feedback instructions for Antigravity or Claude Code.`;
     } else {
       statusBar.text =
-        toReview > 0 ? `$(eye) ${toReview} to review` : "$(comment) 0 open";
+        toReview > 0
+          ? `$(eye) ${toReview} to review${incomingSuffix}`
+          : incoming > 0
+            ? `$(mail) ${incoming} incoming`
+            : "$(comment) 0 open";
       statusBar.command = "agentFeedback.threadsView.focus";
       statusBar.tooltip = `${summary} Click to open the Feedback sidebar.`;
     }
@@ -276,6 +285,12 @@ export function activate(context: vscode.ExtensionContext): void {
     detail: FeedbackDetail,
     noticeMessage: string
   ): Promise<void> => {
+    if (detail.incoming) {
+      void vscode.window.showInformationMessage(
+        "Use this comment before copying it for an agent."
+      );
+      return;
+    }
     const prompt = formatThreadPromptForAgent(detail, {
       workspaceName: session.workspaceName,
       workspaceRoot: session.workspaceRoot,
@@ -284,6 +299,38 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.env.clipboard.writeText(prompt);
     vscode.window.setStatusBarMessage(noticeMessage, 2500);
     void vscode.window.showInformationMessage(noticeMessage);
+  };
+
+  type IncomingTarget =
+    | FeedbackTreeSourceNode
+    | FeedbackTreeThreadNode
+    | vscode.CommentThread
+    | undefined;
+
+  /** A source group is decided in one go (Dismiss after one confirmation); a single thread directly. */
+  const decideIncomingFromUi = async (
+    target: IncomingTarget,
+    method: IncomingDecision
+  ): Promise<void> => {
+    if (!target) return;
+    if ("kind" in target && target.kind === "source") {
+      if (method === "feedback.dismiss") {
+        const n = target.items.length;
+        const choice = await vscode.window.showWarningMessage(
+          `Dismiss ${n} comment${n === 1 ? "" : "s"} from ${target.label}?`,
+          {
+            modal: true,
+            detail: "They are deleted for good and do not come back.",
+          },
+          "Dismiss"
+        );
+        if (choice !== "Dismiss") return;
+      }
+      const skipped = await commentsManager.decideIncomingThreads(target.items, method);
+      treeProvider?.setSkipped(target.key, skipped);
+      return;
+    }
+    await commentsManager.decideIncomingThreads([target], method);
   };
 
   const getTargetSessions = (): WorkspaceSession[] => {
@@ -360,6 +407,7 @@ export function activate(context: vscode.ExtensionContext): void {
         open: 0,
         resolved: 0,
         awaiting_review: 0,
+        incoming: 0,
         total: 0,
       } satisfies StatusCounts,
       dispose: () => {
@@ -458,6 +506,14 @@ export function activate(context: vscode.ExtensionContext): void {
       "agentFeedback.deleteThread",
       (target: vscode.CommentThread | ThreadActionTarget) =>
         commentsManager.deleteThread(target)
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.useIncoming",
+      (target: IncomingTarget) => decideIncomingFromUi(target, "feedback.adopt")
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.dismissIncoming",
+      (target: IncomingTarget) => decideIncomingFromUi(target, "feedback.dismiss")
     ),
     vscode.commands.registerCommand(
       "agentFeedback.copyThreadInstructions",

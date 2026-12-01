@@ -13,6 +13,12 @@ import type {
   ThreadId,
 } from "@agent-feedback/protocol";
 import {
+  commentAuthorName,
+  incomingNote,
+  originTag,
+} from "@agent-feedback/protocol";
+import { decideIncoming, type IncomingDecision } from "./incoming";
+import {
   type PinnedWalk,
   resolveThreadReviewPosition,
   threadSection,
@@ -87,10 +93,14 @@ function formatThreadLabel(
     position && position.index > 0 && position.total > 0
       ? `${position.index}/${position.total} · `
       : "";
+  const note = incomingNote(detail);
+  if (note) {
+    return `${posPrefix}${note}`;
+  }
+  const tag = originTag(detail);
+  const name = tag ? `AgentFeedback · ${tag}` : "AgentFeedback";
   const drift = formatDriftSuffix(detail.resolution?.status);
-  return drift
-    ? `${posPrefix}AgentFeedback • ${drift}`
-    : `${posPrefix}AgentFeedback`;
+  return drift ? `${posPrefix}${name} • ${drift}` : `${posPrefix}${name}`;
 }
 
 function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
@@ -102,7 +112,7 @@ function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
       body,
       mode: vscode.CommentMode.Preview,
       author: {
-        name: msg.author === "agent" ? "Agent" : "You",
+        name: commentAuthorName(detail, msg.author),
       },
       timestamp: Number.isNaN(timestamp.getTime()) ? undefined : timestamp,
     };
@@ -300,6 +310,8 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     }
 
     this.activeInspectedThreadKey = nextKey;
+    if (prevKey && prevKey !== nextKey) this.syncIncomingNativeThread(prevKey);
+    if (nextKey) this.syncIncomingNativeThread(nextKey);
 
     if (nextKey && options?.expandCurrent !== false) {
       const curr = this.threadsByKey.get(nextKey);
@@ -307,6 +319,14 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         curr.thread.collapsibleState =
           vscode.CommentThreadCollapsibleState.Expanded;
       }
+    }
+  }
+
+  /** An Incoming thread has a native editor thread only while it is the inspected one. */
+  private syncIncomingNativeThread(key: string): void {
+    const record = this.detailsByKey.get(key);
+    if (record?.detail.incoming) {
+      this.upsertThread(record.session, record.detail, false);
     }
   }
 
@@ -496,7 +516,12 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         const key = this.threadKey(session.workspaceRoot, summary.id);
         seenKeys.add(key);
         const existing = this.detailsByKey.get(key);
-        if (!existing || forceRefresh || existing.detail.etag !== summary.etag) {
+        if (
+          !existing ||
+          forceRefresh ||
+          existing.detail.etag !== summary.etag ||
+          Boolean(existing.detail.incoming) !== Boolean(summary.incoming)
+        ) {
           toFetch.push(summary);
         }
       }
@@ -968,6 +993,47 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     }
   }
 
+  /**
+   * Uses or dismisses Incoming threads, one request per workspace, pinned to the content
+   * shown. Returns how many were skipped because they changed or could not be decided.
+   */
+  async decideIncomingThreads(
+    targets: readonly (vscode.CommentThread | ThreadActionTarget)[],
+    method: IncomingDecision
+  ): Promise<number> {
+    const bySession = new Map<WorkspaceSession, ThreadId[]>();
+    for (const target of targets) {
+      const resolved = this.resolveActionTarget(target);
+      if (!resolved) continue;
+      bySession.set(resolved.session, [
+        ...(bySession.get(resolved.session) ?? []),
+        resolved.id,
+      ]);
+    }
+    let skipped = 0;
+    for (const [session, ids] of bySession) {
+      const refs = ids.map((id) => ({
+        id,
+        expected_etag:
+          this.detailsByKey.get(this.threadKey(session.workspaceRoot, id))?.detail.etag ??
+          null,
+      }));
+      const result = await decideIncoming(
+        (m, params) => session.rpc.request(m, params),
+        method,
+        refs
+      );
+      if (result.skipped.length > 0) {
+        this.options.onLog(
+          `${method}: skipped ${result.skipped.length} changed thread(s): ${result.skipped.join(", ")}`
+        );
+      }
+      skipped += result.skipped.length;
+      await this.syncWorkspace(session, false);
+    }
+    return skipped;
+  }
+
   private provideCommentingRanges(
     document: vscode.TextDocument
   ): vscode.Range[] {
@@ -1150,7 +1216,10 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const targetPath = extractTargetPath(detail);
     this.detailsByKey.set(key, { session, detail, targetPath });
 
-    const target = detailToCommentTarget(detail, session.workspaceRoot);
+    const hidden = detail.incoming && key !== this.activeInspectedThreadKey;
+    const target = hidden
+      ? null
+      : detailToCommentTarget(detail, session.workspaceRoot);
     const existing = this.threadsByKey.get(key);
 
     if (!target) {
@@ -1226,7 +1295,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   ): void {
     thread.comments = toVsCodeComments(detail);
     thread.contextValue = threadSection(detail);
-    thread.canReply = true;
+    thread.canReply = !detail.incoming;
     thread.state =
       detail.item.status === "resolved"
         ? vscode.CommentThreadState.Resolved
@@ -1340,7 +1409,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     while (true) {
       const page = await session.rpc.request<ListFeedbackResponse>(
         "feedback.list",
-        { limit, offset }
+        { limit, offset, include_incoming: true }
       );
       counts = page.counts;
       allItems.push(...page.items);

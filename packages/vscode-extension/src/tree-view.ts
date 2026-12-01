@@ -1,7 +1,10 @@
 import * as vscode from "vscode";
 import {
+  commentAuthorName,
   effectiveSelector,
   type FeedbackDetail,
+  incomingNote,
+  originTag,
 } from "@agent-feedback/protocol";
 import type { FeedbackCommentsManager, ManagedThreadRecord } from "./comments";
 import {
@@ -36,14 +39,27 @@ export interface FeedbackTreeGroupNode {
   count: number;
   expandedByDefault: boolean;
   items: FeedbackTreeThreadNode[];
+  sources?: FeedbackTreeSourceNode[];
 }
 
-export type FeedbackTreeNode = FeedbackTreeGroupNode | FeedbackTreeThreadNode;
+/** Incoming threads from one PDF or from the repository, used or dismissed together. */
+export interface FeedbackTreeSourceNode {
+  kind: "source";
+  key: string;
+  label: string;
+  items: FeedbackTreeThreadNode[];
+}
+
+export type FeedbackTreeNode =
+  | FeedbackTreeGroupNode
+  | FeedbackTreeSourceNode
+  | FeedbackTreeThreadNode;
 
 const SECTION_TREE_STYLE: Record<
   ThreadSection,
   { status: string; contextValue: string; icon: string }
 > = {
+  incoming: { status: "Incoming", contextValue: "incomingThread", icon: "mail" },
   open: { status: "Open", contextValue: "openThread", icon: "comment" },
   review: { status: "To review", contextValue: "reviewThread", icon: "eye" },
   resolved: { status: "Resolved", contextValue: "resolvedThread", icon: "check" },
@@ -53,12 +69,19 @@ function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   const fullLoc = formatThreadLocationLabel(detail, { fullPath: true });
   const shortId = detail.item.id.slice(0, 8);
   const status = SECTION_TREE_STYLE[threadSection(detail)].status;
+  const origin = incomingNote(detail) ?? originTag(detail);
   const md = new vscode.MarkdownString();
   md.isTrusted = false;
-  md.appendMarkdown(`**${fullLoc}** · \`[${shortId}]\` · _${status}_\n\n`);
+  md.appendMarkdown(`**${fullLoc}** · \`[${shortId}]\` · _${status}_`);
+  if (origin) {
+    md.appendMarkdown(" · ");
+    md.appendText(origin);
+  }
+  md.appendMarkdown("\n\n");
   for (const msg of detail.item.comments) {
-    const who = msg.author === "agent" ? "Agent" : "You";
-    md.appendMarkdown(`- **${who}:** ${msg.body}\n`);
+    md.appendMarkdown("- **");
+    md.appendText(commentAuthorName(detail, msg.author));
+    md.appendMarkdown(`:** ${msg.body}\n`);
   }
   return md;
 }
@@ -76,8 +99,16 @@ export class FeedbackTreeDataProvider
   readonly onDidChangeTreeData = this.emitter.event;
 
   private treeView: vscode.TreeView<FeedbackTreeNode> | null = null;
+  /** Threads of an Incoming source left out of its last Use or Dismiss because they changed. */
+  private readonly skippedBySource = new Map<string, number>();
 
   constructor(private readonly getThreads: () => readonly ManagedThreadRecord[]) {}
+
+  setSkipped(sourceKey: string, count: number): void {
+    if (count > 0) this.skippedBySource.set(sourceKey, count);
+    else this.skippedBySource.delete(sourceKey);
+    this.refresh();
+  }
 
   attachTreeView(view: vscode.TreeView<FeedbackTreeNode>): void {
     this.treeView = view;
@@ -103,6 +134,23 @@ export class FeedbackTreeDataProvider
       );
       item.id = `group:${element.section}`;
       item.contextValue = element.section === "open" ? "groupOpen" : undefined;
+      if (element.section === "incoming") {
+        item.tooltip =
+          "Comments not written in this editor: PDF annotations and thread files that came with the repository. Agents see them only after you use them.";
+      }
+      return item;
+    }
+
+    if (element.kind === "source") {
+      const item = new vscode.TreeItem(
+        `${element.label} (${element.items.length})`,
+        vscode.TreeItemCollapsibleState.Expanded
+      );
+      item.id = `source:${element.key}`;
+      item.contextValue = "incomingSource";
+      const skipped = this.skippedBySource.get(element.key);
+      item.description = skipped ? `${skipped} changed, left as they are` : undefined;
+      item.tooltip = "Use keeps these comments as your own; Dismiss deletes them for good.";
       return item;
     }
 
@@ -133,6 +181,10 @@ export class FeedbackTreeDataProvider
         detail: rec.detail,
       }));
       const groups = buildFeedbackTreeGroups(nodes);
+      const sourceKeys = new Set(groups.flatMap((g) => g.sources ?? []).map((s) => s.key));
+      for (const key of this.skippedBySource.keys()) {
+        if (!sourceKeys.has(key)) this.skippedBySource.delete(key);
+      }
       return groups.map((group) => ({
         kind: "group",
         section: group.section,
@@ -140,10 +192,15 @@ export class FeedbackTreeDataProvider
         count: group.count,
         expandedByDefault: group.expandedByDefault,
         items: group.items,
+        sources: group.sources?.map((s) => ({ kind: "source", ...s })),
       }));
     }
 
     if (element.kind === "group") {
+      return element.sources ?? element.items;
+    }
+
+    if (element.kind === "source") {
       return element.items;
     }
 

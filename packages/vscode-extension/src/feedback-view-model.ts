@@ -6,7 +6,14 @@ import type {
 } from "@agent-feedback/protocol";
 import { effectiveSelector } from "@agent-feedback/protocol";
 
-export type ThreadSection = "open" | "review" | "resolved";
+export type ThreadSection = "incoming" | "open" | "review" | "resolved";
+
+/** Incoming threads from one source: one PDF, or the repository. */
+export interface IncomingSourceGroup<T extends { detail: FeedbackDetail }> {
+  key: string;
+  label: string;
+  items: T[];
+}
 
 export interface FeedbackTreeGroupData<T extends { detail: FeedbackDetail }> {
   kind: "group";
@@ -15,6 +22,8 @@ export interface FeedbackTreeGroupData<T extends { detail: FeedbackDetail }> {
   count: number;
   expandedByDefault: boolean;
   items: T[];
+  /** Only for the Incoming section, in the same order as `items`. */
+  sources?: IncomingSourceGroup<T>[];
 }
 
 /** The thread list of a to-review or resolved walkthrough, kept while its threads change section. */
@@ -184,38 +193,74 @@ export function formatCommentPreview(
   return `${normalized.slice(0, Math.max(1, maxLen - 3))}...`;
 }
 
-/** Sidebar section of a thread; `review` holds resolved threads awaiting user review. */
+/**
+ * Sidebar section of a thread; `incoming` holds threads the user has not used yet,
+ * `review` resolved threads awaiting user review.
+ */
 export function threadSection(detail: FeedbackDetail): ThreadSection {
+  if (detail.incoming) return "incoming";
   if (detail.item.status === "open") return "open";
   return detail.item.awaiting_review ? "review" : "resolved";
 }
 
 const SECTION_LABELS: Record<ThreadSection, string> = {
+  incoming: "Incoming",
   open: "Open",
   review: "To review",
   resolved: "Resolved",
 };
 
-/**
- * Splits threads into sections: Open and To review in creation order,
- * Resolved newest `updated_at` first.
- */
-function groupBySection<T extends { detail: FeedbackDetail }>(
-  entries: readonly T[]
-): Record<ThreadSection, T[]> {
-  const groups: Record<ThreadSection, T[]> = { open: [], review: [], resolved: [] };
-  for (const entry of entries) {
-    groups[threadSection(entry.detail)].push(entry);
+function incomingSourceOf(detail: FeedbackDetail): { key: string; label: string } {
+  if (detail.origin?.kind === "pdf_annotation") {
+    const pdfPath = getTargetRelPath(detail);
+    return { key: `pdf:${pdfPath}`, label: path.posix.basename(pdfPath) || pdfPath };
   }
-  sortByCreatedAsc(groups.open);
-  sortByCreatedAsc(groups.review);
-  sortByUpdatedDesc(groups.resolved);
-  return groups;
+  return { key: "repository", label: "From repository" };
+}
+
+/** Incoming threads by source: PDFs by path, then the repository; creation order within each. */
+function groupIncomingBySource<T extends { detail: FeedbackDetail }>(
+  entries: T[]
+): IncomingSourceGroup<T>[] {
+  const byKey = new Map<string, IncomingSourceGroup<T>>();
+  for (const entry of sortByCreatedAsc(entries)) {
+    const { key, label } = incomingSourceOf(entry.detail);
+    const group = byKey.get(key) ?? { key, label, items: [] };
+    group.items.push(entry);
+    byKey.set(key, group);
+  }
+  return [...byKey.values()].sort((a, b) =>
+    a.key === "repository" ? 1 : b.key === "repository" ? -1 : a.key.localeCompare(b.key)
+  );
 }
 
 /**
- * Groups threads into `Open (N)`, `To review (M)` (both expanded) and
- * `Resolved (K)` (collapsed), returning an empty list when no threads exist.
+ * Splits threads into sections: Incoming in sidebar order, Open and To review in
+ * creation order, Resolved newest `updated_at` first.
+ */
+function groupBySection<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[]
+): Record<ThreadSection, T[]> & { sources: IncomingSourceGroup<T>[] } {
+  const groups: Record<ThreadSection, T[]> = {
+    incoming: [],
+    open: [],
+    review: [],
+    resolved: [],
+  };
+  for (const entry of entries) {
+    groups[threadSection(entry.detail)].push(entry);
+  }
+  const sources = groupIncomingBySource(groups.incoming);
+  sortByCreatedAsc(groups.open);
+  sortByCreatedAsc(groups.review);
+  sortByUpdatedDesc(groups.resolved);
+  return { ...groups, incoming: sources.flatMap((s) => s.items), sources };
+}
+
+/**
+ * Groups threads into `Incoming (N)` (only when non-empty, split by source),
+ * `Open (N)`, `To review (M)` (all expanded) and `Resolved (K)` (collapsed),
+ * returning an empty list when no threads exist.
  */
 export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
   entries: readonly T[]
@@ -224,13 +269,18 @@ export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
     return [];
   }
   const groups = groupBySection(entries);
-  return (["open", "review", "resolved"] as const).map((section) => ({
+  const sections: ThreadSection[] =
+    groups.incoming.length > 0
+      ? ["incoming", "open", "review", "resolved"]
+      : ["open", "review", "resolved"];
+  return sections.map((section) => ({
     kind: "group",
     section,
     label: `${SECTION_LABELS[section]} (${groups[section].length})`,
     count: groups[section].length,
     expandedByDefault: section !== "resolved",
     items: groups[section],
+    ...(section === "incoming" ? { sources: groups.sources } : {}),
   }));
 }
 
@@ -254,8 +304,8 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
     byId.set(entry.detail.item.id, entry);
   }
 
-  // Open threads are stepped live; review and resolved walkthroughs are pinned so
-  // a thread keeps its place after it is accepted or reopened.
+  // Open threads are stepped live; other walkthroughs are pinned so a thread keeps
+  // its place after it is used, accepted or reopened.
   const scopeOf = (section: ThreadSection): ReviewScope<T> => ({
     list: groups[section],
     pinned:
@@ -291,9 +341,10 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
     return scopeOf(threadSection(byId.get(currentThreadId)!.detail));
   }
 
-  if (groups.open.length > 0) return scopeOf("open");
-  if (groups.review.length > 0) return scopeOf("review");
-  return scopeOf("resolved");
+  const start = (["open", "review", "resolved", "incoming"] as const).find(
+    (section) => groups[section].length > 0
+  );
+  return scopeOf(start ?? "resolved");
 }
 
 /**
