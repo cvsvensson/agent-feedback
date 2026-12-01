@@ -11,13 +11,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
-use feedback_app::{
-    classify_workspace_media_type, url_encode, AppError, FeedbackService, ServiceConfig,
-};
+use feedback_app::{url_encode, FeedbackService, ServiceConfig};
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, CreateFeedbackRequest, DeleteFeedbackRequest,
-    DomainError, FeedbackStatus, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
-    ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, TextQuote, ThreadRef,
+    DeleteFeedbackRequest, FeedbackStatus, IncomingDecisionRequest, ListFeedbackQuery,
+    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, ThreadRef,
 };
 use feedback_server::{run_stdio_rpc, FeedbackServer, ServerConfig, StdioRpcConfig};
 use tracing::warn;
@@ -389,56 +386,9 @@ fn run_create(
 ) -> Result<(), CliError> {
     let rel = normalize_target_path(service, &args.file, false)?
         .ok_or_else(|| CliError::usage("expected a workspace file path"))?;
-    let abs = service.resolve_jailed_path(&rel)?;
-    if !abs.exists() {
-        return Err(AppError::not_found("workspace file", rel.as_str()).into());
-    }
-    if !abs.is_file() {
-        return Err(CliError::usage(format!(
-            "`{}` is not a regular file",
-            rel.as_str()
-        )));
-    }
-
-    let media_type = classify_workspace_media_type(&rel, &abs)?.ok_or_else(|| {
-        DomainError::validation_field(
-            "file",
-            format!("unsupported binary workspace artifact `{rel}`"),
-        )
-    })?;
-
-    let selector = match args.lines.as_deref() {
-        Some(raw_lines) => {
-            let span = parse_line_span(raw_lines)?;
-            AnchorSelector::TextRange {
-                lines: span,
-                quote: TextQuote {
-                    exact: String::new(),
-                    prefix: String::new(),
-                    suffix: String::new(),
-                },
-                heading_or_symbol_path: Vec::new(),
-            }
-        }
-        None => AnchorSelector::WholeArtifact,
-    };
-
-    let req = CreateFeedbackRequest {
-        anchor: ArtifactAnchor {
-            target: ArtifactTarget::WorkspaceFile {
-                path: rel,
-                media_type,
-                sha256: None,
-                git_head_oid: None,
-            },
-            selector,
-        },
-        body: args.message,
-        author: args.r#as.into(),
-        source_hints: Vec::new(),
-    };
-
-    let detail = service.create_feedback(req)?;
+    let lines = args.lines.as_deref().map(parse_line_span).transpose()?;
+    let detail =
+        service.create_feedback_on_file(rel.as_str(), lines, args.message, args.r#as.into())?;
     output::print_mutation_detail("Created", &detail, json, quiet)
 }
 

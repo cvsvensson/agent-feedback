@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use chrono::Utc;
 use feedback_domain::{
-    blob_path, extract_text_quote, AnchorSelector, ArtifactContent, ArtifactTarget, BlobRef,
-    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DomainError, FeedbackDetail,
-    FeedbackItem, FeedbackStatus, FeedbackSummary, GitDiffFileSummary, HostEvent,
-    IncomingDecisionRequest, ListFeedbackQuery, ListFeedbackResponse, MediaType,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath,
-    Sha256Hex, ShowChangeResponse, SourceHint, StatusCounts, TextBaseline, ThreadId,
-    WorkspaceFileEntry, DEFAULT_QUOTE_CONTEXT_CHARS,
+    blob_path, extract_text_quote, AnchorSelector, ArtifactAnchor, ArtifactContent,
+    ArtifactTarget, AuthorKind, BlobRef, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
+    DomainError, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
+    GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan, ListFeedbackQuery,
+    ListFeedbackResponse, MediaType, ReopenFeedbackRequest, ReplyFeedbackRequest,
+    ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, ShowChangeResponse, SourceHint,
+    StatusCounts, TextBaseline, TextQuote, ThreadId, WorkspaceFileEntry,
+    DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_git::{relocate_lines, CliGitProvider, GitAnchorReconciler};
 use feedback_resolvers::ResolverPipeline;
@@ -413,18 +414,7 @@ impl FeedbackService {
         if !abs_path.is_file() {
             return Err(AppError::not_found("workspace file", safe_rel.as_str()));
         }
-        let media_type = classify_workspace_media_type(&safe_rel, &abs_path)?.ok_or_else(|| {
-            DomainError::validation_field(
-                "path",
-                format!("unsupported binary workspace artifact `{safe_rel}`"),
-            )
-        })?;
-        self.read_artifact(&ArtifactTarget::WorkspaceFile {
-            path: safe_rel,
-            media_type,
-            sha256: None,
-            git_head_oid: None,
-        })
+        self.read_artifact(&workspace_file_target(safe_rel, &abs_path)?)
     }
 
     /// Reads raw bytes and MIME content-type for a jailed [`SafeRelativePath`].
@@ -552,6 +542,69 @@ impl FeedbackService {
         let saved = self.store.create(item)?;
         self.record_and_broadcast(saved.item.id, Some(saved.etag.clone()), "created");
         Ok(self.build_detail(saved.item, saved.etag))
+    }
+
+    /// Creates a thread on the workspace file at `raw_path` (relative to the workspace, either
+    /// separator): on `lines` when given, else on the whole file.
+    pub fn create_feedback_on_file(
+        &self,
+        raw_path: &str,
+        lines: Option<LineSpan>,
+        body: String,
+        author: AuthorKind,
+    ) -> Result<FeedbackDetail, AppError> {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err(DomainError::validation_field("path", "path must not be empty").into());
+        }
+        if matches!(trimmed, "." | "./" | ".\\") {
+            return Err(DomainError::validation_field(
+                "path",
+                "expected a workspace file path, got `.`",
+            )
+            .into());
+        }
+        let path = SafeRelativePath::from_lossy_platform_path(trimmed).map_err(|err| match err {
+            DomainError::Validation(_) => AppError::PathEscape {
+                path: trimmed.to_string(),
+            },
+            other => AppError::Domain(other),
+        })?;
+        let abs_path = self.resolve_jailed_path(&path)?;
+        if !abs_path.exists() {
+            return Err(AppError::not_found("workspace file", path.as_str()));
+        }
+        if !abs_path.is_file() {
+            return Err(DomainError::validation_field(
+                "path",
+                format!("`{path}` is not a regular file"),
+            )
+            .into());
+        }
+        let selector = match lines {
+            Some(lines) => {
+                lines.validate().map_err(DomainError::from)?;
+                AnchorSelector::TextRange {
+                    lines,
+                    quote: TextQuote {
+                        exact: String::new(),
+                        prefix: String::new(),
+                        suffix: String::new(),
+                    },
+                    heading_or_symbol_path: Vec::new(),
+                }
+            }
+            None => AnchorSelector::WholeArtifact,
+        };
+        self.create_feedback(CreateFeedbackRequest {
+            anchor: ArtifactAnchor {
+                target: workspace_file_target(path, &abs_path)?,
+                selector,
+            },
+            body,
+            author,
+            source_hints: Vec::new(),
+        })
     }
 
     /// Copies the commented text file into the store, unless it is missing, too large or not
@@ -1134,6 +1187,22 @@ fn reconcile_refreshed_source_hints(
     }
 
     None
+}
+
+/// The target for the workspace file `path` at `abs_path`; refused for a binary file.
+fn workspace_file_target(path: SafeRelativePath, abs_path: &Path) -> Result<ArtifactTarget, AppError> {
+    let media_type = classify_workspace_media_type(&path, abs_path)?.ok_or_else(|| {
+        DomainError::validation_field(
+            "path",
+            format!("unsupported binary workspace artifact `{path}`"),
+        )
+    })?;
+    Ok(ArtifactTarget::WorkspaceFile {
+        path,
+        media_type,
+        sha256: None,
+        git_head_oid: None,
+    })
 }
 
 fn read_workspace_bytes(abs_path: &Path, display_path: &str) -> Result<Vec<u8>, AppError> {

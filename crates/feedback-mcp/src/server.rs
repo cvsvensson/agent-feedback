@@ -2,12 +2,11 @@ use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use feedback_app::{classify_workspace_media_type, AppError, FeedbackService};
+use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, AuthorKind, CreateFeedbackRequest,
-    DeleteFeedbackRequest, DomainError, FeedbackDetail, FeedbackStatus, LineSpan,
+    AuthorKind, DeleteFeedbackRequest, DomainError, FeedbackDetail, FeedbackStatus, LineSpan,
     ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest,
-    SafeRelativePath, SelectorKind, Sha256Hex, TextQuote,
+    SafeRelativePath, SelectorKind, Sha256Hex,
 };
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -678,58 +677,8 @@ fn create_feedback_blocking(
     service: &FeedbackService,
     params: CreateFeedbackParams,
 ) -> Result<FeedbackDetail, AppError> {
-    let trimmed = params.path.trim();
-    if trimmed.is_empty() {
-        return Err(DomainError::validation_field("path", "path must not be empty").into());
-    }
-    if matches!(trimmed, "." | "./" | ".\\") {
-        return Err(DomainError::validation_field(
-            "path",
-            "expected a workspace file path, got `.`",
-        )
-        .into());
-    }
-
-    let rel = SafeRelativePath::from_lossy_platform_path(trimmed).map_err(|err| match err {
-        DomainError::Validation(_) => AppError::PathEscape {
-            path: trimmed.to_string(),
-        },
-        other => AppError::Domain(other),
-    })?;
-
-    let abs = service.resolve_jailed_path(&rel)?;
-    if !abs.exists() {
-        return Err(AppError::not_found("workspace file", rel.as_str()));
-    }
-    if !abs.is_file() {
-        return Err(DomainError::validation_field(
-            "path",
-            format!("`{rel}` is not a regular file"),
-        )
-        .into());
-    }
-
-    let media_type = classify_workspace_media_type(&rel, &abs)?.ok_or_else(|| {
-        DomainError::validation_field(
-            "path",
-            format!("unsupported binary workspace artifact `{rel}`"),
-        )
-    })?;
-
-    let selector = match (params.start_line, params.end_line) {
-        (Some(start), end_opt) => {
-            let span = LineSpan::new(start, end_opt.unwrap_or(start));
-            span.validate().map_err(DomainError::from)?;
-            AnchorSelector::TextRange {
-                lines: span,
-                quote: TextQuote {
-                    exact: String::new(),
-                    prefix: String::new(),
-                    suffix: String::new(),
-                },
-                heading_or_symbol_path: Vec::new(),
-            }
-        }
+    let lines = match (params.start_line, params.end_line) {
+        (Some(start), end) => Some(LineSpan::new(start, end.unwrap_or(start))),
         (None, Some(_)) => {
             return Err(DomainError::validation_field(
                 "start_line",
@@ -737,25 +686,9 @@ fn create_feedback_blocking(
             )
             .into());
         }
-        (None, None) => AnchorSelector::WholeArtifact,
+        (None, None) => None,
     };
-
-    let req = CreateFeedbackRequest {
-        anchor: ArtifactAnchor {
-            target: ArtifactTarget::WorkspaceFile {
-                path: rel,
-                media_type,
-                sha256: None,
-                git_head_oid: None,
-            },
-            selector,
-        },
-        body: params.message,
-        author: AuthorKind::Agent,
-        source_hints: Vec::new(),
-    };
-
-    service.create_feedback(req)
+    service.create_feedback_on_file(&params.path, lines, params.message, AuthorKind::Agent)
 }
 
 fn detail_to_tool_result(result: Result<FeedbackDetail, AppError>) -> Result<CallToolResult, ErrorData> {
