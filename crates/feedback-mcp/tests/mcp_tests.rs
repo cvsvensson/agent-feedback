@@ -722,7 +722,7 @@ async fn mcp_never_shows_pdf_annotations_the_user_has_not_kept() {
     let listed: ListFeedbackResponse =
         serde_json::from_str(listed["content"][0]["text"].as_str().unwrap()).unwrap();
     assert!(listed.items.is_empty());
-    assert_eq!(listed.counts.incoming, 1);
+    assert_eq!(listed.counts.incoming, 0);
 
     let id = created.item.id.to_string();
     let got = client.call_tool("get_feedback", json!({ "id": id })).await;

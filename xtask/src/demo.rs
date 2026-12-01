@@ -476,7 +476,8 @@ fn pdf_region() -> ArtifactAnchor {
             viewport: LETTER,
             snapshot: None,
             context_snapshot: None,
-            nearby_text: Some("Throughput Bar Chart Placeholder".to_string()),
+            // The viewer finds no text within reach of the chart.
+            nearby_text: None,
             outline_path: Vec::new(),
         },
     }

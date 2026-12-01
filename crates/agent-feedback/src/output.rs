@@ -147,7 +147,14 @@ pub fn print_detail(
         selector_kind_label(item.anchor.selector.kind())
     );
 
-    print_selector_details(&item.anchor.selector);
+    // Where the anchor is now, as the clipboard prompt shows it.
+    let current = detail
+        .resolution
+        .as_ref()
+        .and_then(|res| res.resolved_selector.as_ref())
+        .filter(|sel| sel.kind() == item.anchor.selector.kind())
+        .unwrap_or(&item.anchor.selector);
+    print_selector_details(current);
     if embed_images {
         if let Some(path) = &detail.snapshot_path {
             println!("Snapshot image: \"{path}\"");

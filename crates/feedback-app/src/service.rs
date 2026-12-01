@@ -613,7 +613,9 @@ impl FeedbackService {
         let mut counts = StatusCounts::default();
         for stored in &path_scoped {
             if stored.item.incoming {
-                counts.incoming += 1;
+                if !self.hide_incoming {
+                    counts.incoming += 1;
+                }
             } else {
                 counts.increment(&stored.item);
             }

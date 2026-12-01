@@ -15,6 +15,9 @@ use unicode_normalization::UnicodeNormalization;
 use crate::git::{resolve_jailed_path, CliGitProvider};
 
 const MIN_SHIFT_SCORE: f64 = 0.70;
+/// The only occurrence of a quote is taken when the context on one side of it is intact, as
+/// after lines are inserted or removed right next to it.
+const MIN_SINGLE_MATCH_SCORE: f64 = 0.45;
 const AMBIGUITY_MARGIN: f64 = 0.10;
 const MIN_BOOKEND_TAIL_CHARS: usize = 20;
 
@@ -337,7 +340,12 @@ where
     });
 
     let (best_score, best_span) = scored[0];
-    if best_score < MIN_SHIFT_SCORE {
+    let min_score = if scored.len() == 1 {
+        MIN_SINGLE_MATCH_SCORE
+    } else {
+        MIN_SHIFT_SCORE
+    };
+    if best_score < min_score {
         return AnchorResolution {
             status: AnchorDriftStatus::Ambiguous,
             confidence: SourceConfidence::Heuristic,
@@ -346,7 +354,7 @@ where
                 "{} candidate matches found; best context score {:.2} < {:.2}",
                 scored.len(),
                 best_score,
-                MIN_SHIFT_SCORE
+                min_score
             )),
         };
     }
@@ -763,14 +771,6 @@ fn reanchor_markdown_block(
             };
         }
 
-        let resolved_selector = AnchorSelector::MarkdownBlock {
-            heading_path: best_block.heading_path.clone(),
-            block_kind: best_block.kind,
-            block_ordinal: best_block.section_ordinal,
-            quote: quote.clone(),
-            source_lines: Some(best_block.lines),
-        };
-
         let same_lines = orig_source_lines.is_none_or(|orig| {
             orig.start_line == best_block.lines.start_line
                 && orig.end_line == best_block.lines.end_line
@@ -778,7 +778,22 @@ fn reanchor_markdown_block(
         let same_heading = best_block.heading_path == target_heading_path
             || (best_block.kind == MarkdownBlockKind::Heading
                 && best_block.parent_heading_path == target_heading_path);
-        let same_ordinal = best_block.section_ordinal == target_ordinal;
+        // The viewer numbers blocks across the document, this parser within each section, so
+        // an unmoved block keeps the ordinal it was stored with.
+        let same_ordinal =
+            orig_source_lines.is_some() || best_block.section_ordinal == target_ordinal;
+
+        let resolved_selector = AnchorSelector::MarkdownBlock {
+            heading_path: best_block.heading_path.clone(),
+            block_kind: best_block.kind,
+            block_ordinal: if same_lines && same_heading {
+                target_ordinal
+            } else {
+                best_block.section_ordinal
+            },
+            quote: quote.clone(),
+            source_lines: Some(best_block.lines),
+        };
 
         if same_lines && same_heading && same_ordinal {
             return AnchorResolution::exact(resolved_selector);
