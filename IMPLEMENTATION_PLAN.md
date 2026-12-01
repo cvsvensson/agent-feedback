@@ -23,12 +23,13 @@ The owner uses the latest `.vsix` in their real workflow; its status bar tooltip
 Run the gates and build the `.vsix` on Windows, macOS and Linux in CI. Needs a hosted repository (owner's decision).
 
 ## Phase 5 — Code-Health Cleanup
-After two discarded UIs, remove what the audit found:
-- dead code, CSS and tests left from earlier UIs;
+After two discarded UIs, remove what the audit found. The TypeScript packages are done except the last item below.
+- dead code and tests in the Rust crates;
 - layering violations (see [AGENTS.md](./AGENTS.md));
-- format- or host-specific special-casing outside `ViewerRegistry`, `FeedbackTransport` and the resolver pipeline;
-- logic duplicated across adapters (extension, webview, server, CLI);
-- dependencies that are no longer needed.
+- format- or host-specific special-casing in the Rust crates outside the resolver pipeline;
+- logic duplicated across adapters (extension, server, CLI);
+- dependencies that are no longer needed;
+- the PDF and image viewers each carry their own region-comment popover, draft state, card drag and PNG crop code; extract one shared module.
 
 Prefer deleting to adding.
 
