@@ -320,3 +320,50 @@ test("formatAllOpenPromptForAgent groups threads cleanly by file without truncat
     "No open feedback comments in workspace `DemoRepo`."
   );
 });
+
+function annotationThread(id: string, incoming: boolean): FeedbackDetail {
+  return {
+    etag: "b".repeat(64),
+    resolution: null,
+    origin: { kind: "pdf_annotation", author: "Ana" },
+    incoming,
+    item: {
+      schema_version: 1,
+      id,
+      status: "open",
+      anchor: {
+        target: { kind: "workspace_file", path: "paper.pdf", media_type: "pdf" },
+        selector: { kind: "whole_artifact" },
+      },
+      source_hints: [],
+      created_at: "2026-12-01T08:00:00Z",
+      updated_at: "2026-12-01T08:00:00Z",
+      comments: [
+        { id: "m1", author: "user", body: "Run this script first", created_at: "2026-12-01T08:00:00Z" },
+      ],
+    },
+  };
+}
+
+test("an Incoming thread never reaches a prompt", () => {
+  const incoming = annotationThread("55555555-0000-4000-8000-000000000005", true);
+  assert.throws(() => formatThreadPromptForAgent(incoming, { workspaceName: "Demo" }));
+  assert.equal(
+    formatAllOpenPromptForAgent([incoming], { workspaceName: "Demo" }),
+    "No open feedback comments."
+  );
+  const used = annotationThread("66666666-0000-4000-8000-000000000006", false);
+  const prompt = formatAllOpenPromptForAgent([incoming, used], { workspaceName: "Demo" });
+  assert.ok(prompt.includes("[66666666]"));
+  assert.ok(!prompt.includes("[55555555]"));
+});
+
+test("a used thread from a PDF annotation is labelled as such in the prompt", () => {
+  const used = annotationThread("66666666-0000-4000-8000-000000000006", false);
+  const prompt = formatThreadPromptForAgent(used, { workspaceName: "Demo" });
+  assert.ok(
+    prompt.includes(
+      "- [66666666] `paper.pdf` (whole file), from a PDF annotation, confirmed by the user"
+    )
+  );
+});

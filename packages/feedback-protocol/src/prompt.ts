@@ -221,11 +221,24 @@ function summarizeSelector(detail: FeedbackDetail): SelectorSummary {
 }
 
 /**
- * Where the thread came from (for example "from PDF annotation"), printed after its
- * location; `null` prints nothing.
+ * Where a thread not created here came from, printed after its location; `null` prints
+ * nothing. Only threads the user has used reach a prompt.
  */
-function threadOriginLabel(_detail: FeedbackDetail): string | null {
-  return null;
+function threadOriginLabel(detail: FeedbackDetail): string | null {
+  switch (detail.origin?.kind) {
+    case "pdf_annotation":
+      return "from a PDF annotation, confirmed by the user";
+    case "repository":
+      return "from a thread file in the repository, confirmed by the user";
+    default:
+      return null;
+  }
+}
+
+function assertNotIncoming(detail: FeedbackDetail): void {
+  if (detail.incoming) {
+    throw new Error("An Incoming comment cannot be copied into a prompt before it is used.");
+  }
 }
 
 function formatThreadEntryLines(
@@ -292,6 +305,7 @@ export function formatThreadPromptForAgent(
   detail: FeedbackDetail,
   options: PromptFormatOptions
 ): string {
+  assertNotIncoming(detail);
   const shortId = detail.item.id.slice(0, 8);
   return [
     `Address this feedback comment in workspace ${formatWorkspaceContext(options)}.`,
@@ -335,7 +349,9 @@ function formatOpenSectionLines(section: WorkspacePromptSectionInput): string[] 
 export function formatMultiWorkspaceOpenPromptForAgent(
   sections: readonly WorkspacePromptSectionInput[]
 ): string {
-  const nonEmpty = sections.filter((s) => s.details.length > 0);
+  const nonEmpty = sections
+    .map((s) => ({ ...s, details: s.details.filter((d) => !d.incoming) }))
+    .filter((s) => s.details.length > 0);
   if (nonEmpty.length === 0) {
     return "No open feedback comments.";
   }
