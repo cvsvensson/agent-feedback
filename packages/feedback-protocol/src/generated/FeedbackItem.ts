@@ -8,7 +8,12 @@ import type { ThreadId } from "./ThreadId.js";
 /**
  * Canonical feedback thread persisted per UUID at `.agent-feedback/threads/<uuid>.json`.
  */
-export type FeedbackItem = { schema_version: number, id: ThreadId, status: FeedbackStatus, anchor: ArtifactAnchor, source_hints?: Array<SourceHint>, created_at: string, updated_at: string, 
+export type FeedbackItem = { schema_version: number, id: ThreadId, status: FeedbackStatus, 
+/**
+ * `true` while the thread is resolved and the agent has acted on it since the user last
+ * resolved it; such threads wait for the user to accept (resolve) or reopen them.
+ */
+awaiting_review?: boolean, anchor: ArtifactAnchor, source_hints?: Array<SourceHint>, created_at: string, updated_at: string, 
 /**
  * Non-empty, ordered chronologically.
  */

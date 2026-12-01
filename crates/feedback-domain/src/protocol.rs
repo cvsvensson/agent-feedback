@@ -53,14 +53,20 @@ impl AnchorResolution {
 pub struct StatusCounts {
     pub open: u32,
     pub resolved: u32,
+    /// Resolved threads awaiting user review (included in `resolved`).
+    #[serde(default)]
+    pub awaiting_review: u32,
     pub total: u32,
 }
 
 impl StatusCounts {
-    pub fn increment(&mut self, status: FeedbackStatus) {
-        match status {
+    pub fn increment(&mut self, item: &FeedbackItem) {
+        match item.status {
             FeedbackStatus::Open => self.open += 1,
             FeedbackStatus::Resolved => self.resolved += 1,
+        }
+        if item.awaiting_review {
+            self.awaiting_review += 1;
         }
         self.total += 1;
     }
@@ -73,6 +79,8 @@ pub struct FeedbackSummary {
     pub short_id: String,
     pub etag: Sha256Hex,
     pub status: FeedbackStatus,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_review: bool,
     pub selector_kind: SelectorKind,
     pub target_summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +143,7 @@ impl FeedbackSummary {
             short_id: item.id.short_id(),
             etag,
             status: item.status,
+            awaiting_review: item.awaiting_review,
             selector_kind: item.anchor.selector.kind(),
             target_summary: item.anchor.target.summary_label(),
             target_path: item.anchor.target.path().cloned(),

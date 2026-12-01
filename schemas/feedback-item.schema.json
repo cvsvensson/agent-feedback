@@ -7,6 +7,10 @@
     "anchor": {
       "$ref": "#/$defs/ArtifactAnchor"
     },
+    "awaiting_review": {
+      "description": "`true` while the thread is resolved and the agent has acted on it since the user last\nresolved it; such threads wait for the user to accept (resolve) or reopen them.",
+      "type": "boolean"
+    },
     "comments": {
       "description": "Non-empty, ordered chronologically.",
       "type": "array",

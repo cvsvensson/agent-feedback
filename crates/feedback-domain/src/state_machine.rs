@@ -52,6 +52,7 @@ impl FeedbackItem {
             schema_version: CURRENT_SCHEMA_VERSION,
             id,
             status: FeedbackStatus::Open,
+            awaiting_review: false,
             anchor,
             source_hints,
             created_at: now,
@@ -69,8 +70,8 @@ impl FeedbackItem {
 
     /// Appends a comment to the thread.
     ///
-    /// If the thread is currently `resolved` and `author == AuthorKind::User`,
-    /// automatically transitions `status` back to `open` (`DESIGN.md §3.2`).
+    /// On a `resolved` thread, a `user` reply reopens it and an `agent` reply puts it back
+    /// up for review (`DESIGN.md §3.2`).
     pub fn reply(
         &mut self,
         body: String,
@@ -91,15 +92,22 @@ impl FeedbackItem {
             body,
             created_at: now,
         });
-        if self.status == FeedbackStatus::Resolved && author == AuthorKind::User {
-            self.status = FeedbackStatus::Open;
+        if self.status == FeedbackStatus::Resolved {
+            match author {
+                AuthorKind::User => {
+                    self.status = FeedbackStatus::Open;
+                    self.awaiting_review = false;
+                }
+                AuthorKind::Agent => self.awaiting_review = true,
+            }
         }
         self.updated_at = now;
         self.validate()?;
         Ok(())
     }
 
-    /// Marks the thread as `resolved` (allowed for both `user` and `agent`).
+    /// Marks the thread as `resolved` (allowed for both `user` and `agent`). Resolving as
+    /// `agent` leaves it awaiting user review; resolving as `user` accepts it.
     ///
     /// If `reply` is `Some(text)` with non-whitespace content, appends it as a comment first.
     pub fn resolve(
@@ -118,6 +126,7 @@ impl FeedbackItem {
             });
         }
         self.status = FeedbackStatus::Resolved;
+        self.awaiting_review = author.is_agent();
         self.updated_at = now;
         self.validate()?;
         Ok(())
@@ -142,6 +151,7 @@ impl FeedbackItem {
             });
         }
         self.status = FeedbackStatus::Open;
+        self.awaiting_review = false;
         self.updated_at = now;
         self.validate()?;
         Ok(())

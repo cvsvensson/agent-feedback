@@ -707,14 +707,17 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
     assert_eq!(summary2.comment_count, 2);
     assert_eq!(summary2.status, FeedbackStatus::Resolved);
 
+    assert!(summary2.awaiting_review);
+
     let mut counts = StatusCounts::default();
-    counts.increment(FeedbackStatus::Open);
-    counts.increment(FeedbackStatus::Resolved);
+    counts.increment(&create_user_thread(base));
+    counts.increment(&item);
     assert_eq!(
         counts,
         StatusCounts {
             open: 1,
             resolved: 1,
+            awaiting_review: 1,
             total: 2,
         }
     );
@@ -728,6 +731,62 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
     assert!(json.contains(r#""event":"store.updated""#));
     let decoded: HostEvent = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, event);
+}
+
+#[test]
+fn agent_resolution_awaits_user_review_across_cycles() {
+    let base = t0();
+    let at = |s: i64| base + Duration::seconds(s);
+    let mut item = create_user_thread(base);
+    assert!(!item.awaiting_review);
+
+    item.resolve(Some("Fixed.".to_string()), AuthorKind::Agent, at(1))
+        .unwrap();
+    assert!(item.awaiting_review);
+
+    // Agent follow-up keeps it in review; user reopening clears it.
+    item.reply("Also added a test.".to_string(), AuthorKind::Agent, at(2))
+        .unwrap();
+    assert!(item.awaiting_review);
+    item.reopen(Some("Not quite.".to_string()), AuthorKind::User, at(3))
+        .unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert!(!item.awaiting_review);
+
+    // Re-resolve by agent, then the user accepts by resolving.
+    item.resolve(None, AuthorKind::Agent, at(4)).unwrap();
+    assert!(item.awaiting_review);
+    item.resolve(None, AuthorKind::User, at(5)).unwrap();
+    assert_eq!(item.status, FeedbackStatus::Resolved);
+    assert!(!item.awaiting_review);
+
+    // A later agent note on the accepted thread puts it back up for review.
+    item.reply("One more thing.".to_string(), AuthorKind::Agent, at(6))
+        .unwrap();
+    assert!(item.awaiting_review);
+
+    // User reply on a thread under review reopens it.
+    item.reply("Why?".to_string(), AuthorKind::User, at(7)).unwrap();
+    assert_eq!(item.status, FeedbackStatus::Open);
+    assert!(!item.awaiting_review);
+
+    // A thread the user resolves directly never awaits review.
+    let mut own = create_user_thread(base);
+    own.resolve(None, AuthorKind::User, at(1)).unwrap();
+    assert!(!own.awaiting_review);
+}
+
+#[test]
+fn thread_files_without_awaiting_review_load_as_accepted() {
+    let mut item = create_user_thread(t0());
+    item.resolve(None, AuthorKind::User, t0()).unwrap();
+    let json = serde_json::to_string_pretty(&item).unwrap();
+    assert!(!json.contains("awaiting_review"));
+
+    let loaded: FeedbackItem = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded.status, FeedbackStatus::Resolved);
+    assert!(!loaded.awaiting_review);
+    assert!(loaded.validate().is_ok());
 }
 
 #[test]

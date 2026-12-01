@@ -96,6 +96,10 @@ pub struct FeedbackItem {
     pub schema_version: u32,
     pub id: ThreadId,
     pub status: FeedbackStatus,
+    /// `true` while the thread is resolved and the agent has acted on it since the user last
+    /// resolved it; such threads wait for the user to accept (resolve) or reopen them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_review: bool,
     pub anchor: ArtifactAnchor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_hints: Vec<SourceHint>,
@@ -115,6 +119,13 @@ impl FeedbackItem {
                     "unsupported schema_version {}; expected {CURRENT_SCHEMA_VERSION}",
                     self.schema_version
                 ),
+            ));
+        }
+
+        if self.awaiting_review && self.status != FeedbackStatus::Resolved {
+            return Err(DomainError::validation_field(
+                "awaiting_review",
+                "only resolved threads can await review",
             ));
         }
 

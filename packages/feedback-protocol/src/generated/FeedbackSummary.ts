@@ -10,4 +10,4 @@ import type { ThreadId } from "./ThreadId.js";
 /**
  * Compact projection returned by `list_feedback` (no base64 blobs).
  */
-export type FeedbackSummary = { id: ThreadId, short_id: string, etag: Sha256Hex, status: FeedbackStatus, selector_kind: SelectorKind, target_summary: string, target_path?: SafeRelativePath | null, best_source_hint?: SourceHint | null, quote_excerpt?: string | null, has_snapshot: boolean, snapshot_rel_path?: SafeRelativePath | null, first_comment: string, last_comment?: string | null, comment_count: number, created_at: string, updated_at: string, drift_status?: AnchorDriftStatus | null, };
+export type FeedbackSummary = { id: ThreadId, short_id: string, etag: Sha256Hex, status: FeedbackStatus, awaiting_review?: boolean, selector_kind: SelectorKind, target_summary: string, target_path?: SafeRelativePath | null, best_source_hint?: SourceHint | null, quote_excerpt?: string | null, has_snapshot: boolean, snapshot_rel_path?: SafeRelativePath | null, first_comment: string, last_comment?: string | null, comment_count: number, created_at: string, updated_at: string, drift_status?: AnchorDriftStatus | null, };

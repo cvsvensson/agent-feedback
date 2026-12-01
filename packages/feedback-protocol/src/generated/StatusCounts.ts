@@ -3,4 +3,8 @@
 /**
  * Aggregated feedback status counts across threads.
  */
-export type StatusCounts = { open: number, resolved: number, total: number, };
+export type StatusCounts = { open: number, resolved: number, 
+/**
+ * Resolved threads awaiting user review (included in `resolved`).
+ */
+awaiting_review: number, total: number, };

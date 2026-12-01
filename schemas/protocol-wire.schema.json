@@ -1084,6 +1084,10 @@
         "anchor": {
           "$ref": "#/$defs/ArtifactAnchor"
         },
+        "awaiting_review": {
+          "description": "`true` while the thread is resolved and the agent has acted on it since the user last\nresolved it; such threads wait for the user to accept (resolve) or reopen them.",
+          "type": "boolean"
+        },
         "comments": {
           "description": "Non-empty, ordered chronologically.",
           "type": "array",
@@ -1139,6 +1143,9 @@
       "description": "Compact projection returned by `list_feedback` (no base64 blobs).",
       "type": "object",
       "properties": {
+        "awaiting_review": {
+          "type": "boolean"
+        },
         "best_source_hint": {
           "anyOf": [
             {
@@ -1789,6 +1796,13 @@
       "description": "Aggregated feedback status counts across threads.",
       "type": "object",
       "properties": {
+        "awaiting_review": {
+          "description": "Resolved threads awaiting user review (included in `resolved`).",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "open": {
           "type": "integer",
           "format": "uint32",

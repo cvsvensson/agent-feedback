@@ -586,7 +586,7 @@ impl FeedbackService {
 
         let mut counts = StatusCounts::default();
         for stored in &path_scoped {
-            counts.increment(stored.item.status);
+            counts.increment(&stored.item);
         }
 
         let search_needle = query
