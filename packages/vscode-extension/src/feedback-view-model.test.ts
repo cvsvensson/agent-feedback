@@ -19,6 +19,7 @@ import {
 function makeDetail(partial: {
   id: ThreadId;
   status: "open" | "resolved";
+  awaitingReview?: boolean;
   createdAt: string;
   updatedAt?: string;
   body: string;
@@ -33,6 +34,7 @@ function makeDetail(partial: {
       schema_version: 1,
       id: partial.id,
       status: partial.status,
+      awaiting_review: partial.awaitingReview,
       anchor: {
         target: partial.target,
         selector: partial.selector,
@@ -144,7 +146,7 @@ test("formatThreadLocationLabel formats code, markdown, diff, PDF, and image anc
   assert.equal(formatThreadLocationLabel(diffOldDetail), "lib.rs:-12-14");
 });
 
-test("buildFeedbackTreeGroups sorts Open asc by created_at and Resolved desc by updated_at", () => {
+test("buildFeedbackTreeGroups sorts Open asc by created_at, To review asc, and Resolved desc by updated_at", () => {
   assert.deepEqual(buildFeedbackTreeGroups([]), []);
 
   const open1 = makeDetail({
@@ -200,6 +202,16 @@ test("buildFeedbackTreeGroups sorts Open asc by created_at and Resolved desc by 
     target: { kind: "workspace_file", path: "e.pdf", media_type: "pdf" },
     selector: { kind: "whole_artifact" },
   });
+  const toReview = makeDetail({
+    id: "00000006-0000-4000-8000-000000000006",
+    status: "resolved",
+    awaitingReview: true,
+    createdAt: "2026-11-30T06:00:00Z",
+    updatedAt: "2026-11-30T10:20:00Z",
+    body: "Agent resolved",
+    target: { kind: "workspace_file", path: "f.rs", media_type: "text" },
+    selector: { kind: "whole_artifact" },
+  });
 
   assert.equal(formatCommentPreview(open2), "First multiline comment");
 
@@ -209,9 +221,13 @@ test("buildFeedbackTreeGroups sorts Open asc by created_at and Resolved desc by 
     { detail: open2 },
     { detail: resolvedMiddle },
     { detail: resolvedNewest },
+    { detail: toReview },
   ]);
 
-  assert.equal(groups.length, 2);
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ["Open (2)", "To review (1)", "Resolved (3)"]
+  );
   assert.equal(groups[0]!.label, "Open (2)");
   assert.equal(groups[0]!.expandedByDefault, true);
   assert.deepEqual(
@@ -219,10 +235,15 @@ test("buildFeedbackTreeGroups sorts Open asc by created_at and Resolved desc by 
     [open2.item.id, open1.item.id]
   );
 
-  assert.equal(groups[1]!.label, "Resolved (3)");
-  assert.equal(groups[1]!.expandedByDefault, false);
+  assert.equal(groups[1]!.expandedByDefault, true);
   assert.deepEqual(
     groups[1]!.items.map((i) => i.detail.item.id),
+    [toReview.item.id]
+  );
+
+  assert.equal(groups[2]!.expandedByDefault, false);
+  assert.deepEqual(
+    groups[2]!.items.map((i) => i.detail.item.id),
     [resolvedNewest.item.id, resolvedMiddle.item.id, resolvedOldest.item.id]
   );
 });
@@ -450,6 +471,56 @@ test("stepReviewThread steps and wraps across mixed open/resolved & multi-file t
   assert.equal(resolvedStart.target?.detail.item.id, resImg.item.id);
   assert.equal(resolvedStart.index, 1);
   assert.equal(resolvedStart.total, 4);
+});
+
+test("stepReviewThread walks To review threads and keeps the walkthrough after Accept/Reopen", () => {
+  const make = (n: number, path: string, awaitingReview: boolean) =>
+    makeDetail({
+      id: `0000000${n}-0000-4000-8000-00000000000${n}`,
+      status: awaitingReview ? "resolved" : "open",
+      awaitingReview,
+      createdAt: `2026-11-30T10:0${n}:00Z`,
+      body: `Comment ${n}`,
+      target: { kind: "workspace_file", path, media_type: "text" },
+      selector: { kind: "whole_artifact" },
+    });
+  const open = make(1, "a.rs", false);
+  const r1 = make(2, "a.rs", true);
+  const r2 = make(3, "paper.pdf", true);
+  const r3 = make(4, "a.rs", true);
+  const entries = [r3, open, r2, r1].map((detail) => ({ detail }));
+
+  // Stepping from a To review thread stays among To review threads.
+  const s1 = stepReviewThread(entries, {
+    direction: "next",
+    currentThreadId: r1.item.id,
+  });
+  assert.equal(s1.target?.detail.item.id, r2.item.id);
+  assert.equal(s1.index, 2);
+  assert.equal(s1.total, 3);
+
+  // After accepting r2 (now plain resolved), the next step is r3, still k/3.
+  const accepted: FeedbackDetail = {
+    ...r2,
+    item: { ...r2.item, awaiting_review: false },
+  };
+  const afterAccept = entries.map((e) =>
+    e.detail.item.id === r2.item.id ? { detail: accepted } : e
+  );
+  const s2 = stepReviewThread(afterAccept, {
+    direction: "next",
+    currentThreadId: r2.item.id,
+    pinnedThreadIds: s1.pinnedThreadIds,
+  });
+  assert.equal(s2.target?.detail.item.id, r3.item.id);
+  assert.equal(s2.index, 3);
+  assert.equal(s2.total, 3);
+
+  // With nothing open, a fresh step starts in To review.
+  const reviewOnly = entries.filter((e) => e.detail.item.id !== open.item.id);
+  const fresh = stepReviewThread(reviewOnly, { direction: "next" });
+  assert.equal(fresh.target?.detail.item.id, r1.item.id);
+  assert.equal(fresh.total, 3);
 });
 
 test("resolveChatOpenCandidates prioritizes workbench.action.chat.open and IDE chat fallbacks", () => {

@@ -1,11 +1,13 @@
 import * as vscode from "vscode";
-import type { FeedbackDetail, FeedbackStatus } from "@agent-feedback/protocol";
+import type { FeedbackDetail } from "@agent-feedback/protocol";
 import type { FeedbackCommentsManager, ManagedThreadRecord } from "./comments";
 import {
   buildFeedbackTreeGroups,
   formatCommentPreview,
   formatThreadLocationLabel,
   resolveThreadReviewPosition,
+  type ThreadSection,
+  threadSection,
 } from "./feedback-view-model";
 import type { WorkspaceSession } from "./session";
 import {
@@ -27,7 +29,7 @@ export interface FeedbackTreeThreadNode {
 
 export interface FeedbackTreeGroupNode {
   kind: "group";
-  status: FeedbackStatus;
+  section: ThreadSection;
   label: string;
   count: number;
   expandedByDefault: boolean;
@@ -36,10 +38,19 @@ export interface FeedbackTreeGroupNode {
 
 export type FeedbackTreeNode = FeedbackTreeGroupNode | FeedbackTreeThreadNode;
 
+const SECTION_TREE_STYLE: Record<
+  ThreadSection,
+  { status: string; contextValue: string; icon: string }
+> = {
+  open: { status: "Open", contextValue: "openThread", icon: "comment" },
+  review: { status: "To review", contextValue: "reviewThread", icon: "eye" },
+  resolved: { status: "Resolved", contextValue: "resolvedThread", icon: "check" },
+};
+
 function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   const fullLoc = formatThreadLocationLabel(detail, { fullPath: true });
   const shortId = detail.item.id.slice(0, 8);
-  const status = detail.item.status === "open" ? "Open" : "Resolved";
+  const status = SECTION_TREE_STYLE[threadSection(detail)].status;
   const md = new vscode.MarkdownString();
   md.isTrusted = false;
   md.appendMarkdown(`**${fullLoc}** · \`[${shortId}]\` · _${status}_\n\n`);
@@ -88,9 +99,8 @@ export class FeedbackTreeDataProvider
           ? vscode.TreeItemCollapsibleState.Expanded
           : vscode.TreeItemCollapsibleState.Collapsed
       );
-      item.id = `group:${element.status}`;
-      item.contextValue =
-        element.status === "open" ? "groupOpen" : "groupResolved";
+      item.id = `group:${element.section}`;
+      item.contextValue = element.section === "open" ? "groupOpen" : undefined;
       return item;
     }
 
@@ -101,12 +111,9 @@ export class FeedbackTreeDataProvider
     item.id = `${session.workspaceRoot}::${detail.item.id}`;
     item.description = preview;
     item.tooltip = buildThreadTooltip(detail);
-    item.contextValue =
-      detail.item.status === "open" ? "openThread" : "resolvedThread";
-    item.iconPath =
-      detail.item.status === "open"
-        ? new vscode.ThemeIcon("comment")
-        : new vscode.ThemeIcon("check");
+    const style = SECTION_TREE_STYLE[threadSection(detail)];
+    item.contextValue = style.contextValue;
+    item.iconPath = new vscode.ThemeIcon(style.icon);
     item.command = {
       command: "agentFeedback.openThread",
       title: "Open Feedback Comment",
@@ -126,7 +133,7 @@ export class FeedbackTreeDataProvider
       const groups = buildFeedbackTreeGroups(nodes);
       return groups.map((group) => ({
         kind: "group",
-        status: group.status,
+        section: group.section,
         label: group.label,
         count: group.count,
         expandedByDefault: group.expandedByDefault,
@@ -174,17 +181,10 @@ export async function revealFeedbackThread(
 
   const existingPinned = commentsManager.getPinnedReviewThreadIds();
   if (!existingPinned || !existingPinned.includes(detail.item.id)) {
-    if (detail.item.status === "open") {
-      commentsManager.setPinnedReviewThreadIds(null);
-    } else {
-      const posScope = resolveThreadReviewPosition(
-        commentsManager.getAllThreads(),
-        detail.item.id
-      );
-      commentsManager.setPinnedReviewThreadIds(
-        posScope.list.map((r) => r.detail.item.id)
-      );
-    }
+    commentsManager.setPinnedReviewThreadIds(
+      resolveThreadReviewPosition(commentsManager.getAllThreads(), detail.item.id)
+        .pinnedThreadIds
+    );
   }
 
   commentsManager.setActiveInspectedThread(session, detail.item.id);

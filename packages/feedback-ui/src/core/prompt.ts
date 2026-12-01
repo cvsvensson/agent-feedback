@@ -134,7 +134,7 @@ export function formatSingleThreadPrompt(
 
   lines.push("");
   lines.push("Resolve when fixed via MCP `resolve_feedback` or CLI:");
-  lines.push(`\`${cli} resolve ${shortId} --reply "<summary>"\``);
+  lines.push(`\`${cli} resolve ${shortId} --reply "<summary>" --as agent\``);
 
   return lines.join("\n");
 }

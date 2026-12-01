@@ -25,6 +25,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 2. **Minimal 2-State Lifecycle (`open` | `resolved`):**
    - Creating a comment sets `status = "open"`.
    - Agent (or user) fixes the issue and calls `resolve_feedback` with an optional short `reply` note explaining the change -> appends comment (if `reply` is non-empty) and sets `status = "resolved"`.
+   - A thread resolved by the agent is `awaiting_review` until the user accepts it (resolves it as `user`) or reopens it; a thread the user resolves is accepted directly.
    - Replying as `user` on a `resolved` thread—or calling `reopen`—sets `status = "open"`.
    - Deleting (`delete`) physically removes `.agent-feedback/threads/<uuid>.json` from disk.
 3. **Polymorphic Without Special-Casing:** Anchors factor cleanly into **what** (`ArtifactTarget`) and **where** (`AnchorSelector`), routed uniformly through `ViewerRegistry`, `FeedbackTransport`, `GitProvider`, `AnchorReconciler`, and `SourceResolver`.
@@ -145,6 +146,9 @@ pub struct FeedbackItem {
     pub schema_version: u32,
     pub id: ThreadId,
     pub status: FeedbackStatus,
+    /// Resolved, and the agent acted last; waits for the user to accept or reopen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_review: bool,
     pub anchor: ArtifactAnchor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_hints: Vec<SourceHint>,
@@ -161,10 +165,12 @@ pub struct FeedbackItem {
 | *(none)* | `user` \| `agent` | `create(anchor, body, author, source_hints)` | **`open`** | Validates anchor & non-empty `body`; writes 1st `CommentMessage`. |
 | `open` | `user` \| `agent` | `reply(body, author)` | `open` | Validates non-empty `body`; appends `CommentMessage`. |
 | `resolved` | **`user`** | `reply(body, user)` | **`open`** | Appends `CommentMessage` and **automatically reopens** thread to `open`. |
-| `resolved` | `agent` | `reply(body, agent)` | `resolved` | Appends follow-up `CommentMessage`; stays `resolved`. |
-| `open` \| `resolved` | `user` \| `agent` | `resolve(reply?, author)` | **`resolved`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = resolved`. |
-| `open` \| `resolved` | `user` \| `agent` | `reopen(reply?, author)` | **`open`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = open`. |
+| `resolved` | `agent` | `reply(body, agent)` | `resolved` | Appends follow-up `CommentMessage`; stays `resolved` and sets `awaiting_review`. |
+| `open` \| `resolved` | `user` \| `agent` | `resolve(reply?, author)` | **`resolved`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = resolved` and `awaiting_review = (author == agent)`. Resolving as `user` is how a thread under review is accepted. |
+| `open` \| `resolved` | `user` \| `agent` | `reopen(reply?, author)` | **`open`** | If `reply` is non-empty `Some(text)`, appends `CommentMessage`; sets `status = open` and clears `awaiting_review`. |
 | `open` \| `resolved` | `user` \| `agent` | `delete` | *(deleted)* | Physically deletes `.agent-feedback/threads/<uuid>.json` from disk. |
+
+Thread files without `awaiting_review` (written before it existed) load as accepted.
 
 ### 3.3 Factored `ArtifactAnchor` (`ArtifactTarget` + `AnchorSelector`)
 - **`ArtifactTarget`:**
@@ -180,8 +186,8 @@ pub struct FeedbackItem {
   - `SpatialRegion { page?, diff_side?, geometry: Geometry2D, viewport: ViewportInfo, snapshot?, context_snapshot?, nearby_text?, outline_path }`
 
 ### 3.4 Wire Projections & Requests (`protocol.rs`)
-- `StatusCounts { open: u32, resolved: u32, total: u32 }`
-- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_rel_path`, `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`.
+- `StatusCounts { open: u32, resolved: u32, awaiting_review: u32, total: u32 }` (`awaiting_review` counts resolved threads awaiting review, so it is part of `resolved`)
+- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `awaiting_review`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_rel_path`, `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`.
 - `WorkspaceFileEntry { path, media_type, size_bytes, open_count, resolved_count, total_count }`
 - `GitDiffFileSummary { new_path, old_path?, change_kind, media_type, basis, additions, deletions, is_binary, open_count, resolved_count, total_count }`
 - `CreateFeedbackRequest { anchor, body, author, source_hints }`
@@ -244,11 +250,11 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 - **Deterministic:** the same action always gives the same result, independent of hidden state or timing.
 
 ### 6.2 `packages/feedback-ui` (Native TypeScript/DOM + `esbuild`)
-- **Single Top Strip:** One solid strip holding viewer controls (PDF page readout, zoom, `Fit`; image zoom/`Fit`; Markdown `Preview`/`Raw`), an `N open` button that steps through open comments, and a `Resolved (M)` toggle that shows or hides resolved comments. Items with nothing to show are hidden, and the strip disappears when empty. The standalone browser also shows a file/diff picker here.
+- **Single Top Strip:** One solid strip holding viewer controls (PDF page readout, zoom, `Fit`; image zoom/`Fit`; Markdown `Preview`/`Raw`), an `N open` button that steps through open comments, an `N to review` button that steps through comments awaiting review, and a `Resolved (M)` toggle that shows or hides accepted resolved comments. Comments awaiting review are always shown. Items with nothing to show are hidden, and the strip disappears when empty. The standalone browser also shows a file/diff picker here.
 - **Creating Comments:** Right-click opens a small menu: with a text selection it offers `Copy`, `Add Comment`, and on PDFs `Comment on Region...`; otherwise `Add Comment Here` (plus `Comment on Region...` on PDFs and images). `Comment on Whole File` is always last. `Comment on Region...` arms a one-shot crosshair drag; `Shift`+drag draws a region directly. In the code and diff viewers, clicking or dragging over line numbers selects a line range.
 - **Composer:** A textarea with `Cancel`, `Save` (`Ctrl+Enter`) and `Save & Copy` (`Ctrl+Shift+Enter`, saves and copies the agent prompt). Saving closes the composer; `Escape` cancels.
 - **Markers:** Regions are drawn as outlined boxes with a `#N` corner tag and PDF text comments as highlights; both are pass-through, so text inside them can still be selected and copied. Clicking a box edge, tag, pin or highlight opens its card.
-- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
+- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept`. An accepted card stays open until it is closed or the review steps on. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
 - **Transports (`packages/feedback-protocol`):**
   - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `subscribe`.
   - Implementations: `HttpWsTransport` (`agent-feedback open`), `VsCodeWebviewTransport` (`postMessage` relayed to `--stdio-rpc`; also delegates copy, stepping and source-hint navigation to the extension), and `MockMemoryTransport` (tests).
@@ -261,11 +267,11 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 
 ### 6.3 `packages/vscode-extension` (Thin Native IDE UX)
 - Spawns `agent-feedback serve --stdio-rpc` per workspace folder (`StdioRpcClient` with clean `stdin` EOF shutdown and `host.event` subscription).
-- **Text & Diff Comments:** `vscode.CommentController` threads in file and Git diff editors, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`. The composer has `Save`, `Save & Copy` and `Cancel`; thread headers carry `‹` / `›` stepping, `Copy`, `Resolve` / `Reopen` and delete.
+- **Text & Diff Comments:** `vscode.CommentController` threads in file and Git diff editors, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`. The composer has `Save`, `Save & Copy` and `Cancel`; thread headers carry `‹` / `›` stepping, `Copy`, `Resolve` / `Accept` / `Reopen` and delete.
 - **PDF, Image & Markdown Webviews:** Opt-in custom editors (`agentFeedback.pdfViewer`, `agentFeedback.imageViewer`, `priority: "option"`), reached via `Annotate PDF/Image in AgentFeedback`, plus **`Open Annotated Preview`** for Markdown, all mounting `packages/feedback-ui`.
-- **Review Stepping:** `Alt+[` / `Alt+]` and the card/header steppers move through comments across the whole workspace, opening the right file or webview. Stepping stays within the current comment's status: open comments in creation order, resolved comments newest first.
-- **Feedback Sidebar:** An Activity Bar view lists `Open (N)` (expanded) and `Resolved (M)` (collapsed) threads across all file types, with inline copy, resolve/reopen and delete; clicking an item reveals it.
-- **Agent Handoff (Clipboard):** One prompt format (`prompt-format.ts`) for every copy action. It is self-contained: workspace path, location, quote, source hints, crop PNG paths, full comment history, and the MCP/CLI command to resolve. The status bar shows `Copy N open` (copies all open comments), and single comments are copied from cards, comment headers, the sidebar, or `Save & Copy`. `Send Open Feedback to Agent` (command palette) copies the same prompt and tries to open the host's chat with it.
+- **Review Stepping:** `Alt+[` / `Alt+]` and the card/header steppers move through comments across the whole workspace, opening the right file or webview. Stepping stays within the current comment's section: open and to-review comments in creation order, resolved comments newest first. A to-review or resolved walkthrough keeps its list while comments in it are accepted or reopened, so after `Accept` or `Reopen` the next step is the next comment of that walkthrough. With no current comment, stepping starts in Open, then To review, then Resolved.
+- **Feedback Sidebar:** An Activity Bar view lists `Open (N)` and `To review (M)` (expanded) and `Resolved (K)` (collapsed) threads across all file types, with inline copy, resolve / accept / reopen and delete; clicking an item reveals it.
+- **Agent Handoff (Clipboard):** One prompt format (`prompt-format.ts`) for every copy action. It is self-contained: workspace path, location, quote, source hints, crop PNG paths, full comment history, and the MCP/CLI command to resolve. The status bar shows `Copy N open` (copies all open comments), followed by `· M to review` when the agent has resolved comments the user has not accepted (just `M to review`, opening the sidebar, when nothing is open), and single comments are copied from cards, comment headers, the sidebar, or `Save & Copy`. `Send Open Feedback to Agent` (command palette) copies the same prompt and tries to open the host's chat with it.
 
 ---
 
@@ -278,7 +284,7 @@ Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`f
 | :--- | :--- | :--- |
 | `list_feedback` | `status?: ("open" \| "resolved")[]` *(default `["open"]`)*, `path?: string` *(matches target **or** `source_hints`)*, `kind?: SelectorKind`, `limit?: u32`, `offset?: u32` | Returns `StatusCounts` + compact `FeedbackSummary[]` (`first_comment`, `last_comment`, `comment_count`, `target_summary`, `best_source_hint`, 200-char `quote_excerpt`, `snapshot_rel_path`—never base64). |
 | `get_feedback` | `id: string` *(UUID or $\ge 6$-char prefix)*, `include_images?: bool` *(default `true`)*, `include_context_image?: bool` *(default `true`)* | Returns `FeedbackDetail` (`FeedbackItem` + live `AnchorResolution` + `etag`) in `TextContent`, **plus** inline MCP `ImageContent` (`image/png` base64) for `snapshot` and `context_snapshot`. |
-| `resolve_feedback` | `id: string`, `reply?: string`, `expected_etag?: string` | Appends agent `reply` if non-empty and sets `status = "resolved"`. |
+| `resolve_feedback` | `id: string`, `reply?: string`, `expected_etag?: string` | Appends agent `reply` if non-empty and sets `status = "resolved"`, awaiting user review. |
 | `reply_feedback` | `id: string`, `body: string`, `expected_etag?: string` | Appends agent comment to thread. |
 | `reopen_feedback` | `id: string`, `reply?: string`, `expected_etag?: string` | Appends agent `reply` if non-empty and sets `status = "open"`. |
 | `create_feedback` | `anchor: ArtifactAnchor`, `body: string`, `source_hints?: SourceHint[]` | Auto-populates `TextQuote`/`sha256` & runs `SourceResolver`; creates `open` thread as `agent`. |

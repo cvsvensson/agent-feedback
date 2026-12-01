@@ -39,7 +39,7 @@ function formatResolveCliCommand(
   shortId: string,
   binaryPath?: string | null
 ): string {
-  return `${formatCliBinaryInvocation(binaryPath)} resolve ${shortId} --reply "Summary of fix"`;
+  return `${formatCliBinaryInvocation(binaryPath)} resolve ${shortId} --reply "Summary of fix" --as agent`;
 }
 
 function getTargetFileDisplay(detail: FeedbackDetail): string {
@@ -372,7 +372,7 @@ export function formatAllOpenPromptForAgent(
 
   lines.push(
     "",
-    "Resolve each fixed item via MCP `resolve_feedback` or its CLI `resolve <short_id> --reply \"...\"` command above."
+    "Resolve each fixed item via MCP `resolve_feedback` or its CLI `resolve <short_id> --reply \"...\" --as agent` command above."
   );
 
   return lines.join("\n");

@@ -99,6 +99,15 @@ export function mountApp(
     },
   }) as HTMLButtonElement;
 
+  const reviewCountBtn = el("button", {
+    type: "button",
+    className: "af-strip-open-btn af-strip-review-btn hidden",
+    title: "Jump to next comment to review",
+    onClick: () => {
+      void store.cycleReviewThread();
+    },
+  }) as HTMLButtonElement;
+
   const resolvedToggleBtn = el("button", {
     type: "button",
     className: "af-strip-resolved-btn hidden",
@@ -117,7 +126,13 @@ export function mountApp(
       "aria-label": "Document controls",
     },
     el("div", { className: "af-top-strip-left" }, filePickerSelect, viewerLeftHost),
-    el("div", { className: "af-top-strip-right" }, openCountBtn, resolvedToggleBtn)
+    el(
+      "div",
+      { className: "af-top-strip-right" },
+      openCountBtn,
+      reviewCountBtn,
+      resolvedToggleBtn
+    )
   );
 
   const errorBanner = el("div", {
@@ -334,16 +349,16 @@ export function mountApp(
     }
 
     const counts = store.getDocumentCounts();
-    if (counts.open > 0) {
-      openCountBtn.textContent = `${counts.open} open`;
-      openCountBtn.classList.remove("hidden");
-    } else {
-      openCountBtn.textContent = "";
-      openCountBtn.classList.add("hidden");
-    }
+    const accepted = counts.resolved - counts.awaiting_review;
+    setCountButton(openCountBtn, counts.open, `${counts.open} open`);
+    setCountButton(
+      reviewCountBtn,
+      counts.awaiting_review,
+      `${counts.awaiting_review} to review`
+    );
 
-    if (counts.resolved > 0) {
-      resolvedToggleBtn.textContent = `Resolved (${counts.resolved})`;
+    if (accepted > 0) {
+      resolvedToggleBtn.textContent = `Resolved (${accepted})`;
       resolvedToggleBtn.setAttribute("aria-pressed", String(state.showResolved));
       resolvedToggleBtn.classList.toggle("is-active", state.showResolved);
       resolvedToggleBtn.classList.remove("hidden");
@@ -354,8 +369,13 @@ export function mountApp(
 
     const hasViewerControls = viewerLeftHost.childNodes.length > 0;
     const anyStripItem =
-      showFilePicker || hasViewerControls || counts.open > 0 || counts.resolved > 0;
+      showFilePicker || hasViewerControls || counts.total > 0;
     topStrip.classList.toggle("hidden", !anyStripItem);
+  }
+
+  function setCountButton(btn: HTMLElement, count: number, label: string): void {
+    btn.textContent = count > 0 ? label : "";
+    btn.classList.toggle("hidden", count === 0);
   }
 
   async function syncViewerStage(state: DocumentViewerState): Promise<void> {

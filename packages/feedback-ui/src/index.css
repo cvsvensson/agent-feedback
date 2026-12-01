@@ -258,6 +258,11 @@ body,
   filter: brightness(1.06);
 }
 
+.af-strip-review-btn {
+  background: var(--af-status-resolved-bg);
+  color: var(--af-status-resolved);
+}
+
 .af-strip-resolved-btn {
   display: inline-flex;
   align-items: center;

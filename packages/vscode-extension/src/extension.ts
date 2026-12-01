@@ -98,10 +98,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
     let open = 0;
     let resolved = 0;
+    let toReview = 0;
     let missingBinary = false;
     for (const session of sessions.values()) {
       open += session.counts.open;
       resolved += session.counts.resolved;
+      toReview += session.counts.awaiting_review;
       if (session.rpc.getStatus() === "missing_binary") {
         missingBinary = true;
       }
@@ -122,14 +124,17 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
+    const reviewSuffix = toReview > 0 ? ` · ${toReview} to review` : "";
+    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved.`;
     if (open > 0) {
-      statusBar.text = `$(clippy) Copy ${open} open`;
+      statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
-      statusBar.tooltip = `AgentFeedback: ${open} open, ${resolved} resolved thread(s). Click to copy open feedback instructions for Antigravity or Claude Code.`;
+      statusBar.tooltip = `${summary} Click to copy open feedback instructions for Antigravity or Claude Code.`;
     } else {
-      statusBar.text = "$(comment) 0 open";
+      statusBar.text =
+        toReview > 0 ? `$(eye) ${toReview} to review` : "$(comment) 0 open";
       statusBar.command = "agentFeedback.threadsView.focus";
-      statusBar.tooltip = `AgentFeedback: 0 open, ${resolved} resolved thread(s). Click to open Feedback sidebar.`;
+      statusBar.tooltip = `${summary} Click to open the Feedback sidebar.`;
     }
     statusBar.show();
   };
@@ -350,7 +355,12 @@ export function activate(context: vscode.ExtensionContext): void {
       workspaceRoot: key,
       workspaceName: folder.name,
       rpc,
-      counts: { open: 0, resolved: 0, total: 0 } satisfies StatusCounts,
+      counts: {
+        open: 0,
+        resolved: 0,
+        awaiting_review: 0,
+        total: 0,
+      } satisfies StatusCounts,
       dispose: () => {
         unsubscribe();
         rpc.dispose();
@@ -432,6 +442,11 @@ export function activate(context: vscode.ExtensionContext): void {
       "agentFeedback.resolveThread",
       (target: vscode.CommentThread | ThreadActionTarget) =>
         commentsManager.resolveThread(target)
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.acceptThread",
+      (target: vscode.CommentThread | ThreadActionTarget) =>
+        commentsManager.acceptThread(target)
     ),
     vscode.commands.registerCommand(
       "agentFeedback.reopenThread",

@@ -3,10 +3,10 @@
 > **Spec:** [DESIGN.md](./DESIGN.md) · **Rules:** [AGENTS.md](./AGENTS.md)
 
 ## Current State
-Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.3.0 is packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
+Everything in [DESIGN.md](./DESIGN.md) is built and committed on `main`, and v0.4.0 is packaged as a `.vsix` with all gates green. The VS Code UI follows the UX principles in [DESIGN.md §6.1](./DESIGN.md#61-ux-principles); what remains is proving it in real use and cleaning up the code base.
 
 ## Phase 1 — Playtest Loop
-The owner uses the 0.3.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
+The owner uses the 0.4.0 `.vsix` in their real workflow. Each piece of feedback becomes one small fix: check it against the UX principles, implement, run the gates, commit, repackage, hand back.
 
 ## Phase 2 — Code-Health Audit & Cleanup
 After two discarded UIs, audit the code base and remove what is found:

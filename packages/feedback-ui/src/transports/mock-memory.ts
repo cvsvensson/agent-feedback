@@ -437,6 +437,7 @@ export class MockMemoryTransport implements FeedbackTransport {
       short_id: item.id.slice(0, 8),
       etag: this.computeEtag(item),
       status: item.status,
+      awaiting_review: item.awaiting_review,
       selector_kind: item.anchor.selector.kind,
       target_summary: targetSummary,
       target_path: targetPath,
@@ -678,6 +679,7 @@ export class MockMemoryTransport implements FeedbackTransport {
     const counts: StatusCounts = {
       open: pathScoped.filter((i) => i.status === "open").length,
       resolved: pathScoped.filter((i) => i.status === "resolved").length,
+      awaiting_review: pathScoped.filter((i) => i.awaiting_review).length,
       total: pathScoped.length,
     };
 
@@ -783,9 +785,14 @@ export class MockMemoryTransport implements FeedbackTransport {
       body: input.body,
       created_at: now,
     });
-    // Replying as `user` on a resolved thread automatically reopens it!
-    if (item.status === "resolved" && input.author === "user") {
-      item.status = "open";
+    // Mirrors `FeedbackItem::reply`: user reopens, agent puts it back up for review.
+    if (item.status === "resolved") {
+      if (input.author === "user") {
+        item.status = "open";
+        item.awaiting_review = false;
+      } else {
+        item.awaiting_review = true;
+      }
     }
     item.updated_at = now;
 
@@ -817,6 +824,7 @@ export class MockMemoryTransport implements FeedbackTransport {
       });
     }
     item.status = "resolved";
+    item.awaiting_review = input?.author === "agent";
     item.updated_at = now;
 
     const detail = this.toDetail(item);
@@ -847,6 +855,7 @@ export class MockMemoryTransport implements FeedbackTransport {
       });
     }
     item.status = "open";
+    item.awaiting_review = false;
     item.updated_at = now;
 
     const detail = this.toDetail(item);

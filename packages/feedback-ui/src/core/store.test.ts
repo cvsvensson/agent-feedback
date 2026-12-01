@@ -75,10 +75,10 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(t1.item.status, "open");
   assert.equal(t1.item.comments.length, 1);
   assert.equal(t1.item.comments[0]!.author, "user");
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
   assert.equal(store.getVisibleTargetThreads().length, 1);
 
-  // 2. Agent resolves thread with reply -> status transitions to "resolved" & hides from visible threads when showResolved=false
+  // 2. Agent resolves thread with reply -> "resolved" but awaiting review, so it stays visible
   const resolved = await transport.resolveFeedback(t1.item.id, {
     author: "agent",
     reply: "Verified clamping in `ViewportRect::clamped` and added test.",
@@ -88,7 +88,27 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(resolved.item.status, "resolved");
   assert.equal(resolved.item.comments.length, 2);
   assert.equal(resolved.item.comments[1]!.author, "agent");
-  assert.deepEqual(store.getDocumentCounts(), { open: 0, resolved: 1, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), {
+    open: 0,
+    resolved: 1,
+    awaiting_review: 1,
+    total: 1,
+  });
+  assert.equal(store.getVisibleTargetThreads().length, 1);
+
+  // User accepts it from its open card -> card stays shown until deselected, then hides
+  await store.selectThread(t1.item.id);
+  const accepted = await store.resolveThread(t1.item.id);
+  assert.ok(accepted && !accepted.item.awaiting_review);
+  assert.equal(store.getSnapshot().selectedThreadId, t1.item.id);
+  assert.equal(store.getVisibleTargetThreads().length, 1);
+  assert.deepEqual(store.getDocumentCounts(), {
+    open: 0,
+    resolved: 1,
+    awaiting_review: 0,
+    total: 1,
+  });
+  await store.selectThread(null);
   assert.equal(store.getVisibleTargetThreads().length, 0);
 
   // Jumping to a single resolved thread temporarily reveals ONLY that resolved thread without flipping showResolved=true
@@ -113,7 +133,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   assert.equal(reopened.item.status, "open");
   assert.equal(reopened.item.comments.length, 3);
   assert.equal(reopened.item.comments[2]!.author, "user");
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
 
   // 4. Create second open thread & test cycleOpenThread
   const t2 = await store.createThread(
@@ -124,7 +144,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
     "Add module doc example."
   );
   assert.ok(t2);
-  assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, total: 2 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, total: 2 });
 
   const cycled1 = await store.cycleOpenThread();
   assert.equal(cycled1?.item.id, t1.item.id);
@@ -153,7 +173,7 @@ test("DocumentViewerStore 2-state lifecycle: create -> agent resolve -> user rep
   // 6. Delete thread removes it physically
   const deleted = await store.deleteThread(t2.item.id);
   assert.equal(deleted, true);
-  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, total: 1 });
+  assert.deepEqual(store.getDocumentCounts(), { open: 1, resolved: 0, awaiting_review: 0, total: 1 });
   await assert.rejects(
     () => transport.getFeedback(t2.item.id),
     (err: unknown) => err instanceof TransportError && err.code === "not_found"

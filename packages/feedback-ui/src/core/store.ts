@@ -232,6 +232,11 @@ function parseInitialTargetInput(
   };
 }
 
+/** Accepted resolved threads; hidden unless resolved comments are shown. */
+function isHiddenWhenResolvedOff(detail: FeedbackDetail): boolean {
+  return detail.item.status === "resolved" && !detail.item.awaiting_review;
+}
+
 export class DocumentViewerStore {
   private readonly transport: FeedbackTransport;
   private readonly listeners = new Set<(state: DocumentViewerState) => void>();
@@ -333,7 +338,7 @@ export class DocumentViewerStore {
     let nextSelected = this.state.selectedThreadId;
     if (!show && nextSelected) {
       const selected = this.state.threadsById.get(nextSelected);
-      if (selected && selected.item.status === "resolved") {
+      if (selected && isHiddenWhenResolvedOff(selected)) {
         nextSelected = null;
       }
     }
@@ -410,9 +415,7 @@ export class DocumentViewerStore {
     }
     const revealedId = this.state.revealedResolvedThreadId;
     return all.filter(
-      (d) =>
-        d.item.status === "open" ||
-        (revealedId !== null && d.item.id === revealedId)
+      (d) => !isHiddenWhenResolvedOff(d) || d.item.id === revealedId
     );
   }
 
@@ -420,11 +423,18 @@ export class DocumentViewerStore {
     const all = this.getAllTargetThreads();
     let open = 0;
     let resolved = 0;
+    let awaitingReview = 0;
     for (const d of all) {
       if (d.item.status === "open") open += 1;
       else resolved += 1;
+      if (d.item.awaiting_review) awaitingReview += 1;
     }
-    return { open, resolved, total: all.length };
+    return {
+      open,
+      resolved,
+      awaiting_review: awaitingReview,
+      total: all.length,
+    };
   }
 
   getSelectedThreadDetail(): FeedbackDetail | null {
@@ -741,15 +751,23 @@ export class DocumentViewerStore {
   }
 
   async cycleOpenThread(): Promise<FeedbackDetail | null> {
-    const openThreads = this.getAllTargetThreads().filter(
-      (d) => d.item.status === "open"
-    );
-    if (openThreads.length === 0) return null;
+    return this.cycleThreadAmong((d) => d.item.status === "open");
+  }
+
+  async cycleReviewThread(): Promise<FeedbackDetail | null> {
+    return this.cycleThreadAmong((d) => Boolean(d.item.awaiting_review));
+  }
+
+  private async cycleThreadAmong(
+    include: (detail: FeedbackDetail) => boolean
+  ): Promise<FeedbackDetail | null> {
+    const threads = this.getAllTargetThreads().filter(include);
+    if (threads.length === 0) return null;
 
     const curIdx = this.state.selectedThreadId
-      ? openThreads.findIndex((d) => d.item.id === this.state.selectedThreadId)
+      ? threads.findIndex((d) => d.item.id === this.state.selectedThreadId)
       : -1;
-    const next = openThreads[(curIdx + 1) % openThreads.length]!;
+    const next = threads[(curIdx + 1) % threads.length]!;
     return this.selectThread(next.item.id, { scroll: true });
   }
 
@@ -867,9 +885,11 @@ export class DocumentViewerStore {
       });
       await this.commitThreadUpdate(updated);
       if (!this.state.showResolved && this.state.selectedThreadId === threadId) {
+        // An accepted thread stays shown so the review can step on from it.
+        const keepShown = existing?.item.awaiting_review ? threadId : null;
         this.setState({
-          selectedThreadId: null,
-          revealedResolvedThreadId: null,
+          selectedThreadId: keepShown,
+          revealedResolvedThreadId: keepShown,
         });
       }
       return updated;

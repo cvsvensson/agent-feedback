@@ -125,7 +125,7 @@ test("formatThreadPromptForAgent preserves full untruncated comments, replies, c
   assert.ok(prompt.includes("MCP `resolve_feedback`"));
   assert.ok(
     prompt.includes(
-      '`C:\\Users\\svens\\Projects\\AgentFeedback\\target\\debug\\agent-feedback.exe resolve a1b2c3d4 --reply "Summary of fix"`'
+      '`C:\\Users\\svens\\Projects\\AgentFeedback\\target\\debug\\agent-feedback.exe resolve a1b2c3d4 --reply "Summary of fix" --as agent`'
     )
   );
 });
@@ -261,8 +261,8 @@ test("formatAllOpenPromptForAgent groups threads cleanly by file without truncat
   // PDF text + source hint + per-thread resolve CLI + MCP mention
   assert.ok(allPrompt.includes("- [33333333] `docs/paper.pdf (p.3)` (PDF text, x=0.12..0.45 y=0.30..0.34)"));
   assert.ok(allPrompt.includes("docs/paper.tex:88-92"));
-  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 11111111 --reply \"Summary of fix\"`"));
-  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 33333333 --reply \"Summary of fix\"`"));
+  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 11111111 --reply \"Summary of fix\" --as agent`"));
+  assert.ok(allPrompt.includes("`/usr/local/bin/agent-feedback resolve 33333333 --reply \"Summary of fix\" --as agent`"));
   assert.ok(allPrompt.includes("MCP `resolve_feedback`"));
 
   assert.equal(

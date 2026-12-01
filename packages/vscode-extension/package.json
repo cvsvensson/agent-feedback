@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -53,6 +53,11 @@
         "command": "agentFeedback.resolveThread",
         "title": "Resolve",
         "icon": "$(check)"
+      },
+      {
+        "command": "agentFeedback.acceptThread",
+        "title": "Accept",
+        "icon": "$(pass)"
       },
       {
         "command": "agentFeedback.reopenThread",
@@ -211,7 +216,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == resolvedThread)",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == reviewThread || viewItem == resolvedThread)",
           "group": "inline@1"
         },
         {
@@ -220,14 +225,19 @@
           "group": "inline@2"
         },
         {
-          "command": "agentFeedback.reopenThread",
-          "when": "view == agentFeedback.threadsView && viewItem == resolvedThread",
+          "command": "agentFeedback.acceptThread",
+          "when": "view == agentFeedback.threadsView && viewItem == reviewThread",
           "group": "inline@2"
         },
         {
-          "command": "agentFeedback.deleteThread",
-          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == resolvedThread)",
+          "command": "agentFeedback.reopenThread",
+          "when": "view == agentFeedback.threadsView && (viewItem == reviewThread || viewItem == resolvedThread)",
           "group": "inline@3"
+        },
+        {
+          "command": "agentFeedback.deleteThread",
+          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem == reviewThread || viewItem == resolvedThread)",
+          "group": "inline@4"
         }
       ],
       "comments/commentThread/context": [
@@ -243,7 +253,7 @@
         },
         {
           "command": "agentFeedback.cancelComment",
-          "when": "commentController == agent-feedback && commentThread != open && commentThread != resolved",
+          "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != resolved",
           "group": "inline@3"
         }
       ],
@@ -260,7 +270,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "commentController == agent-feedback && (commentThread == open || commentThread == resolved)",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread == review || commentThread == resolved)",
           "group": "inline@3"
         },
         {
@@ -269,14 +279,19 @@
           "group": "inline@4"
         },
         {
-          "command": "agentFeedback.reopenThread",
-          "when": "commentController == agent-feedback && commentThread == resolved",
+          "command": "agentFeedback.acceptThread",
+          "when": "commentController == agent-feedback && commentThread == review",
           "group": "inline@4"
         },
         {
-          "command": "agentFeedback.deleteThread",
-          "when": "commentController == agent-feedback && (commentThread == open || commentThread == resolved)",
+          "command": "agentFeedback.reopenThread",
+          "when": "commentController == agent-feedback && (commentThread == review || commentThread == resolved)",
           "group": "inline@5"
+        },
+        {
+          "command": "agentFeedback.deleteThread",
+          "when": "commentController == agent-feedback && (commentThread == open || commentThread == review || commentThread == resolved)",
+          "group": "inline@6"
         }
       ],
       "commandPalette": [
@@ -294,6 +309,10 @@
         },
         {
           "command": "agentFeedback.resolveThread",
+          "when": "false"
+        },
+        {
+          "command": "agentFeedback.acceptThread",
           "when": "false"
         },
         {

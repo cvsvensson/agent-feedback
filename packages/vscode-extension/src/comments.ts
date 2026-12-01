@@ -12,7 +12,7 @@ import type {
   TextQuote,
   ThreadId,
 } from "@agent-feedback/protocol";
-import { resolveThreadReviewPosition } from "./feedback-view-model";
+import { resolveThreadReviewPosition, threadSection } from "./feedback-view-model";
 import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {
@@ -822,8 +822,19 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     };
   }
 
-  async resolveThread(
-    target: vscode.CommentThread | ThreadActionTarget
+  /** Resolves as the user; the thread stops being the inspected one and collapses. */
+  resolveThread(target: vscode.CommentThread | ThreadActionTarget): Promise<void> {
+    return this.resolveAsUser(target, false);
+  }
+
+  /** Accepts a thread awaiting review; it stays inspected so stepping continues from it. */
+  acceptThread(target: vscode.CommentThread | ThreadActionTarget): Promise<void> {
+    return this.resolveAsUser(target, true);
+  }
+
+  private async resolveAsUser(
+    target: vscode.CommentThread | ThreadActionTarget,
+    keepInspected: boolean
   ): Promise<void> {
     const resolved = this.resolveActionTarget(target);
     if (!resolved) return;
@@ -840,7 +851,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           },
         }
       );
-      if (this.activeInspectedThreadKey === key) {
+      if (!keepInspected && this.activeInspectedThreadKey === key) {
         this.activeInspectedThreadKey = null;
       }
       this.upsertThread(resolved.session, updated, true);
@@ -1180,7 +1191,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     openDoc?: vscode.TextDocument
   ): void {
     thread.comments = toVsCodeComments(detail);
-    thread.contextValue = detail.item.status;
+    thread.contextValue = threadSection(detail);
     thread.canReply = true;
     thread.state =
       detail.item.status === "resolved"
@@ -1285,7 +1296,12 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const limit = 200;
     let offset = 0;
     const allItems: FeedbackSummary[] = [];
-    let counts: StatusCounts = { open: 0, resolved: 0, total: 0 };
+    let counts: StatusCounts = {
+      open: 0,
+      resolved: 0,
+      awaiting_review: 0,
+      total: 0,
+    };
 
     while (true) {
       const page = await session.rpc.request<ListFeedbackResponse>(

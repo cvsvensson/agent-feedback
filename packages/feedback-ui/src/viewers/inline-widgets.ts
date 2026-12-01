@@ -309,7 +309,8 @@ export interface ThreadCardOptions {
  * - 3px colored left border (amber Open / green Resolved), zero [• Open] or count pills.
  * - 26px drag bar with `:: ‹ idx/total › ×` (for floating cards).
  * - Flat hairline-separated messages (`You:` / `Agent:` with exact timestamp tooltip).
- * - Resolved footer hides `Reply` and offers `[Reopen]`, `[Reopen & Copy]`, `[🗑]`.
+ * - Resolved footer hides `Reply` and offers `[Reopen]`, `[Reopen & Copy]`, `[🗑]`, plus
+ *   `[Accept]` while the thread awaits review.
  */
 export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
   const { detail, expanded, selected, callbacks } = opts;
@@ -585,6 +586,22 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         actionButtons.push(copyBtn);
       }
     } else if (!opts.readonly && isResolved) {
+      if (item.awaiting_review && callbacks.onResolveThread) {
+        actionButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "af-btn af-btn-resolve af-btn-xs",
+              title: "Accept the agent's resolution",
+              onClick: () => {
+                void callbacks.onResolveThread!(item.id);
+              },
+            },
+            "Accept"
+          )
+        );
+      }
       if (callbacks.onReopenThread) {
         actionButtons.push(
           el(

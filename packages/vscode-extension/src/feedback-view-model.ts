@@ -1,15 +1,16 @@
 import * as path from "node:path";
 import type {
   FeedbackDetail,
-  FeedbackStatus,
   LineSpan,
   ThreadId,
 } from "@agent-feedback/protocol";
 import { effectiveSelector } from "./uri-anchor";
 
+export type ThreadSection = "open" | "review" | "resolved";
+
 export interface FeedbackTreeGroupData<T extends { detail: FeedbackDetail }> {
   kind: "group";
-  status: FeedbackStatus;
+  section: ThreadSection;
   label: string;
   count: number;
   expandedByDefault: boolean;
@@ -20,6 +21,7 @@ export interface ReviewPositionResult<T extends { detail: FeedbackDetail }> {
   list: T[];
   index: number;
   total: number;
+  pinnedThreadIds: ThreadId[] | null;
 }
 
 export interface StepReviewOptions {
@@ -72,7 +74,7 @@ function compareIsoTimestampsDesc(a: string, b: string): number {
   return b.localeCompare(a);
 }
 
-function sortOpenEntries<T extends { detail: FeedbackDetail }>(
+function sortByCreatedAsc<T extends { detail: FeedbackDetail }>(
   items: T[]
 ): T[] {
   return items.sort((a, b) => {
@@ -86,7 +88,7 @@ function sortOpenEntries<T extends { detail: FeedbackDetail }>(
   });
 }
 
-function sortResolvedEntries<T extends { detail: FeedbackDetail }>(
+function sortByUpdatedDesc<T extends { detail: FeedbackDetail }>(
   items: T[]
 ): T[] {
   return items.sort((a, b) => {
@@ -176,10 +178,38 @@ export function formatCommentPreview(
   return `${normalized.slice(0, Math.max(1, maxLen - 3))}...`;
 }
 
+/** Sidebar section of a thread; `review` holds resolved threads awaiting user review. */
+export function threadSection(detail: FeedbackDetail): ThreadSection {
+  if (detail.item.status === "open") return "open";
+  return detail.item.awaiting_review ? "review" : "resolved";
+}
+
+const SECTION_LABELS: Record<ThreadSection, string> = {
+  open: "Open",
+  review: "To review",
+  resolved: "Resolved",
+};
+
 /**
- * Groups threads into `Open (N)` (expanded by default, chronological) and
- * `Resolved (M)` (collapsed by default, newest `updated_at` first),
- * returning an empty list when no threads exist.
+ * Splits threads into sections: Open and To review in creation order,
+ * Resolved newest `updated_at` first.
+ */
+function groupBySection<T extends { detail: FeedbackDetail }>(
+  entries: readonly T[]
+): Record<ThreadSection, T[]> {
+  const groups: Record<ThreadSection, T[]> = { open: [], review: [], resolved: [] };
+  for (const entry of entries) {
+    groups[threadSection(entry.detail)].push(entry);
+  }
+  sortByCreatedAsc(groups.open);
+  sortByCreatedAsc(groups.review);
+  sortByUpdatedDesc(groups.resolved);
+  return groups;
+}
+
+/**
+ * Groups threads into `Open (N)`, `To review (M)` (both expanded) and
+ * `Resolved (K)` (collapsed), returning an empty list when no threads exist.
  */
 export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
   entries: readonly T[]
@@ -187,39 +217,15 @@ export function buildFeedbackTreeGroups<T extends { detail: FeedbackDetail }>(
   if (entries.length === 0) {
     return [];
   }
-
-  const openItems: T[] = [];
-  const resolvedItems: T[] = [];
-
-  for (const entry of entries) {
-    if (entry.detail.item.status === "open") {
-      openItems.push(entry);
-    } else {
-      resolvedItems.push(entry);
-    }
-  }
-
-  sortOpenEntries(openItems);
-  sortResolvedEntries(resolvedItems);
-
-  return [
-    {
-      kind: "group",
-      status: "open",
-      label: `Open (${openItems.length})`,
-      count: openItems.length,
-      expandedByDefault: true,
-      items: openItems,
-    },
-    {
-      kind: "group",
-      status: "resolved",
-      label: `Resolved (${resolvedItems.length})`,
-      count: resolvedItems.length,
-      expandedByDefault: false,
-      items: resolvedItems,
-    },
-  ];
+  const groups = groupBySection(entries);
+  return (["open", "review", "resolved"] as const).map((section) => ({
+    kind: "group",
+    section,
+    label: `${SECTION_LABELS[section]} (${groups[section].length})`,
+    count: groups[section].length,
+    expandedByDefault: section !== "resolved",
+    items: groups[section],
+  }));
 }
 
 function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
@@ -231,21 +237,19 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
     return { list: [], pinnedThreadIds: null };
   }
 
-  const openItems: T[] = [];
-  const resolvedItems: T[] = [];
+  const groups = groupBySection(entries);
   const byId = new Map<ThreadId, T>();
-
   for (const entry of entries) {
     byId.set(entry.detail.item.id, entry);
-    if (entry.detail.item.status === "open") {
-      openItems.push(entry);
-    } else {
-      resolvedItems.push(entry);
-    }
   }
 
-  sortOpenEntries(openItems);
-  sortResolvedEntries(resolvedItems);
+  // Open threads are stepped live; review and resolved walkthroughs are pinned so
+  // a thread keeps its place after it is accepted or reopened.
+  const scopeOf = (section: ThreadSection) => ({
+    list: groups[section],
+    pinnedThreadIds:
+      section === "open" ? null : groups[section].map((r) => r.detail.item.id),
+  });
 
   if (currentThreadId && byId.has(currentThreadId)) {
     if (pinnedThreadIds && pinnedThreadIds.includes(currentThreadId)) {
@@ -264,45 +268,30 @@ function resolveReviewListForScope<T extends { detail: FeedbackDetail }>(
       }
     }
 
-    const current = byId.get(currentThreadId)!;
-    if (current.detail.item.status === "open") {
-      return { list: openItems, pinnedThreadIds: null };
-    }
-    return {
-      list: resolvedItems,
-      pinnedThreadIds: resolvedItems.map((r) => r.detail.item.id),
-    };
+    return scopeOf(threadSection(byId.get(currentThreadId)!.detail));
   }
 
-  if (openItems.length > 0) {
-    return { list: openItems, pinnedThreadIds: null };
-  }
-
-  return {
-    list: resolvedItems,
-    pinnedThreadIds: resolvedItems.map((r) => r.detail.item.id),
-  };
+  if (groups.open.length > 0) return scopeOf("open");
+  if (groups.review.length > 0) return scopeOf("review");
+  return scopeOf("resolved");
 }
 
 /**
  * Computes the 1-based `(index, total)` position of a thread inside its active
- * review list (`Open` threads, `Resolved` threads, or a pinned walkthrough).
+ * review list (its section, or a pinned walkthrough).
  */
 export function resolveThreadReviewPosition<T extends { detail: FeedbackDetail }>(
   entries: readonly T[],
   threadId: ThreadId,
   pinnedThreadIds?: readonly ThreadId[] | null
 ): ReviewPositionResult<T> {
-  const { list } = resolveReviewListForScope(
-    entries,
-    threadId,
-    pinnedThreadIds
-  );
-  const idx = list.findIndex((r) => r.detail.item.id === threadId);
+  const scope = resolveReviewListForScope(entries, threadId, pinnedThreadIds);
+  const idx = scope.list.findIndex((r) => r.detail.item.id === threadId);
   return {
-    list,
+    list: scope.list,
     index: idx >= 0 ? idx + 1 : 0,
-    total: list.length,
+    total: scope.list.length,
+    pinnedThreadIds: scope.pinnedThreadIds,
   };
 }
 
