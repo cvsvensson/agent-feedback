@@ -592,14 +592,14 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
   assert.ok(
     pkg.contributes.menus["editor/title"]?.some(
       (m) =>
-        m.command === "agentFeedback.openPdfAnnotator" &&
-        m.when === "resourceExtname == .pdf"
+        m.command === "agentFeedback.openInAgentFeedback" &&
+        m.when === "resourceExtname == .pdf && activeCustomEditorId != agentFeedback.pdfViewer"
     )
   );
   assert.ok(
     pkg.contributes.menus["explorer/context"]?.some(
       (m) =>
-        m.command === "agentFeedback.openPdfAnnotator" &&
+        m.command === "agentFeedback.openInAgentFeedback" &&
         m.when === "resourceExtname == .pdf"
     )
   );
@@ -735,7 +735,7 @@ test("Incoming threads form a first section, grouped per PDF and then the reposi
     [
       ["paper.pdf", [a.detail.item.id, b.detail.item.id]],
       ["zeta.pdf", [other.detail.item.id]],
-      ["From repository", [repo.detail.item.id]],
+      ["Found in project files", [repo.detail.item.id]],
     ]
   );
   assert.equal(buildFeedbackTreeGroups([own])[0]!.section, "open");

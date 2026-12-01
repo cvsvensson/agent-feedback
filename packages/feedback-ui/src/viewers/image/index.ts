@@ -932,13 +932,13 @@ export const imageViewerFactory: ViewerFactory = {
       };
       openContextMenu(e.clientX, e.clientY, [
         {
-          label: "Comment on Region...",
+          label: "Add Feedback Comment on Region...",
           onSelect: () => {
             armOneShotRegion();
           },
         },
         {
-          label: "Add Comment Here",
+          label: "Add Feedback Comment",
           onSelect: () => {
             void createSpatialDraft(
               { kind: "point", x: pt.x, y: pt.y },
@@ -947,7 +947,7 @@ export const imageViewerFactory: ViewerFactory = {
           },
         },
         {
-          label: "Comment on Whole File",
+          label: "Add Feedback Comment on Whole File",
           onSelect: () => {
             startWholeFileDraft();
           },

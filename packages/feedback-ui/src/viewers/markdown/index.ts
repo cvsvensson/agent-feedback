@@ -791,7 +791,7 @@ export const markdownViewerFactory: ViewerFactory = {
                   },
                 },
                 {
-                  label: "Add Comment",
+                  label: "Add Feedback Comment",
                   onSelect: () => {
                     const info = getMarkdownContent(props);
                     const quote = buildQuoteForSelection(
@@ -808,7 +808,7 @@ export const markdownViewerFactory: ViewerFactory = {
                   },
                 },
                 {
-                  label: "Comment on Whole File",
+                  label: "Add Feedback Comment on Whole File",
                   onSelect: () => startWholeDocDraft(),
                 },
               ]);
@@ -817,13 +817,13 @@ export const markdownViewerFactory: ViewerFactory = {
 
             openContextMenu(e.clientX, e.clientY, [
               {
-                label: "Add Comment Here",
+                label: "Add Feedback Comment",
                 onSelect: () => {
                   startBlockDraft(block);
                 },
               },
               {
-                label: "Comment on Whole File",
+                label: "Add Feedback Comment on Whole File",
                 onSelect: () => startWholeDocDraft(),
               },
             ]);
@@ -845,7 +845,7 @@ export const markdownViewerFactory: ViewerFactory = {
       e.preventDefault();
       openContextMenu(e.clientX, e.clientY, [
         {
-          label: "Comment on Whole File",
+          label: "Add Feedback Comment on Whole File",
           onSelect: () => startWholeDocDraft(),
         },
       ]);

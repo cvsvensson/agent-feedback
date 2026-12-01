@@ -346,14 +346,14 @@ export const codeViewerFactory: ViewerFactory = {
                     },
                   },
                   {
-                    label: "Add Comment",
+                    label: "Add Feedback Comment",
                     onSelect: () => {
                       anchorLine = span.start_line;
                       openDraftForSpan(span);
                     },
                   },
                   {
-                    label: "Comment on Whole File",
+                    label: "Add Feedback Comment on Whole File",
                     onSelect: () => startWholeFileDraft(),
                   },
                 ]);
@@ -366,14 +366,14 @@ export const codeViewerFactory: ViewerFactory = {
                   : { start_line: lineNum, end_line: lineNum };
               openContextMenu(e.clientX, e.clientY, [
                 {
-                  label: "Add Comment Here",
+                  label: "Add Feedback Comment",
                   onSelect: () => {
                     anchorLine = span.start_line;
                     openDraftForSpan(span);
                   },
                 },
                 {
-                  label: "Comment on Whole File",
+                  label: "Add Feedback Comment on Whole File",
                   onSelect: () => startWholeFileDraft(),
                 },
               ]);

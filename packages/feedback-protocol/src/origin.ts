@@ -7,35 +7,43 @@ function annotationAuthor(detail: FeedbackDetail): string | null {
   return author || null;
 }
 
+function targetFileName(detail: FeedbackDetail): string | null {
+  const target = detail.item.anchor.target;
+  if (target.kind !== "workspace_file") return null;
+  return target.path.split("/").pop() || null;
+}
+
 /**
- * Where an Incoming thread came from, as one plain sentence
- * ("From a PDF annotation by Ana, not yet used"); `null` for threads that are not Incoming.
+ * What an Incoming thread is and the question it puts to the user, as one plain sentence
+ * ("Annotation found in paper.pdf by Ana. Keep it as a comment?"); `null` for threads that
+ * are not Incoming.
  */
 export function incomingNote(detail: FeedbackDetail): string | null {
   if (!detail.incoming) return null;
   if (detail.origin?.kind === "pdf_annotation") {
+    const file = targetFileName(detail);
     const author = annotationAuthor(detail);
-    return `From a PDF annotation${author ? ` by ${author}` : ""}, not yet used`;
+    return `Annotation found in ${file ?? "the PDF"}${author ? ` by ${author}` : ""}. Keep it as a comment?`;
   }
-  return "Arrived with the repository, not yet used";
+  return "This comment was found in the project's files, not written on this computer. Keep it?";
 }
 
-/** Short origin tag of a thread the user has used but did not type here ("from PDF"); otherwise `null`. */
+/** Short origin tag of a kept thread the user did not type here ("from PDF"); otherwise `null`. */
 export function originTag(detail: FeedbackDetail): string | null {
   if (detail.incoming) return null;
   switch (detail.origin?.kind) {
     case "pdf_annotation":
       return "from PDF";
     case "repository":
-      return "from repository";
+      return "from project files";
     default:
       return null;
   }
 }
 
 /**
- * Name shown for a comment's author. Until a thread is used, user comments are not
- * attributed to the user: they carry the annotation's author, or "Unverified".
+ * Name shown for a comment's author. Until a thread is kept, user comments are not
+ * attributed to the user: they carry the annotation's author, or "Unknown author".
  */
 export function commentAuthorName(detail: FeedbackDetail, author: AuthorKind): string {
   if (author === "agent") return "Agent";
@@ -43,5 +51,5 @@ export function commentAuthorName(detail: FeedbackDetail, author: AuthorKind): s
   if (detail.origin?.kind === "pdf_annotation") {
     return annotationAuthor(detail) ?? "PDF annotation";
   }
-  return "Unverified";
+  return "Unknown author";
 }

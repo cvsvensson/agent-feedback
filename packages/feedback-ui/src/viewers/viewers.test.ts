@@ -479,7 +479,7 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
     assert.deepEqual(submitted, [{ body: "Use checked_sub here", copyPrompt: true }]);
     assert.equal(miniContainer.querySelector(".af-inline-composer"), null);
 
-    // Right-click on line 20 without text selection opens "Add Comment Here" + "Comment on Whole File"
+    // Right-click on line 20 without text selection opens "Add Feedback Comment" + "Add Feedback Comment on Whole File"
     const line20Row = miniContainer.querySelector('[data-line="20"]')!;
     for (const fn of line20Row.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 50, clientY: 60, preventDefault: () => {} });
@@ -487,14 +487,14 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
     const menuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       menuItems.map((m) => m.textContent),
-      ["Add Comment Here", "Comment on Whole File"]
+      ["Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of menuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 2);
 
-    // Right-click with selected text opens Copy first, then Add Comment, then Comment on Whole File
+    // Right-click with selected text opens Copy first, then Add Feedback Comment, then the whole-file entry
     const line20Cell = line20Row.querySelector(".af-code-cell")!;
     const textNode = line20Cell.firstChild!;
     win.getSelection = () => ({
@@ -515,7 +515,7 @@ test("CodeViewer has zero gutter+ hover clutter or subbar, preserves scroll, and
     const selMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenuItems.map((m) => m.textContent),
-      ["Copy", "Add Comment", "Comment on Whole File"]
+      ["Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of selMenuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
@@ -769,21 +769,21 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
       assert.equal(href.startsWith("javascript:"), false);
     }
 
-    // Right-click on block without text selection shows "Add Comment Here" + "Comment on Whole File"
+    // Right-click on block without text selection shows "Add Feedback Comment" + "Add Feedback Comment on Whole File"
     for (const fn of paraBlock.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 40, clientY: 60, preventDefault: () => {}, stopPropagation: () => {} });
     }
     const blockMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       blockMenu.map((m) => m.textContent),
-      ["Add Comment Here", "Comment on Whole File"]
+      ["Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of blockMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 1);
 
-    // Re-query paraBlock after re-render and right-click WITH text selection -> "Copy", "Add Comment", "Comment on Whole File"
+    // Re-query paraBlock after re-render and right-click WITH text selection -> "Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"
     const paraBlock2 = miniContainer.querySelector('[data-block-ordinal="3"]')!;
     const paraBody = paraBlock2.querySelector(".af-md-p")!;
     win.getSelection = () => ({
@@ -800,7 +800,7 @@ test("MarkdownViewer drops 76px gutter, prevents XSS, renders flat hairlines, hi
     const selMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenu.map((m) => m.textContent),
-      ["Copy", "Add Comment", "Comment on Whole File"]
+      ["Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of selMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
@@ -906,21 +906,21 @@ test("DiffViewer renders unified & split diff hunks without + buttons, uses righ
     assert.equal(drafts[0]!.selector.side, "new");
     assert.deepEqual(drafts[0]!.selector.new_lines, { start_line: 11, end_line: 11 });
 
-    // Right-click row without selection -> "Add Comment Here" + "Comment on Whole File"
+    // Right-click row without selection -> "Add Feedback Comment" + "Add Feedback Comment on Whole File"
     for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
       fn({ clientX: 60, clientY: 80, preventDefault: () => {} });
     }
     const diffMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       diffMenu.map((m) => m.textContent),
-      ["Add Comment Here", "Comment on Whole File"]
+      ["Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of diffMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(drafts.length, 2);
 
-    // Right-click row WITH selection -> "Copy", "Add Comment", "Comment on Whole File"
+    // Right-click row WITH selection -> "Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"
     const codeCell = addedRow.querySelector(".af-code-cell")!;
     win.getSelection = () => ({
       isCollapsed: false,
@@ -938,7 +938,7 @@ test("DiffViewer renders unified & split diff hunks without + buttons, uses righ
     const diffSelMenu = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       diffSelMenu.map((m) => m.textContent),
-      ["Copy", "Add Comment", "Comment on Whole File"]
+      ["Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
     for (const fn of diffSelMenu[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
@@ -1163,7 +1163,7 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     }
     assert.equal(navigatedHints.length, 1);
 
-    // Right-click on stage -> "Comment on Region..." is FIRST, then "Add Comment Here", "Comment on Whole File"
+    // Right-click on stage -> "Add Feedback Comment on Region..." is FIRST, then "Add Feedback Comment", "Add Feedback Comment on Whole File"
     for (const fn of stage.listeners.get("contextmenu") ?? []) {
       fn({
         clientX: 200,
@@ -1175,10 +1175,10 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     const ctxItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       ctxItems.map((m) => m.textContent),
-      ["Comment on Region...", "Add Comment Here", "Comment on Whole File"]
+      ["Add Feedback Comment on Region...", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
 
-    // Click "Comment on Region..." -> arms one-shot crosshair, single drag creates rect and resets cursor immediately!
+    // Click "Add Feedback Comment on Region..." -> arms one-shot crosshair, single drag creates rect and resets cursor immediately!
     for (const fn of ctxItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
@@ -1347,7 +1347,7 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     instance.scrollToThread?.(textThread.item.id);
     assert.ok(pdfScroll.scrollTop > 200);
 
-    // Right-click WITH selected text includes Copy, Add Comment, Comment on Region..., Comment on Whole File
+    // Right-click WITH selected text includes Copy and the three Add Feedback Comment entries
     const page1 = pages[0]!;
     const textLayer1 = page1.querySelector(".af-pdf-text-layer")!;
     const mockRange = {
@@ -1388,7 +1388,7 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     const selMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       selMenuItems.map((m) => m.textContent),
-      ["Copy", "Add Comment", "Comment on Region...", "Comment on Whole File"]
+      ["Copy", "Add Feedback Comment", "Add Feedback Comment on Region...", "Add Feedback Comment on Whole File"]
     );
 
     // Copy works normally
@@ -1409,7 +1409,7 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     }
     const regionItem = body
       .querySelectorAll(".af-context-menu-item")
-      .find((m) => m.textContent === "Comment on Region...")!;
+      .find((m) => m.textContent === "Add Feedback Comment on Region...")!;
     for (const fn of regionItem.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
@@ -1449,7 +1449,7 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     const pointMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       pointMenuItems.map((m) => m.textContent),
-      ["Comment on Region...", "Add Comment Here", "Comment on Whole File"]
+      ["Add Feedback Comment on Region...", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
     );
 
     // Arm one-shot via menu and cancel cleanly with Escape

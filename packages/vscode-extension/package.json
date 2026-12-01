@@ -2,7 +2,7 @@
   "name": "agent-feedback-vscode",
   "displayName": "AgentFeedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "agent-feedback",
   "license": "MIT",
   "readme": "README.md",
@@ -81,13 +81,13 @@
       },
       {
         "command": "agentFeedback.useIncoming",
-        "title": "Use",
+        "title": "Keep as My Comments",
         "icon": "$(check)"
       },
       {
         "command": "agentFeedback.dismissIncoming",
-        "title": "Dismiss",
-        "icon": "$(close)"
+        "title": "Delete",
+        "icon": "$(trash)"
       },
       {
         "command": "agentFeedback.copyThreadInstructions",
@@ -107,19 +107,8 @@
         "icon": "$(chevron-right)"
       },
       {
-        "command": "agentFeedback.openMarkdownPreview",
-        "title": "Open Annotated Preview",
-        "category": "AgentFeedback",
-        "icon": "$(open-preview)"
-      },
-      {
-        "command": "agentFeedback.openImageAnnotator",
-        "title": "Annotate Image in AgentFeedback",
-        "category": "AgentFeedback"
-      },
-      {
-        "command": "agentFeedback.openPdfAnnotator",
-        "title": "Annotate PDF in AgentFeedback",
+        "command": "agentFeedback.openInAgentFeedback",
+        "title": "Open in AgentFeedback",
         "category": "AgentFeedback",
         "icon": "$(comment-discussion)"
       },
@@ -166,46 +155,46 @@
           "group": "1_modification@1"
         },
         {
-          "command": "agentFeedback.openImageAnnotator",
+          "command": "agentFeedback.openInAgentFeedback",
           "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
           "group": "navigation@99"
         },
         {
-          "command": "agentFeedback.openPdfAnnotator",
+          "command": "agentFeedback.openInAgentFeedback",
           "when": "resourceExtname == .pdf",
           "group": "navigation@99"
         }
       ],
       "editor/title": [
         {
-          "command": "agentFeedback.openMarkdownPreview",
-          "when": "editorLangId == markdown || resourceExtname =~ /\\.(md|qmd|mdx)$/i",
+          "command": "agentFeedback.openInAgentFeedback",
+          "when": "(editorLangId == markdown || resourceExtname =~ /\\.(md|qmd|mdx)$/i) && activeWebviewPanelId != agentFeedback.markdownPreview",
           "group": "navigation"
         },
         {
-          "command": "agentFeedback.openImageAnnotator",
-          "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
+          "command": "agentFeedback.openInAgentFeedback",
+          "when": "resourceExtname == .pdf && activeCustomEditorId != agentFeedback.pdfViewer",
           "group": "navigation"
         },
         {
-          "command": "agentFeedback.openPdfAnnotator",
-          "when": "resourceExtname == .pdf",
+          "command": "agentFeedback.openInAgentFeedback",
+          "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i && activeCustomEditorId != agentFeedback.imageViewer",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
-          "command": "agentFeedback.openImageAnnotator",
+          "command": "agentFeedback.openInAgentFeedback",
           "when": "resourceExtname =~ /\\.(png|jpg|jpeg|webp|gif|svg)$/i",
           "group": "navigation@99"
         },
         {
-          "command": "agentFeedback.openPdfAnnotator",
+          "command": "agentFeedback.openInAgentFeedback",
           "when": "resourceExtname == .pdf",
           "group": "navigation@99"
         },
         {
-          "command": "agentFeedback.openMarkdownPreview",
+          "command": "agentFeedback.openInAgentFeedback",
           "when": "resourceExtname =~ /\\.(md|qmd|mdx)$/i",
           "group": "navigation@99"
         }

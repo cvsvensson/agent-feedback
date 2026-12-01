@@ -490,6 +490,60 @@ export function registerWebviewEditors(
     pendingSelectByKey
   );
 
+  const openMarkdownPreview = async (uri: vscode.Uri): Promise<void> => {
+    const session = options.resolveSessionForUri(uri);
+    if (!session) {
+      void vscode.window.showWarningMessage(
+        "Open a workspace folder to preview Markdown files with AgentFeedback."
+      );
+      return;
+    }
+
+    const relPath = uriToWorkspaceRelativePath(uri, session.workspaceRoot);
+    if (!relPath) {
+      void vscode.window.showWarningMessage(
+        "AgentFeedback can only preview Markdown files inside the workspace."
+      );
+      return;
+    }
+
+    const activeDoc = vscode.window.activeTextEditor?.document;
+    const isMarkdownDoc =
+      isMarkdownPath(relPath) ||
+      (activeDoc?.uri.toString() === uri.toString() &&
+        activeDoc.languageId === "markdown");
+    if (!isMarkdownDoc) {
+      void vscode.window.showInformationMessage(
+        "AgentFeedback opens Markdown (.md, .qmd, .mdx), PDF and image files."
+      );
+      return;
+    }
+
+    const panelKey = `${session.workspaceRoot}::${relPath}`;
+    const existing = markdownPanels.get(panelKey);
+    if (existing) {
+      existing.panel.reveal(vscode.ViewColumn.Beside, false);
+      return;
+    }
+
+    const title = `Annotated: ${path.posix.basename(relPath)}`;
+    const panel = vscode.window.createWebviewPanel(
+      "agentFeedback.markdownPreview",
+      title,
+      vscode.ViewColumn.Beside,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+      }
+    );
+
+    await mountArtifactWebview(panel, uri, "markdown", options, {
+      panelKey,
+      panels: markdownPanels,
+      pendingSelectByKey,
+    });
+  };
+
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       "agentFeedback.pdfViewer",
@@ -508,7 +562,7 @@ export function registerWebviewEditors(
       }
     ),
     vscode.commands.registerCommand(
-      "agentFeedback.openMarkdownPreview",
+      "agentFeedback.openInAgentFeedback",
       async (uriArg?: vscode.Uri) => {
         const uri =
           uriArg ??
@@ -516,102 +570,25 @@ export function registerWebviewEditors(
           getActiveTabUri();
         if (!uri) {
           void vscode.window.showInformationMessage(
-            "Open a Markdown file to view its AgentFeedback annotated preview."
+            "Open a Markdown, PDF or image file to view it in AgentFeedback."
           );
           return;
         }
-
-        const session = options.resolveSessionForUri(uri);
-        if (!session) {
-          void vscode.window.showWarningMessage(
-            "Open a workspace folder to preview Markdown files with AgentFeedback."
+        if (isPdfPath(uri.path)) {
+          await vscode.commands.executeCommand(
+            "vscode.openWith",
+            uri,
+            "agentFeedback.pdfViewer"
           );
-          return;
-        }
-
-        const relPath = uriToWorkspaceRelativePath(uri, session.workspaceRoot);
-        if (!relPath) {
-          void vscode.window.showWarningMessage(
-            "AgentFeedback can only preview Markdown files inside the workspace."
+        } else if (isImagePath(uri.path)) {
+          await vscode.commands.executeCommand(
+            "vscode.openWith",
+            uri,
+            "agentFeedback.imageViewer"
           );
-          return;
+        } else {
+          await openMarkdownPreview(uri);
         }
-
-        const activeDoc = vscode.window.activeTextEditor?.document;
-        const isMarkdownDoc =
-          isMarkdownPath(relPath) ||
-          (activeDoc?.uri.toString() === uri.toString() &&
-            activeDoc.languageId === "markdown");
-        if (!isMarkdownDoc) {
-          void vscode.window.showInformationMessage(
-            "AgentFeedback annotated preview supports Markdown files (.md, .qmd, .mdx)."
-          );
-          return;
-        }
-
-        const panelKey = `${session.workspaceRoot}::${relPath}`;
-        const existing = markdownPanels.get(panelKey);
-        if (existing) {
-          existing.panel.reveal(vscode.ViewColumn.Beside, false);
-          return;
-        }
-
-        const title = `Annotated: ${path.posix.basename(relPath)}`;
-        const panel = vscode.window.createWebviewPanel(
-          "agentFeedback.markdownPreview",
-          title,
-          vscode.ViewColumn.Beside,
-          {
-            enableScripts: true,
-            retainContextWhenHidden: true,
-          }
-        );
-
-        await mountArtifactWebview(panel, uri, "markdown", options, {
-          panelKey,
-          panels: markdownPanels,
-          pendingSelectByKey,
-        });
-      }
-    ),
-    vscode.commands.registerCommand(
-      "agentFeedback.openImageAnnotator",
-      async (uriArg?: vscode.Uri) => {
-        const uri =
-          uriArg ??
-          vscode.window.activeTextEditor?.document.uri ??
-          getActiveTabUri();
-        if (!uri || !isImagePath(uri.path)) {
-          void vscode.window.showInformationMessage(
-            "Select an image file (.png, .jpg, .jpeg, .webp, .gif, .svg) to annotate."
-          );
-          return;
-        }
-        await vscode.commands.executeCommand(
-          "vscode.openWith",
-          uri,
-          "agentFeedback.imageViewer"
-        );
-      }
-    ),
-    vscode.commands.registerCommand(
-      "agentFeedback.openPdfAnnotator",
-      async (uriArg?: vscode.Uri) => {
-        const uri =
-          uriArg ??
-          vscode.window.activeTextEditor?.document.uri ??
-          getActiveTabUri();
-        if (!uri || !isPdfPath(uri.path)) {
-          void vscode.window.showInformationMessage(
-            "Select a PDF file (.pdf) to annotate."
-          );
-          return;
-        }
-        await vscode.commands.executeCommand(
-          "vscode.openWith",
-          uri,
-          "agentFeedback.pdfViewer"
-        );
       }
     ),
     {
@@ -675,10 +652,7 @@ export function registerWebviewEditors(
         : (reviewPosition ?? { index: 0, total: 0 });
 
       if (!markdownPanels.has(panelKey) && navOpts?.openIfClosed) {
-        await vscode.commands.executeCommand(
-          "agentFeedback.openMarkdownPreview",
-          uri
-        );
+        await openMarkdownPreview(uri);
       }
 
       const existing = markdownPanels.get(panelKey);

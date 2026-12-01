@@ -111,7 +111,7 @@ export function mountApp(
   const incomingCountBtn = el("button", {
     type: "button",
     className: "af-strip-open-btn af-strip-incoming-btn hidden",
-    title: "Show the next comment that is not yet used",
+    title: "Show the next comment found in the project's files",
     onClick: () => {
       void store.cycleIncomingThread();
     },

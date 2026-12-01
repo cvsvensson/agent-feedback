@@ -1639,7 +1639,7 @@ export const pdfViewerFactory: ViewerFactory = {
             },
           },
           {
-            label: "Add Comment",
+            label: "Add Feedback Comment",
             onSelect: () => {
               if (textSel) {
                 openPdfTextDraft(textSel, clickCoords);
@@ -1653,13 +1653,13 @@ export const pdfViewerFactory: ViewerFactory = {
             },
           },
           {
-            label: "Comment on Region...",
+            label: "Add Feedback Comment on Region...",
             onSelect: () => {
               armOneShotRegion();
             },
           },
           {
-            label: "Comment on Whole File",
+            label: "Add Feedback Comment on Whole File",
             onSelect: () => {
               startWholeFileDraft();
             },
@@ -1670,13 +1670,13 @@ export const pdfViewerFactory: ViewerFactory = {
 
       openContextMenu(e.clientX, e.clientY, [
         {
-          label: "Comment on Region...",
+          label: "Add Feedback Comment on Region...",
           onSelect: () => {
             armOneShotRegion();
           },
         },
         {
-          label: "Add Comment Here",
+          label: "Add Feedback Comment",
           onSelect: () =>
             void createSpatialDraft(
               pageNum,
@@ -1685,7 +1685,7 @@ export const pdfViewerFactory: ViewerFactory = {
             ),
         },
         {
-          label: "Comment on Whole File",
+          label: "Add Feedback Comment on Whole File",
           onSelect: () => {
             startWholeFileDraft();
           },

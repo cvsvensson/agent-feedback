@@ -215,7 +215,7 @@ function incomingSourceOf(detail: FeedbackDetail): { key: string; label: string 
     const pdfPath = getTargetRelPath(detail);
     return { key: `pdf:${pdfPath}`, label: path.posix.basename(pdfPath) || pdfPath };
   }
-  return { key: "repository", label: "From repository" };
+  return { key: "repository", label: "Found in project files" };
 }
 
 /** Incoming threads by source: PDFs by path, then the repository; creation order within each. */

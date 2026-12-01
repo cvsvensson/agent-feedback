@@ -233,7 +233,7 @@ export interface ContextMenuHandle {
 }
 
 /**
- * Displays a compact floating right-click context menu (e.g., `"Add Comment"`)
+ * Displays a compact floating right-click context menu (e.g., `"Add Feedback Comment"`)
  * positioned cleanly near `(clientX, clientY)` and auto-dismissed on click-away or Escape.
  */
 export function openContextMenu(

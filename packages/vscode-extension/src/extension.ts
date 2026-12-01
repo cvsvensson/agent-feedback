@@ -129,7 +129,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const reviewSuffix = toReview > 0 ? ` · ${toReview} to review` : "";
     const incomingSuffix = incoming > 0 ? ` · ${incoming} incoming` : "";
-    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming.`;
+    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming (found in the project's files, waiting for you to keep or delete them).`;
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
@@ -317,14 +317,14 @@ export function activate(context: vscode.ExtensionContext): void {
       if (method === "feedback.dismiss") {
         const n = target.items.length;
         const choice = await vscode.window.showWarningMessage(
-          `Dismiss ${n} comment${n === 1 ? "" : "s"} from ${target.label}?`,
+          `Delete ${n} comment${n === 1 ? "" : "s"} under "${target.label}"?`,
           {
             modal: true,
             detail: "They are deleted for good and do not come back.",
           },
-          "Dismiss"
+          "Delete"
         );
-        if (choice !== "Dismiss") return;
+        if (choice !== "Delete") return;
       }
       const skipped = await commentsManager.decideIncomingThreads(target.items, method);
       treeProvider?.setSkipped(target.key, skipped);

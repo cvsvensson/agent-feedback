@@ -55,6 +55,9 @@ export type FeedbackTreeNode =
   | FeedbackTreeSourceNode
   | FeedbackTreeThreadNode;
 
+/** Incoming source groups with more items start collapsed. */
+const EXPANDED_SOURCE_MAX = 10;
+
 const SECTION_TREE_STYLE: Record<
   ThreadSection,
   { status: string; contextValue: string; icon: string }
@@ -136,7 +139,7 @@ export class FeedbackTreeDataProvider
       item.contextValue = element.section === "open" ? "groupOpen" : undefined;
       if (element.section === "incoming") {
         item.tooltip =
-          "Comments not written in this editor: PDF annotations and thread files that came with the repository. Agents see them only after you use them.";
+          "Comments AgentFeedback found in the project but that were not written on this computer: annotations inside PDFs, and comment files that came with the project (for example through git, or changed outside AgentFeedback). Agents see them only after you keep them.";
       }
       return item;
     }
@@ -144,13 +147,20 @@ export class FeedbackTreeDataProvider
     if (element.kind === "source") {
       const item = new vscode.TreeItem(
         `${element.label} (${element.items.length})`,
-        vscode.TreeItemCollapsibleState.Expanded
+        element.items.length > EXPANDED_SOURCE_MAX
+          ? vscode.TreeItemCollapsibleState.Collapsed
+          : vscode.TreeItemCollapsibleState.Expanded
       );
       item.id = `source:${element.key}`;
       item.contextValue = "incomingSource";
       const skipped = this.skippedBySource.get(element.key);
-      item.description = skipped ? `${skipped} changed, left as they are` : undefined;
-      item.tooltip = "Use keeps these comments as your own; Dismiss deletes them for good.";
+      item.description = skipped
+        ? `${skipped} changed, left as they are`
+        : element.key === "repository"
+          ? "not created on this computer"
+          : "annotations in this PDF";
+      item.tooltip =
+        "Keep: make these your own comments, so agents see them. Delete: remove them for good.";
       return item;
     }
 
@@ -212,7 +222,7 @@ export class FeedbackTreeDataProvider
     const records = this.getThreads();
     this.treeView.message =
       records.length === 0
-        ? "No feedback comments yet. Right-click in an editor, Markdown preview, PDF, or image to add feedback."
+        ? "No feedback comments yet. Right-click in a file and choose Add Feedback Comment; PDFs and images first need Open in AgentFeedback."
         : undefined;
   }
 }

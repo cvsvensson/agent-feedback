@@ -555,10 +555,10 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             {
               type: "button",
               className: "af-btn af-btn-primary af-btn-xs",
-              title: "Keep this comment as your own",
+              title: "Keep as my comment",
               onClick: runOnce(() => ext.onAdoptThread!(item.id)),
             },
-            "Use"
+            "Keep"
           ),
           el(
             "button",
@@ -568,7 +568,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               title: "Delete this comment for good",
               onClick: runOnce(() => ext.onDismissThread!(item.id)),
             },
-            "Dismiss"
+            "Delete"
           )
         );
       }

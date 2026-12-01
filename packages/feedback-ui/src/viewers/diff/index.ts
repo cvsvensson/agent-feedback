@@ -664,11 +664,11 @@ export const diffViewerFactory: ViewerFactory = {
                       },
                     },
                     {
-                      label: "Add Comment",
+                      label: "Add Feedback Comment",
                       onSelect: () => openDraftForRowRange(start, end),
                     },
                     {
-                      label: "Comment on Whole File",
+                      label: "Add Feedback Comment on Whole File",
                       onSelect: () => startWholeDiffDraft(),
                     },
                   ]);
@@ -689,11 +689,11 @@ export const diffViewerFactory: ViewerFactory = {
                     : row.rowIdx;
                 openContextMenu(e.clientX, e.clientY, [
                   {
-                    label: "Add Comment Here",
+                    label: "Add Feedback Comment",
                     onSelect: () => openDraftForRowRange(start, end),
                   },
                   {
-                    label: "Comment on Whole File",
+                    label: "Add Feedback Comment on Whole File",
                     onSelect: () => startWholeDiffDraft(),
                   },
                 ]);
@@ -800,7 +800,7 @@ export const diffViewerFactory: ViewerFactory = {
                 {
                   className: `af-diff-gutter ${kindClass}`,
                   title: !props.readonly
-                    ? `Click to comment on ${side} line ${lineNum ?? ""}`
+                    ? `Add Feedback Comment on ${side} line ${lineNum ?? ""}`
                     : undefined,
                   onClick: (e: MouseEvent) => {
                     if (props.readonly) return;
@@ -836,11 +836,11 @@ export const diffViewerFactory: ViewerFactory = {
                           },
                         },
                         {
-                          label: "Add Comment",
+                          label: "Add Feedback Comment",
                           onSelect: () => openDraftForRowRange(start, end, side),
                         },
                         {
-                          label: "Comment on Whole File",
+                          label: "Add Feedback Comment on Whole File",
                           onSelect: () => startWholeDiffDraft(),
                         },
                       ]);
@@ -848,12 +848,12 @@ export const diffViewerFactory: ViewerFactory = {
                     }
                     openContextMenu(e.clientX, e.clientY, [
                       {
-                        label: "Add Comment Here",
+                        label: "Add Feedback Comment",
                         onSelect: () =>
                           openDraftForRowRange(sideRow.rowIdx, sideRow.rowIdx, side),
                       },
                       {
-                        label: "Comment on Whole File",
+                        label: "Add Feedback Comment on Whole File",
                         onSelect: () => startWholeDiffDraft(),
                       },
                     ]);
