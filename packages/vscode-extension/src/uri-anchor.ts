@@ -94,15 +94,12 @@ function validateSafeRelativePath(posixRel: string): SafeRelativePath | null {
       return null;
     }
   }
-  if (posixRel === ".agent-feedback" || posixRel.startsWith(".agent-feedback/")) {
-    return null;
-  }
   return posixRel;
 }
 
 /**
  * Normalizes a local filesystem path into a validated `SafeRelativePath` inside `workspaceRoot`.
- * Rejects outside-workspace paths, traversal segments, and `.agent-feedback/` internal files.
+ * Rejects outside-workspace paths and traversal segments.
  */
 export function normalizeToWorkspaceRelativePath(
   workspaceRoot: string,

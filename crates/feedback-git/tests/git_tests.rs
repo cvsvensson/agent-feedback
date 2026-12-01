@@ -71,10 +71,6 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
     run_git(repo.path(), &["commit", "-m", "initial commit"]);
     let c1 = git.head_oid(repo.path()).expect("HEAD oid after commit");
 
-    // Create .agent-feedback files (both untracked and tracked changes) to confirm exclusion.
-    let af_threads = repo.path().join(".agent-feedback").join("threads");
-    fs::create_dir_all(&af_threads).unwrap();
-    fs::write(af_threads.join("dummy.json"), "{\"test\":true}\n").unwrap();
 
     // Stage a modification to notes.md (StagedVsHead).
     fs::write(
@@ -98,10 +94,6 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
         .expect("list WorkingTreeVsIndex diffs");
     let wt_paths: Vec<&str> = wt_diffs.iter().map(|d| d.new_path.as_str()).collect();
     assert_eq!(wt_paths, vec!["extra.txt", "src/lib.rs"]);
-    assert!(
-        !wt_paths.iter().any(|p| p.contains(".agent-feedback")),
-        ".agent-feedback must never appear in diffs: {wt_paths:?}"
-    );
 
     let lib_entry = wt_diffs
         .iter()

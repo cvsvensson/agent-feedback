@@ -178,7 +178,7 @@ async function mountArtifactWebview(
     panel.webview.html = buildWebviewErrorHtml({
       title: "File Outside Workspace",
       message:
-        "AgentFeedback can only annotate files inside the active workspace root (excluding .agent-feedback/).",
+        "AgentFeedback can only annotate files inside the active workspace root.",
       detail: uri.fsPath || uri.toString(),
     });
     return;

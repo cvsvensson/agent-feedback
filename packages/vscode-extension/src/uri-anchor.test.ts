@@ -28,17 +28,9 @@ test("normalizeToWorkspaceRelativePath handles POSIX, Windows casing, and reject
     "plots/fig.png"
   );
 
-  // Reject outside workspace, root itself, and .agent-feedback internals
+  // Reject outside workspace and the root itself
   assert.equal(normalizeToWorkspaceRelativePath("/repo", "/other/src/a.rs"), null);
   assert.equal(normalizeToWorkspaceRelativePath("/repo", "/repo"), null);
-  assert.equal(
-    normalizeToWorkspaceRelativePath("/repo", "/repo/.agent-feedback/threads/123.json"),
-    null
-  );
-  assert.equal(
-    normalizeToWorkspaceRelativePath("/repo", "/repo/.agent-feedback"),
-    null
-  );
 });
 
 test("resolveSafeWorkspaceAbsPath rejects traversal and absolute escapes", () => {
@@ -221,19 +213,6 @@ test("uriAndRangeToAnchor maps file: and git: URIs cleanly", () => {
     assert.equal(stagedNewAnchor.selector.old_lines, null);
     assert.equal(stagedNewAnchor.selector.new_lines?.start_line, 2);
   }
-
-  // 4. Reject .agent-feedback/ internal files
-  assert.equal(
-    uriToWorkspaceRelativePath(
-      {
-        scheme: "file",
-        path: "/repo/.agent-feedback/threads/a.json",
-        fsPath: "/repo/.agent-feedback/threads/a.json",
-      },
-      "/repo"
-    ),
-    null
-  );
 });
 
 test("detailToCommentTarget tracks shifted lines and skips spatial/pdf selectors", () => {

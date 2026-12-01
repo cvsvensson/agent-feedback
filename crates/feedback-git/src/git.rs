@@ -11,12 +11,7 @@ use feedback_domain::{
 
 use crate::error::GitError;
 
-const AGENT_FEEDBACK_EXCLUDE_PATHSPEC: &str = ":!.agent-feedback";
-const AGENT_FEEDBACK_PREFIX: &str = ".agent-feedback/";
-
-/// A pathspec matching exactly `path`, without glob or magic interpretation. Per-path
-/// `:(literal)` keeps the `:!.agent-feedback` exclusion working, which `GIT_LITERAL_PATHSPECS`
-/// would turn into a literal path.
+/// A pathspec matching exactly `path`, without glob or magic interpretation.
 fn literal_pathspec(path: &SafeRelativePath) -> String {
     format!(":(literal){}", path.as_str())
 }
@@ -29,8 +24,8 @@ const BINARY_EXTENSIONS: &[&str] = &[
     "tiff", "ttf", "wasm", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
 ];
 
-/// Pure-Rust Git CLI provider executing local `git` commands with `.agent-feedback` exclusion
-/// and non-interactive environment guards (`DESIGN.md §4.1`).
+/// Pure-Rust Git CLI provider executing local `git` commands with non-interactive environment
+/// guards (`DESIGN.md §4.1`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CliGitProvider;
 
@@ -70,7 +65,7 @@ impl CliGitProvider {
         rev: &str,
         rel_path: &SafeRelativePath,
     ) -> Option<Vec<u8>> {
-        if validate_git_rev(rev).is_err() || is_excluded_rel_path(rel_path.as_str()) {
+        if validate_git_rev(rev).is_err() {
             return None;
         }
         let spec = format!("{rev}:{}", rel_path.as_str());
@@ -88,9 +83,6 @@ impl CliGitProvider {
         workspace_root: &Path,
         rel_path: &SafeRelativePath,
     ) -> Option<Vec<u8>> {
-        if is_excluded_rel_path(rel_path.as_str()) {
-            return None;
-        }
         let spec = format!(":{}", rel_path.as_str());
         let out = self.run_git(workspace_root, &["show", &spec]).ok()?;
         if out.status.success() {
@@ -145,7 +137,7 @@ impl CliGitProvider {
         for rev in &owned_revs {
             raw_args.push(rev);
         }
-        raw_args.extend(["--", ".", AGENT_FEEDBACK_EXCLUDE_PATHSPEC]);
+        raw_args.extend(["--", "."]);
 
         let raw_out = self.run_git_checked(workspace_root, &raw_args)?;
         let raw_entries = parse_raw_z(&raw_out.stdout)?;
@@ -156,7 +148,7 @@ impl CliGitProvider {
         for rev in &owned_revs {
             stat_args.push(rev);
         }
-        stat_args.extend(["--", ".", AGENT_FEEDBACK_EXCLUDE_PATHSPEC]);
+        stat_args.extend(["--", "."]);
 
         let stat_out = self.run_git_checked(workspace_root, &stat_args)?;
         let numstats = parse_numstat_z(&stat_out.stdout);
@@ -165,14 +157,6 @@ impl CliGitProvider {
         let mut seen_paths = HashMap::<String, usize>::new();
 
         for raw in raw_entries {
-            if is_excluded_rel_path(raw.new_path.as_str())
-                || raw
-                    .old_path
-                    .as_ref()
-                    .is_some_and(|p| is_excluded_rel_path(p.as_str()))
-            {
-                continue;
-            }
             let stat = numstats
                 .get(&(
                     raw.old_path.as_ref().map(|p| p.as_str().to_string()),
@@ -202,9 +186,7 @@ impl CliGitProvider {
 
         if include_untracked {
             for rel_path in self.list_untracked_files(workspace_root)? {
-                if seen_paths.contains_key(rel_path.as_str())
-                    || is_excluded_rel_path(rel_path.as_str())
-                {
+                if seen_paths.contains_key(rel_path.as_str()) {
                     continue;
                 }
                 let Ok(abs_path) = resolve_jailed_path(workspace_root, &rel_path) else {
@@ -256,13 +238,6 @@ impl CliGitProvider {
         };
 
         basis.validate()?;
-        if is_excluded_rel_path(new_path.as_str())
-            || old_path
-                .as_ref()
-                .is_some_and(|p| is_excluded_rel_path(p.as_str()))
-        {
-            return Err(GitError::InvalidPath(new_path.to_string()));
-        }
 
         if !self.is_git_repo(workspace_root) {
             return Err(GitError::CommandFailed(format!(
@@ -313,7 +288,6 @@ impl CliGitProvider {
             raw_args.push(old);
         }
         raw_args.push(&new_spec);
-        raw_args.push(AGENT_FEEDBACK_EXCLUDE_PATHSPEC);
 
         let raw_out = self.run_git_checked(workspace_root, &raw_args)?;
         let raw_entries = parse_raw_z(&raw_out.stdout)?;
@@ -331,7 +305,6 @@ impl CliGitProvider {
             patch_args.push(old);
         }
         patch_args.push(&new_spec);
-        patch_args.push(AGENT_FEEDBACK_EXCLUDE_PATHSPEC);
 
         let patch_out = self.run_git_checked(workspace_root, &patch_args)?;
         let mut patch_str = String::from_utf8_lossy(&patch_out.stdout).into_owned();
@@ -424,15 +397,7 @@ impl CliGitProvider {
     fn list_untracked_files(&self, workspace_root: &Path) -> Result<Vec<SafeRelativePath>, GitError> {
         let out = self.run_git_checked(
             workspace_root,
-            &[
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "-uall",
-                "--",
-                ".",
-                AGENT_FEEDBACK_EXCLUDE_PATHSPEC,
-            ],
+            &["status", "--porcelain=v1", "-z", "-uall", "--", "."],
         )?;
         let mut files = Vec::new();
         for chunk in out.stdout.split(|&b| b == 0) {
@@ -441,9 +406,6 @@ impl CliGitProvider {
             }
             if &chunk[..3] == b"?? " {
                 let raw_path = String::from_utf8_lossy(&chunk[3..]);
-                if is_excluded_rel_path(&raw_path) {
-                    continue;
-                }
                 if let Ok(rel) = SafeRelativePath::from_lossy_platform_path(&raw_path) {
                     files.push(rel);
                 }
@@ -462,7 +424,6 @@ impl CliGitProvider {
                 "-uall",
                 "--",
                 &literal_pathspec(path),
-                AGENT_FEEDBACK_EXCLUDE_PATHSPEC,
             ],
         ) else {
             return false;
@@ -855,11 +816,6 @@ fn validate_git_rev(rev: &str) -> Result<(), GitError> {
     Ok(())
 }
 
-fn is_excluded_rel_path(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    let stripped = normalized.strip_prefix("./").unwrap_or(&normalized);
-    stripped == ".agent-feedback" || stripped.starts_with(AGENT_FEEDBACK_PREFIX)
-}
 
 fn inspect_untracked_file(rel: &SafeRelativePath, abs_path: &Path) -> (bool, u32) {
     if let Some(ext) = rel.extension().map(|e| e.to_ascii_lowercase()) {
@@ -891,9 +847,6 @@ pub(crate) fn resolve_jailed_path(
     workspace_root: &Path,
     rel: &SafeRelativePath,
 ) -> Result<PathBuf, GitError> {
-    if is_excluded_rel_path(rel.as_str()) {
-        return Err(GitError::InvalidPath(rel.to_string()));
-    }
     let canonical_root = fs::canonicalize(workspace_root)
         .map_err(|_| GitError::InvalidPath(workspace_root.display().to_string()))?;
     let mut joined = canonical_root.clone();

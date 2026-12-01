@@ -10,11 +10,6 @@ packages/vscode-extension/bin
 packages/vscode-extension/media/
 *.vsix
 
-# AgentFeedback local runtime caches & locks
-.agent-feedback/.cache
-.agent-feedback/.locks
-.agent-feedback/**/*.tmp*
-
 # OS junk
 .DS_Store
 Thumbs.db

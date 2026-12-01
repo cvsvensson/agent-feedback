@@ -14,7 +14,7 @@ use crate::util::{
 };
 
 const SOURCE_EXTENSIONS: &[&str] = &["tex", "typ", "md", "qmd", "rst"];
-const SKIP_DIRS: &[&str] = &[".git", ".agent-feedback", "target", "node_modules"];
+const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules"];
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MIN_QUERY_CHARS: usize = 6;
 const MIN_TRIGRAM_DICE: f64 = 0.65;
