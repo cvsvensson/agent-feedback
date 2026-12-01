@@ -263,6 +263,18 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     return [...this.detailsByKey.values()];
   }
 
+  /** Editor comment threads of this controller; `id` is `null` for the unsaved draft. */
+  editorThreads(): { thread: vscode.CommentThread; id: ThreadId | null }[] {
+    const saved = [...this.threadsByKey.values()].map((entry) => ({
+      thread: entry.thread,
+      id: entry.detail.item.id,
+    }));
+    const draft = this.draftThread;
+    return draft && !this.threadMeta.has(draft)
+      ? [...saved, { thread: draft, id: null }]
+      : saved;
+  }
+
   getDetailsMap(): Map<ThreadId, FeedbackDetail> {
     const map = new Map<ThreadId, FeedbackDetail>();
     for (const rec of this.detailsByKey.values()) {

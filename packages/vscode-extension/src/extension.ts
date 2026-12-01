@@ -21,6 +21,7 @@ import type { WorkspaceSession } from "./session";
 import type { IncomingDecision } from "./incoming";
 import {
   FeedbackTreeDataProvider,
+  type FeedbackTreeNode,
   type FeedbackTreeSourceNode,
   type FeedbackTreeThreadNode,
   openFeedbackThreadNode,
@@ -73,7 +74,23 @@ function getActiveResourceUri(): vscode.Uri | undefined {
   return undefined;
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export interface SidebarSnapshot {
+  item: vscode.TreeItem;
+  node: FeedbackTreeNode;
+  children: SidebarSnapshot[];
+}
+
+/** Read-only view of state the VS Code API does not expose; returned only in `ExtensionMode.Test`. */
+export interface ExtensionTestSurface {
+  statusBarText(): string;
+  sidebar(): SidebarSnapshot[];
+  editorThreads(): { thread: vscode.CommentThread; id: ThreadId | null }[];
+  activeThreadId(): ThreadId | null;
+}
+
+export function activate(
+  context: vscode.ExtensionContext
+): ExtensionTestSurface | undefined {
   const output = vscode.window.createOutputChannel("AgentFeedback");
   const sessions = new Map<string, WorkspaceSession>();
   const statusBar = vscode.window.createStatusBarItem(
@@ -659,6 +676,23 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }
   );
+
+  if (context.extensionMode !== vscode.ExtensionMode.Test) {
+    return undefined;
+  }
+  const tree = treeProvider;
+  const snapshot = (node: FeedbackTreeNode): SidebarSnapshot => ({
+    item: tree.getTreeItem(node),
+    node,
+    children: tree.getChildren(node).map(snapshot),
+  });
+  return {
+    statusBarText: () => statusBar.text,
+    sidebar: () => tree.getChildren().map(snapshot),
+    editorThreads: () => commentsManager.editorThreads(),
+    activeThreadId: () =>
+      commentsManager.getActiveInspectedThread()?.detail.item.id ?? null,
+  };
 }
 
 export function deactivate(): void {

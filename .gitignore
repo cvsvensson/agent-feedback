@@ -8,6 +8,8 @@ packages/feedback-ui/dist
 packages/vscode-extension/dist
 packages/vscode-extension/bin
 packages/vscode-extension/media/
+packages/vscode-extension/out/
+.vscode-test/
 *.vsix
 
 # OS junk

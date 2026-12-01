@@ -1,0 +1,430 @@
+// Runs inside the VS Code extension host started by `npm run test:vscode`, on the demo
+// workspace seeded by `cargo run -p xtask -- demo`. Each check names the line of
+// xtask/src/demo_checklist.md it automates. Checks run in order and share state.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import * as vscode from "vscode";
+import type { ExtensionTestSurface, SidebarSnapshot } from "../extension";
+import type { ThreadSection } from "../feedback-view-model";
+
+const EXTENSION_ID = "agent-feedback.agent-feedback-vscode";
+const CHECK_TIMEOUT_MS = 60_000;
+
+interface Check {
+  name: string;
+  checklist: string;
+  run: (api: ExtensionTestSurface) => Promise<void>;
+  /** Set when the check exposes an open bug; its failure is reported but does not fail the run. */
+  knownFailure?: string;
+}
+
+interface CheckResult {
+  name: string;
+  checklist: string;
+  outcome: "pass" | "fail" | "known failure";
+  error?: string;
+  ms: number;
+}
+
+function workspaceRoot(): string {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  assert.ok(folder, "no workspace folder open");
+  return folder.uri.fsPath;
+}
+
+function fileUri(name: string): vscode.Uri {
+  return vscode.Uri.file(path.join(workspaceRoot(), name));
+}
+
+function gitStatus(): string {
+  return execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
+    cwd: workspaceRoot(),
+    encoding: "utf8",
+  }).trim();
+}
+
+async function waitFor<T>(
+  what: string,
+  probe: () => T | undefined | null | false,
+  timeoutMs = 20_000
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = probe();
+    if (value !== undefined && value !== null && value !== false) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+function threadsUnder(snap: SidebarSnapshot): SidebarSnapshot[] {
+  return snap.node.kind === "thread" ? [snap] : snap.children.flatMap(threadsUnder);
+}
+
+function sections(api: ExtensionTestSurface) {
+  const out = new Map<ThreadSection, { group: SidebarSnapshot; threads: SidebarSnapshot[] }>();
+  for (const group of api.sidebar()) {
+    if (group.node.kind === "group") {
+      out.set(group.node.section, { group, threads: group.children.flatMap(threadsUnder) });
+    }
+  }
+  return out;
+}
+
+function counts(api: ExtensionTestSurface): Record<ThreadSection, number> {
+  const s = sections(api);
+  const n = (k: ThreadSection) => s.get(k)?.threads.length ?? 0;
+  return { incoming: n("incoming"), open: n("open"), review: n("review"), resolved: n("resolved") };
+}
+
+function threadId(snap: SidebarSnapshot): string {
+  assert.equal(snap.node.kind, "thread");
+  return snap.node.kind === "thread" ? snap.node.detail.item.id : "";
+}
+
+function idsIn(api: ExtensionTestSurface, section: ThreadSection): string[] {
+  return (sections(api).get(section)?.threads ?? []).map(threadId);
+}
+
+function threadIn(api: ExtensionTestSurface, section: ThreadSection, labelPrefix: string): SidebarSnapshot {
+  const found = (sections(api).get(section)?.threads ?? []).find((t) =>
+    String(t.item.label).startsWith(labelPrefix)
+  );
+  assert.ok(found, `no ${section} thread labelled ${labelPrefix}…`);
+  return found;
+}
+
+function sectionOf(api: ExtensionTestSurface, id: string): ThreadSection | undefined {
+  for (const [section, { threads }] of sections(api)) {
+    if (threads.some((t) => threadId(t) === id)) return section;
+  }
+  return undefined;
+}
+
+function tooltipText(item: vscode.TreeItem): string {
+  const t = item.tooltip;
+  // MarkdownString.appendText encodes spaces as &nbsp;.
+  return (typeof t === "string" ? t : (t?.value ?? "")).replaceAll("&nbsp;", " ");
+}
+
+async function closeAllEditors(): Promise<void> {
+  await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+}
+
+function activeTabInput(): unknown {
+  return vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+}
+
+const checks: Check[] = [
+  {
+    name: "sidebar and status bar after opening",
+    checklist:
+      "Right after opening: sidebar Incoming (2) with reviewed.pdf (2), Open (8), To review (2), Resolved (2) collapsed; status bar; git status lists only sample.py",
+    async run(api) {
+      await waitFor("the seeded comments in the sidebar", () => {
+        const c = counts(api);
+        return c.open === 8 && c.incoming === 2 && c.review === 2 && c.resolved === 2;
+      });
+      const s = sections(api);
+      assert.deepEqual(
+        api.sidebar().map((g) => g.item.label),
+        ["Incoming (2)", "Open (8)", "To review (2)", "Resolved (2)"]
+      );
+      assert.deepEqual(
+        s.get("incoming")!.group.children.map((c) => c.item.label),
+        ["reviewed.pdf (2)"]
+      );
+      assert.equal(
+        s.get("resolved")!.group.item.collapsibleState,
+        vscode.TreeItemCollapsibleState.Collapsed
+      );
+      assert.equal(api.statusBarText(), "$(clippy) Copy 8 open · 2 to review · 2 incoming");
+      assert.equal(gitStatus(), "M sample.py");
+    },
+  },
+  {
+    name: "Open in AgentFeedback title-bar button",
+    checklist:
+      "sample.md / sample.pdf / sample.png: the Open in AgentFeedback icon in the editor title bar opens our viewer",
+    async run() {
+      const ext = vscode.extensions.getExtension(EXTENSION_ID)!;
+      const contributes = ext.packageJSON.contributes;
+      const command = contributes.commands.find(
+        (c: { command: string }) => c.command === "agentFeedback.openInAgentFeedback"
+      );
+      assert.equal(command.title, "Open in AgentFeedback");
+      assert.equal(command.icon, "$(comment-discussion)");
+      const titleEntries: { command: string; when: string }[] = contributes.menus["editor/title"];
+      const ours = titleEntries.filter((e) => e.command === "agentFeedback.openInAgentFeedback");
+      assert.equal(ours.length, 3);
+      for (const kind of ["md", "pdf", "png"]) {
+        assert.ok(ours.some((e) => e.when.includes(kind)), `no editor/title entry for .${kind}`);
+      }
+
+      await closeAllEditors();
+      for (const [file, viewType] of [
+        ["sample.pdf", "agentFeedback.pdfViewer"],
+        ["sample.png", "agentFeedback.imageViewer"],
+      ] as const) {
+        await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri(file));
+        await waitFor(`the ${viewType} tab for ${file}`, () => {
+          const input = activeTabInput();
+          return (
+            input instanceof vscode.TabInputCustom &&
+            input.viewType === viewType &&
+            input.uri.fsPath === fileUri(file).fsPath
+          );
+        });
+      }
+      await vscode.window.showTextDocument(fileUri("sample.md"));
+      await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri("sample.md"));
+      await waitFor("the Markdown preview tab", () => {
+        const input = activeTabInput();
+        return (
+          input instanceof vscode.TabInputWebview &&
+          input.viewType.endsWith("agentFeedback.markdownPreview")
+        );
+      });
+      await closeAllEditors();
+    },
+  },
+  {
+    name: "stepping next/previous",
+    checklist:
+      "Stepping: Alt+] opens the first open comment (sample.py 21–23) with 1/8; Alt+] and Alt+[ move through the 8 open comments in the order they were written",
+    async run(api) {
+      await closeAllEditors();
+      const order = idsIn(api, "open");
+      assert.equal(order.length, 8);
+      assert.ok(String(sections(api).get("open")!.threads[0]!.item.label).startsWith("sample.py:21"));
+      const expectAt = async (i: number) => {
+        await waitFor(`step ${i + 1}/8`, () => api.activeThreadId() === order[i]);
+        const native = api.editorThreads().find((t) => t.id === order[i]);
+        if (native) {
+          assert.ok(
+            native.thread.label?.startsWith(`${i + 1}/8 · AgentFeedback`),
+            native.thread.label
+          );
+        }
+      };
+      for (let i = 0; i < 8; i++) {
+        await vscode.commands.executeCommand("agentFeedback.nextThread");
+        await expectAt(i);
+      }
+      await vscode.commands.executeCommand("agentFeedback.nextThread");
+      await expectAt(0);
+      await vscode.commands.executeCommand("agentFeedback.prevThread");
+      await expectAt(7);
+      await closeAllEditors();
+    },
+  },
+  {
+    name: "copy open feedback for the agent",
+    checklist:
+      "Copying for the agent: the status-bar copy gives a prompt for the 8 open comments; Incoming annotations are not included",
+    async run(api) {
+      await closeAllEditors();
+      const saved = await vscode.env.clipboard.readText();
+      try {
+        await vscode.env.clipboard.writeText("");
+        await vscode.commands.executeCommand("agentFeedback.copyOpenForAgent");
+        const prompt = await vscode.env.clipboard.readText();
+        assert.ok(
+          prompt.startsWith("Address these 8 open feedback comments in workspace `demo-workspace`"),
+          prompt.slice(0, 200)
+        );
+        for (const id of idsIn(api, "open")) {
+          assert.ok(prompt.includes(`[${id.slice(0, 8)}]`), `open thread ${id} missing`);
+        }
+        for (const id of idsIn(api, "incoming")) {
+          assert.ok(!prompt.includes(id.slice(0, 8)), `incoming thread ${id} included`);
+        }
+        assert.ok(!prompt.includes("reviewed.pdf"));
+      } finally {
+        await vscode.env.clipboard.writeText(saved);
+      }
+    },
+  },
+  {
+    name: "Add Feedback Comment in sample.py",
+    checklist:
+      "sample.py: Add Feedback Comment opens an empty comment box; Save & Copy adds an open comment, copies it alone, and creates no file in the folder",
+    async run(api) {
+      const before = counts(api);
+      const statusBefore = gitStatus();
+      const editor = await vscode.window.showTextDocument(fileUri("sample.py"));
+      editor.selection = new vscode.Selection(5, 0, 6, 0);
+      await vscode.commands.executeCommand("agentFeedback.addComment");
+      const draft = await waitFor("a draft comment thread", () =>
+        api.editorThreads().find((t) => t.id === null)
+      );
+      assert.equal(draft.thread.uri.fsPath, fileUri("sample.py").fsPath);
+      assert.equal(draft.thread.range?.start.line, 5);
+      assert.equal(draft.thread.comments.length, 0);
+      assert.equal(draft.thread.collapsibleState, vscode.CommentThreadCollapsibleState.Expanded);
+
+      const reply: vscode.CommentReply = { thread: draft.thread, text: "Test comment from the VS Code tests" };
+      const clipboard = await vscode.env.clipboard.readText();
+      let copied: string;
+      try {
+        await vscode.commands.executeCommand("agentFeedback.submitAndCopyComment", reply);
+        copied = await vscode.env.clipboard.readText();
+      } finally {
+        await vscode.env.clipboard.writeText(clipboard);
+      }
+      await waitFor("the new comment in Open", () => counts(api).open === before.open + 1);
+      const saved = api.editorThreads().find((t) => t.thread === draft.thread);
+      assert.ok(saved?.id, "the draft thread did not become a saved thread");
+      assert.equal(sectionOf(api, saved.id), "open");
+      assert.ok(
+        copied.startsWith("Address this feedback comment in workspace `demo-workspace`") &&
+          copied.includes(saved.id.slice(0, 8)),
+        copied.slice(0, 200)
+      );
+      assert.equal(gitStatus(), statusBefore);
+      assert.ok(!fs.existsSync(path.join(workspaceRoot(), ".agent-feedback")));
+      await closeAllEditors();
+    },
+  },
+  {
+    name: "Reopen and Accept to-review comments; reopen a resolved one with a note",
+    checklist:
+      "Review: Reopen on sample.py:25 moves it to Open; Accept on the image one moves it to Resolved",
+    async run(api) {
+      const py = threadId(threadIn(api, "review", "sample.py:25"));
+      const png = threadId(threadIn(api, "review", "sample.png"));
+      await vscode.commands.executeCommand(
+        "agentFeedback.reopenThread",
+        threadIn(api, "review", "sample.py:25").node
+      );
+      await waitFor("sample.py:25 in Open", () => sectionOf(api, py) === "open");
+      await vscode.commands.executeCommand(
+        "agentFeedback.acceptThread",
+        threadIn(api, "review", "sample.png").node
+      );
+      await waitFor("the image comment in Resolved", () => sectionOf(api, png) === "resolved");
+      assert.equal(counts(api).review, 0);
+
+      const resolved = await (async () => {
+        await vscode.window.showTextDocument(fileUri("sample.py"));
+        return waitFor("a resolved comment shown in sample.py", () =>
+          api
+            .editorThreads()
+            .find(
+              (t) =>
+                t.id &&
+                t.thread.uri.fsPath === fileUri("sample.py").fsPath &&
+                sectionOf(api, t.id) === "resolved"
+            )
+        );
+      })();
+      const note = "Not fixed yet: the header is still wrong.";
+      await vscode.commands.executeCommand("agentFeedback.submitComment", {
+        thread: resolved.thread,
+        text: note,
+      } satisfies vscode.CommentReply);
+      await waitFor("the reopened comment in Open", () => sectionOf(api, resolved.id!) === "open");
+      const reopened = sections(api)
+        .get("open")!
+        .threads.find((t) => threadId(t) === resolved.id)!;
+      assert.equal(
+        reopened.node.kind === "thread" && reopened.node.detail.item.comments.at(-1)?.body,
+        note
+      );
+      await closeAllEditors();
+    },
+  },
+  {
+    name: "Keep and Delete incoming annotations",
+    checklist:
+      "Incoming: Keep as My Comments moves one to Open, labelled from PDF; Delete removes the other and it stays gone after Refresh",
+    async run(api) {
+      const [keep, drop] = sections(api).get("incoming")!.threads;
+      assert.ok(keep && drop);
+      const keepId = threadId(keep);
+      const dropId = threadId(drop);
+      await vscode.commands.executeCommand("agentFeedback.useIncoming", keep.node);
+      await waitFor("the kept annotation in Open", () => sectionOf(api, keepId) === "open");
+      const kept = sections(api).get("open")!.threads.find((t) => threadId(t) === keepId)!;
+      assert.ok(tooltipText(kept.item).includes("from PDF"), tooltipText(kept.item));
+
+      await vscode.commands.executeCommand("agentFeedback.dismissIncoming", drop.node);
+      await waitFor("the deleted annotation to disappear", () => sectionOf(api, dropId) === undefined);
+      await vscode.commands.executeCommand("agentFeedback.refresh");
+      assert.equal(sectionOf(api, dropId), undefined);
+      assert.equal(counts(api).incoming, 0);
+    },
+  },
+  {
+    name: "Delete All Resolved Comments",
+    checklist:
+      "Clear: Delete All Resolved Comments asks once, then the Resolved section is empty",
+    async run(api) {
+      const resolved = idsIn(api, "resolved");
+      assert.ok(resolved.length > 0);
+      const others = [...idsIn(api, "open"), ...idsIn(api, "review"), ...idsIn(api, "incoming")];
+      const prompts: string[] = [];
+      const window = vscode.window as { showWarningMessage: (...args: unknown[]) => unknown };
+      const original = window.showWarningMessage;
+      window.showWarningMessage = async (message: unknown, ...rest: unknown[]) => {
+        prompts.push(String(message));
+        const options = rest[0] as vscode.MessageOptions | undefined;
+        return options?.modal ? "Delete" : undefined;
+      };
+      try {
+        await vscode.commands.executeCommand("agentFeedback.clearResolved");
+      } finally {
+        window.showWarningMessage = original;
+      }
+      assert.deepEqual(prompts, [`Delete ${resolved.length} resolved comments?`]);
+      await waitFor("an empty Resolved section", () => counts(api).resolved === 0);
+      for (const id of others) {
+        assert.ok(sectionOf(api, id), `thread ${id} outside Resolved was deleted`);
+      }
+    },
+  },
+];
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`check timed out after ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function run(): Promise<void> {
+  const ext = vscode.extensions.getExtension<ExtensionTestSurface | undefined>(EXTENSION_ID);
+  assert.ok(ext, `extension ${EXTENSION_ID} not loaded`);
+  const api = await ext.activate();
+  assert.ok(api, "the extension did not return its test surface in test mode");
+
+  const results: CheckResult[] = [];
+  for (const check of checks) {
+    const start = Date.now();
+    let outcome: CheckResult["outcome"] = "pass";
+    let error: string | undefined;
+    try {
+      await withTimeout(check.run(api), CHECK_TIMEOUT_MS);
+    } catch (err) {
+      outcome = check.knownFailure ? "known failure" : "fail";
+      error = err instanceof Error ? (err.stack ?? err.message) : String(err);
+    }
+    const result = { name: check.name, checklist: check.checklist, outcome, error, ms: Date.now() - start };
+    results.push(result);
+    console.log(`[${outcome}] ${check.name} (${result.ms} ms)${error ? `\n${error}` : ""}`);
+  }
+
+  const reportPath = process.env.AGENT_FEEDBACK_VSCODE_TEST_REPORT;
+  if (reportPath) {
+    fs.writeFileSync(reportPath, JSON.stringify(results, null, 2));
+  }
+  const failed = results.filter((r) => r.outcome === "fail");
+  if (failed.length > 0) {
+    throw new Error(`${failed.length} check(s) failed: ${failed.map((r) => r.name).join(", ")}`);
+  }
+}

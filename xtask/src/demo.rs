@@ -34,9 +34,9 @@ const LETTER: ViewportInfo = ViewportInfo {
     view_box: None,
 };
 
-pub fn run() -> Result<()> {
+pub fn run(dir: Option<std::path::PathBuf>) -> Result<()> {
     let root = workspace_root()?;
-    let folder = root.join("dist").join("demo-workspace");
+    let folder = dir.unwrap_or_else(|| root.join("dist").join("demo-workspace"));
     let data_dir =
         default_data_dir().context("no per-user data directory; set AGENT_FEEDBACK_DATA_DIR")?;
     let counts = create(&root.join("fixtures/artifacts"), &folder, &data_dir)?;

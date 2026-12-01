@@ -23,7 +23,11 @@ enum Command {
     /// Build release binary, VS Code extension media/bin, and `.vsix` package under `dist/`.
     Dist,
     /// Reset `dist/demo-workspace/` to demo files with comments in every state, for trying the extension.
-    Demo,
+    Demo {
+        /// Folder to reset instead of `dist/demo-workspace/`.
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -32,6 +36,6 @@ fn main() -> anyhow::Result<()> {
         Command::Codegen(args) => codegen::run(args),
         Command::Build(args) => build::run(args),
         Command::Dist => dist::run(),
-        Command::Demo => demo::run(),
+        Command::Demo { dir } => demo::run(dir),
     }
 }

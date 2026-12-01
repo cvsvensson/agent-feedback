@@ -50,6 +50,7 @@ Prefer deleting to adding.
   npm test
   ```
   If `target\debug\agent-feedback.exe` is locked (extension running), add `--target-dir target/verify` to the cargo commands and delete `target/verify` and `target/dist` afterwards.
+- Before packaging, `npm run test:vscode -w agent-feedback-vscode` must also pass: it opens a VS Code window briefly (the first run downloads VS Code into `.vscode-test/`) and checks the demo checklist in a temporary demo workspace and profile. Webview contents (cards and markers in the PDF, image and Markdown views) are not covered and still need a look by hand.
 - Package with `cargo run --target-dir target/verify -p xtask -- dist` (builds UI, extension and release binary, writes `dist/agent-feedback-vscode-<version>.vsix`).
 - A failing gate gets fixed, not reported and left.
 - Commit to `main` in small logical chunks once gates pass. No AI attribution trailers in commit messages.
