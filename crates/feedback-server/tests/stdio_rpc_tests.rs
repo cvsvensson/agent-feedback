@@ -16,6 +16,10 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter, DuplexStream};
 
+/// Keeps trust records out of the real per-user data directory.
+fn test_config(ws: &std::path::Path) -> ServiceConfig {
+    ServiceConfig::new(ws).with_data_dir(std::env::temp_dir().join("agent-feedback-test-data"))
+}
 const SAMPLE_PNG: &[u8] = include_bytes!("../../../fixtures/artifacts/sample.png");
 
 struct RpcClient {
@@ -105,7 +109,7 @@ async fn stdio_rpc_correlates_requests_blobs_lifecycle_and_pushes_host_events() 
     let service = Arc::new(
         FeedbackService::open(ServiceConfig {
             watch_debounce: Duration::from_millis(40),
-            ..ServiceConfig::new(ws.path())
+            ..test_config(ws.path())
         })
         .unwrap(),
     );
@@ -363,4 +367,83 @@ async fn stdio_rpc_correlates_requests_blobs_lifecycle_and_pushes_host_events() 
         .expect("stdio-rpc server did not exit on stdin EOF")
         .unwrap();
     assert!(server_res.is_ok());
+}
+
+#[tokio::test]
+async fn stdio_rpc_lists_adopts_and_dismisses_incoming_threads() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("notes.md"), "# Notes\n").unwrap();
+    let threads = ws.path().join(".agent-feedback/threads");
+    fs::create_dir_all(&threads).unwrap();
+    let forge = |body: &str| {
+        let item = feedback_domain::FeedbackItem::create(
+            ArtifactAnchor {
+                target: ArtifactTarget::WorkspaceFile {
+                    path: SafeRelativePath::new("notes.md").unwrap(),
+                    media_type: MediaType::Markdown,
+                    sha256: None,
+                    git_head_oid: None,
+                },
+                selector: AnchorSelector::WholeArtifact,
+            },
+            body.to_string(),
+            feedback_domain::AuthorKind::User,
+            Vec::new(),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        fs::write(
+            threads.join(format!("{}.json", item.id)),
+            serde_json::to_string_pretty(&item).unwrap(),
+        )
+        .unwrap();
+        item.id.to_string()
+    };
+    let (kept, dropped) = (forge("Committed note"), forge("Another committed note"));
+
+    let service = Arc::new(FeedbackService::open(test_config(ws.path())).unwrap());
+    let (client_to_server, server_stdin) = tokio::io::duplex(65536);
+    let (server_stdout, server_to_client) = tokio::io::duplex(65536);
+    let server_task = tokio::spawn(run_stdio_rpc_on(
+        service,
+        server_stdin,
+        server_stdout,
+        StdioRpcConfig {
+            initial_target: None,
+            enable_watcher: false,
+        },
+    ));
+    let mut rpc = RpcClient::new(client_to_server, server_to_client);
+
+    let listed = rpc
+        .call(json!(1), "feedback.list", json!({ "include_incoming": true }))
+        .await;
+    let listed: ListFeedbackResponse = serde_json::from_value(listed["result"].clone()).unwrap();
+    assert_eq!(listed.counts.incoming, 2);
+    assert!(listed.items.iter().all(|t| t.incoming
+        && t.origin == feedback_domain::ThreadOrigin::Repository));
+    let kept_etag = &listed.items.iter().find(|t| t.id.to_string() == kept).unwrap().etag;
+
+    let adopted = rpc
+        .call(
+            json!(2),
+            "feedback.adopt",
+            json!({ "threads": [{ "id": kept, "expected_etag": kept_etag }] }),
+        )
+        .await;
+    let adopted: Vec<FeedbackDetail> = serde_json::from_value(adopted["result"].clone()).unwrap();
+    assert!(!adopted[0].incoming);
+    let dismissed = rpc
+        .call(json!(3), "feedback.dismiss", json!({ "threads": [{ "id": dropped }] }))
+        .await;
+    assert_eq!(dismissed["result"]["dismissed"], 1);
+
+    let after = rpc.call(json!(4), "feedback.list", Value::Null).await;
+    let after: ListFeedbackResponse = serde_json::from_value(after["result"].clone()).unwrap();
+    let ids: Vec<String> = after.items.iter().map(|t| t.id.to_string()).collect();
+    assert_eq!(ids, [kept]);
+    assert_eq!(after.counts.incoming, 0);
+
+    rpc.close().await;
+    server_task.await.unwrap().unwrap();
 }

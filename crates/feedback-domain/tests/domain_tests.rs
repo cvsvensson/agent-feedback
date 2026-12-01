@@ -683,8 +683,15 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
     .unwrap();
 
     let etag1 = item.compute_etag().unwrap();
-    let summary1 = FeedbackSummary::from_item(&item, etag1.clone(), None);
-    assert_eq!(summary1.quote_excerpt.as_ref().unwrap().chars().count(), 200);
+    let local = Provenance {
+        origin: ThreadOrigin::Local,
+        incoming: false,
+    };
+    let summary1 = FeedbackSummary::from_item(&item, etag1.clone(), None, &local);
+    assert_eq!(
+        summary1.quote_excerpt.as_ref().unwrap().chars().count(),
+        200
+    );
     assert!(summary1.quote_excerpt.as_ref().unwrap().ends_with("..."));
     assert_eq!(
         summary1.best_source_hint.as_ref().unwrap().resolver,
@@ -703,7 +710,7 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
     let etag2 = item.compute_etag().unwrap();
     assert_ne!(etag1, etag2);
 
-    let summary2 = FeedbackSummary::from_item(&item, etag2.clone(), None);
+    let summary2 = FeedbackSummary::from_item(&item, etag2.clone(), None, &local);
     assert_eq!(summary2.first_comment, "Check long quote");
     assert_eq!(summary2.last_comment.as_deref(), Some("Fixed quote handling"));
     assert_eq!(summary2.comment_count, 2);
@@ -720,6 +727,7 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
             open: 1,
             resolved: 1,
             awaiting_review: 1,
+            incoming: 0,
             total: 2,
         }
     );
@@ -864,4 +872,42 @@ proptest! {
         prop_assert_eq!(digest.as_str().len(), 64);
         prop_assert!(Sha256Hex::parse(digest.as_str()).is_ok());
     }
+}
+
+#[test]
+fn trust_record_vouches_only_for_recorded_content() {
+    let id = ThreadId::new();
+    let written = Sha256Hex::hash_bytes(b"written here");
+    let changed = Sha256Hex::hash_bytes(b"changed by someone else");
+    let mut record = TrustRecord::default();
+
+    let unknown = record.provenance(id, &written);
+    assert_eq!(unknown.origin, ThreadOrigin::Repository);
+    assert!(unknown.incoming);
+
+    record.vouch(id, ThreadOrigin::Local, written.clone());
+    assert!(!record.provenance(id, &written).incoming);
+    assert!(record.provenance(id, &changed).incoming);
+
+    // A write by this installation keeps trust only from content the record vouched for.
+    record.advance(id, &changed, Sha256Hex::hash_bytes(b"laundered"));
+    assert!(record.provenance(id, &written).origin.is_local());
+
+    let pdf = ThreadOrigin::PdfAnnotation {
+        author: Some("Reviewer".to_string()),
+    };
+    record.vouch(id, pdf.clone(), written.clone());
+    assert!(record.provenance(id, &written).incoming);
+    record.adopt(id, written.clone());
+    assert_eq!(
+        record.provenance(id, &written),
+        Provenance {
+            origin: pdf,
+            incoming: false
+        }
+    );
+
+    record.dismiss(id);
+    assert!(record.is_dismissed(id));
+    assert!(record.provenance(id, &written).incoming);
 }

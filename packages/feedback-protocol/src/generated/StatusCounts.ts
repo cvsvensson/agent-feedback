@@ -7,4 +7,8 @@ export type StatusCounts = { open: number, resolved: number,
 /**
  * Resolved threads awaiting user review (included in `resolved`).
  */
-awaiting_review: number, total: number, };
+awaiting_review: number, 
+/**
+ * Incoming threads; not included in any other count.
+ */
+incoming?: number, total: number, };

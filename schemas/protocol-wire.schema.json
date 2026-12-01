@@ -25,6 +25,9 @@
     "host_event": {
       "$ref": "#/$defs/HostEvent"
     },
+    "incoming_decision_request": {
+      "$ref": "#/$defs/IncomingDecisionRequest"
+    },
     "list_feedback_query": {
       "$ref": "#/$defs/ListFeedbackQuery"
     },
@@ -57,6 +60,7 @@
     "resolve_feedback_request",
     "reopen_feedback_request",
     "delete_feedback_request",
+    "incoming_decision_request",
     "blob_upload_response"
   ],
   "$defs": {
@@ -1058,8 +1062,14 @@
         "etag": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "incoming": {
+          "type": "boolean"
+        },
         "item": {
           "$ref": "#/$defs/FeedbackItem"
+        },
+        "origin": {
+          "$ref": "#/$defs/ThreadOrigin"
         },
         "resolution": {
           "anyOf": [
@@ -1074,7 +1084,8 @@
       },
       "required": [
         "item",
-        "etag"
+        "etag",
+        "origin"
       ]
     },
     "FeedbackItem": {
@@ -1187,11 +1198,18 @@
         "id": {
           "$ref": "#/$defs/ThreadId"
         },
+        "incoming": {
+          "description": "Not local and not yet adopted by the user; hidden from agents.",
+          "type": "boolean"
+        },
         "last_comment": {
           "type": [
             "string",
             "null"
           ]
+        },
+        "origin": {
+          "$ref": "#/$defs/ThreadOrigin"
         },
         "quote_excerpt": {
           "type": [
@@ -1247,7 +1265,8 @@
         "first_comment",
         "comment_count",
         "created_at",
-        "updated_at"
+        "updated_at",
+        "origin"
       ]
     },
     "Geometry2D": {
@@ -1457,6 +1476,21 @@
         }
       ]
     },
+    "IncomingDecisionRequest": {
+      "description": "Request to adopt (Use) or dismiss Incoming threads in one call.",
+      "type": "object",
+      "properties": {
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ThreadRef"
+          }
+        }
+      },
+      "required": [
+        "threads"
+      ]
+    },
     "LineSpan": {
       "description": "1-based inclusive line span with optional 0-based UTF-16 code-unit columns.",
       "type": "object",
@@ -1497,6 +1531,10 @@
       "description": "Filter & pagination parameters for `list_feedback`.",
       "type": "object",
       "properties": {
+        "include_incoming": {
+          "description": "Also list Incoming threads (flagged `incoming`); ignored for agents.",
+          "type": "boolean"
+        },
         "kind": {
           "anyOf": [
             {
@@ -1803,6 +1841,13 @@
           "default": 0,
           "minimum": 0
         },
+        "incoming": {
+          "description": "Incoming threads; not included in any other count.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "open": {
           "type": "integer",
           "format": "uint32",
@@ -1849,6 +1894,79 @@
       "description": "Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).",
       "type": "string",
       "format": "uuid"
+    },
+    "ThreadOrigin": {
+      "description": "Where a thread came from, as far as this installation can vouch for it (`DESIGN.md §3.5`).",
+      "oneOf": [
+        {
+          "description": "Created here, by the user or by an agent through this installation.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Imported from an annotation in a workspace PDF; `author` is the annotation's `/T` entry.",
+          "type": "object",
+          "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "pdf_annotation"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A thread file this installation did not write, such as one that arrived with the repository.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "repository"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "ThreadRef": {
+      "description": "A thread chosen by the user, pinned to the content they saw when `expected_etag` is given.",
+      "type": "object",
+      "properties": {
+        "expected_etag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Full UUID or unambiguous >= 6-character prefix.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
     },
     "ViewportInfo": {
       "description": "Rendered page/canvas viewport metadata (points for PDFs, pixels for raster/SVG images).",

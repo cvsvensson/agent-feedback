@@ -9,6 +9,7 @@ use crate::anchor::{
 };
 use crate::item::{AuthorKind, FeedbackItem, FeedbackStatus};
 use crate::primitives::{BlobRef, SafeRelativePath, Sha256Hex, ThreadId};
+use crate::provenance::{Provenance, ThreadOrigin};
 
 /// Maximum number of characters included in `FeedbackSummary::quote_excerpt`.
 pub const SUMMARY_QUOTE_MAX_CHARS: usize = 200;
@@ -56,6 +57,10 @@ pub struct StatusCounts {
     /// Resolved threads awaiting user review (included in `resolved`).
     #[serde(default)]
     pub awaiting_review: u32,
+    /// Incoming threads; not included in any other count.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub incoming: u32,
     pub total: u32,
 }
 
@@ -100,6 +105,11 @@ pub struct FeedbackSummary {
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drift_status: Option<AnchorDriftStatus>,
+    #[ts(as = "Option<ThreadOrigin>", optional)]
+    pub origin: ThreadOrigin,
+    /// Not local and not yet adopted by the user; hidden from agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incoming: bool,
 }
 
 impl FeedbackSummary {
@@ -107,6 +117,7 @@ impl FeedbackSummary {
         item: &FeedbackItem,
         etag: Sha256Hex,
         resolution: Option<&AnchorResolution>,
+        provenance: &Provenance,
     ) -> Self {
         let best_source_hint = item
             .source_hints
@@ -157,6 +168,8 @@ impl FeedbackSummary {
             created_at: item.created_at,
             updated_at: item.updated_at,
             drift_status: resolution.map(|r| r.status.clone()),
+            origin: provenance.origin.clone(),
+            incoming: provenance.incoming,
         }
     }
 }
@@ -189,6 +202,9 @@ pub struct ListFeedbackQuery {
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u32>,
+    /// Also list Incoming threads (flagged `incoming`); ignored for agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_incoming: bool,
 }
 
 /// Response returned by `list_feedback`.
@@ -206,6 +222,10 @@ pub struct FeedbackDetail {
     pub etag: Sha256Hex,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<AnchorResolution>,
+    #[ts(as = "Option<ThreadOrigin>", optional)]
+    pub origin: ThreadOrigin,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incoming: bool,
 }
 
 /// Workspace file entry returned to single-file viewer / editor integrations.
@@ -389,6 +409,21 @@ pub struct DeleteFeedbackRequest {
     pub expected_etag: Option<Sha256Hex>,
 }
 
+/// A thread chosen by the user, pinned to the content they saw when `expected_etag` is given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ThreadRef {
+    /// Full UUID or unambiguous >= 6-character prefix.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_etag: Option<Sha256Hex>,
+}
+
+/// Request to adopt (Use) or dismiss Incoming threads in one call.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct IncomingDecisionRequest {
+    pub threads: Vec<ThreadRef>,
+}
+
 /// Metadata returned after storing a content-addressed PNG blob.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct BlobUploadResponse {
@@ -410,5 +445,6 @@ pub struct ProtocolWireSchema {
     pub resolve_feedback_request: ResolveFeedbackRequest,
     pub reopen_feedback_request: ReopenFeedbackRequest,
     pub delete_feedback_request: DeleteFeedbackRequest,
+    pub incoming_decision_request: IncomingDecisionRequest,
     pub blob_upload_response: BlobUploadResponse,
 }

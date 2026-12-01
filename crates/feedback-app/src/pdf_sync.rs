@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use feedback_domain::{
-    ArtifactTarget, AuthorKind, DomainError, FeedbackItem, HostEvent, SafeRelativePath, Sha256Hex,
+    ArtifactTarget, AuthorKind, CommentMessage, DomainError, FeedbackItem, HostEvent,
+    SafeRelativePath, Sha256Hex, ThreadOrigin,
 };
-use feedback_resolvers::extract_pdf_annotations_from_bytes;
-use feedback_store::{FeedbackStore, StoreError, STORE_DIR_NAME};
+use feedback_resolvers::{
+    extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation, MAX_PDF_BYTES,
+};
+use feedback_store::{FeedbackStore, StoreError, TrustStore, STORE_DIR_NAME};
 use ignore::WalkBuilder;
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
@@ -18,6 +21,7 @@ use tracing::{debug, warn};
 use crate::error::AppError;
 use crate::paths::{path_to_posix, resolve_jailed_path};
 use crate::providers::{GitProvider, SourceResolver};
+use crate::service::record_trust;
 use crate::watcher::RecentWriteTracker;
 
 /// Cached file stamp used to skip unchanged PDFs on repeated `list_feedback` calls.
@@ -36,6 +40,7 @@ pub(crate) struct PdfSyncContext {
     pub store: Arc<dyn FeedbackStore>,
     pub source_resolver: Arc<dyn SourceResolver>,
     pub git_provider: Arc<dyn GitProvider>,
+    pub trust: Arc<TrustStore>,
     pub recent_writes: Arc<Mutex<RecentWriteTracker>>,
     pub events_tx: broadcast::Sender<HostEvent>,
     pub pdf_scan_cache: Arc<Mutex<HashMap<SafeRelativePath, PdfScanStamp>>>,
@@ -158,6 +163,10 @@ impl PdfSyncContext {
         };
         let modified = meta.modified().ok();
         let len = meta.len();
+        if len > MAX_PDF_BYTES {
+            debug!(path = %rel_path, "skipping annotation import from an oversized PDF");
+            return Ok(0);
+        }
 
         if trust_mtime_cache {
             if let Some(stamp) = self.pdf_scan_cache.lock().get(rel_path) {
@@ -184,84 +193,34 @@ impl PdfSyncContext {
             }
         }
 
-        let extracted = match extract_pdf_annotations_from_bytes(rel_path, &bytes) {
-            Ok(annots) => annots,
-            Err(err) => {
+        let extracted =
+            extract_pdf_annotations_from_bytes(rel_path, &bytes).unwrap_or_else(|err| {
                 debug!(
                     path = %rel_path,
                     error = %err,
                     "skipping native PDF annotation ingestion due to PDF parse error"
                 );
-                self.pdf_scan_cache.lock().insert(
-                    rel_path.clone(),
-                    PdfScanStamp {
-                        modified,
-                        len,
-                        sha256,
-                    },
-                );
-                return Ok(0);
-            }
-        };
+                Vec::new()
+            });
 
-        let mut created_count = 0usize;
+        let mut changed_count = 0usize;
         if !extracted.is_empty() {
+            let record = self.trust.load();
             let git_head_oid = self.git_provider.head_oid(&self.canonical_workspace_root);
             for ann in extracted {
-                match self.store.get(ann.thread_id) {
-                    Ok(_) => continue,
-                    Err(StoreError::Domain(DomainError::NotFound { .. })) => {}
-                    Err(err) => {
-                        warn!(
-                            thread_id = %ann.thread_id,
-                            path = %rel_path,
-                            error = %err,
-                            "skipping annotation sync because existing store entry could not be read"
-                        );
-                        continue;
-                    }
+                if record.is_dismissed(ann.thread_id) {
+                    continue;
                 }
-
-                let mut anchor = ann.anchor;
-                if let ArtifactTarget::WorkspaceFile {
-                    git_head_oid: slot, ..
-                } = &mut anchor.target
-                {
-                    *slot = git_head_oid.clone();
-                }
-
-                let source_hints = self
-                    .source_resolver
-                    .resolve_hints(&self.canonical_workspace_root, &anchor);
-
-                let item = FeedbackItem::create_with_ids(
-                    ann.thread_id,
-                    ann.message_id,
-                    anchor,
-                    ann.body,
-                    AuthorKind::User,
-                    source_hints,
-                    Utc::now(),
-                )?;
-
-                match self.store.create(item) {
-                    Ok(saved) => {
-                        created_count += 1;
-                        self.recent_writes
-                            .lock()
-                            .record(saved.item.id, saved.etag.clone());
-                        let _ = self.events_tx.send(HostEvent::StoreUpdated {
-                            thread_id: Some(saved.item.id),
-                            etag: Some(saved.etag),
-                            action: Some("created".to_string()),
-                        });
-                    }
-                    Err(StoreError::Domain(DomainError::Validation(_)))
-                        if self.store.get(ann.thread_id).is_ok() =>
-                    {
-                        // Concurrent sync persisted this deterministic thread first.
-                    }
-                    Err(err) => return Err(AppError::from(err)),
+                let thread_id = ann.thread_id;
+                match self.import_annotation(ann, git_head_oid.clone()) {
+                    Ok(true) => changed_count += 1,
+                    Ok(false) => {}
+                    Err(err) => warn!(
+                        thread_id = %thread_id,
+                        path = %rel_path,
+                        error = %err,
+                        "skipping PDF annotation that could not be imported"
+                    ),
                 }
             }
         }
@@ -274,10 +233,140 @@ impl PdfSyncContext {
                 sha256,
             },
         );
-        Ok(created_count)
+        Ok(changed_count)
+    }
+
+    /// Creates the thread of a new annotation, or rewrites the imported part of an existing one
+    /// whose annotation changed. Either way the thread is Incoming until the user adopts it, so
+    /// changed annotation text never reaches an adopted thread silently. Returns whether the
+    /// store changed.
+    fn import_annotation(
+        &self,
+        ann: ExtractedPdfAnnotation,
+        git_head_oid: Option<String>,
+    ) -> Result<bool, AppError> {
+        let id = ann.thread_id;
+        let mut anchor = ann.anchor.clone();
+        if let ArtifactTarget::WorkspaceFile {
+            git_head_oid: slot, ..
+        } = &mut anchor.target
+        {
+            *slot = git_head_oid;
+        }
+        let origin = ThreadOrigin::PdfAnnotation {
+            author: ann.author.clone(),
+        };
+
+        let existing = match self.store.get(id) {
+            Ok(stored) => Some(stored),
+            Err(StoreError::Domain(DomainError::NotFound { .. })) => None,
+            Err(err) => return Err(err.into()),
+        };
+        if existing
+            .as_ref()
+            .is_some_and(|stored| imported_part_matches(&stored.item, &ann))
+        {
+            return Ok(false);
+        }
+
+        let source_hints = self
+            .source_resolver
+            .resolve_hints(&self.canonical_workspace_root, &anchor);
+        let now = Utc::now();
+
+        let (saved, action) = match existing {
+            None => {
+                let mut item = FeedbackItem::create_with_ids(
+                    id,
+                    ann.message_id(0),
+                    anchor,
+                    ann.comments[0].clone(),
+                    AuthorKind::User,
+                    source_hints,
+                    now,
+                )?;
+                item.comments
+                    .extend(imported_comments(&ann, now).into_iter().skip(1));
+                item.validate()?;
+                match self.store.create(item) {
+                    Ok(saved) => (saved, "created"),
+                    // A concurrent sync persisted this deterministic thread first.
+                    Err(StoreError::Domain(DomainError::Validation(_)))
+                        if self.store.get(id).is_ok() =>
+                    {
+                        return Ok(false)
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            Some(stored) => {
+                let saved = self
+                    .store
+                    .mutate_thread(id, Some(&stored.etag), &mut |item| {
+                        let kept = item.comments.split_off(imported_prefix_len(item, &ann));
+                        item.comments = imported_comments(&ann, item.created_at);
+                        item.comments.extend(kept);
+                        item.anchor = anchor.clone();
+                        item.source_hints = source_hints.clone();
+                        item.updated_at = now.max(item.updated_at);
+                        item.validate()?;
+                        Ok(())
+                    });
+                match saved {
+                    Ok(saved) => (saved, "updated"),
+                    Err(StoreError::EtagConflict { .. }) => return Ok(false),
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        };
+
+        let etag = saved.etag.clone();
+        record_trust(&self.trust, |record| record.vouch(id, origin, etag));
+        self.recent_writes.lock().record(id, saved.etag.clone());
+        let _ = self.events_tx.send(HostEvent::StoreUpdated {
+            thread_id: Some(id),
+            etag: Some(saved.etag),
+            action: Some(action.to_string()),
+        });
+        Ok(true)
     }
 }
 
+/// Number of leading comments that were imported from the annotation (identified by id).
+fn imported_prefix_len(item: &FeedbackItem, ann: &ExtractedPdfAnnotation) -> usize {
+    item.comments
+        .iter()
+        .enumerate()
+        .take_while(|(index, comment)| comment.id == ann.message_id(*index))
+        .count()
+}
+
+fn imported_part_matches(item: &FeedbackItem, ann: &ExtractedPdfAnnotation) -> bool {
+    imported_prefix_len(item, ann) == ann.comments.len()
+        && item
+            .comments
+            .iter()
+            .zip(&ann.comments)
+            .all(|(comment, body)| &comment.body == body)
+        && item.anchor.selector == ann.anchor.selector
+}
+
+fn imported_comments(
+    ann: &ExtractedPdfAnnotation,
+    created_at: DateTime<Utc>,
+) -> Vec<CommentMessage> {
+    ann.comments
+        .iter()
+        .enumerate()
+        .map(|(index, body)| CommentMessage {
+            id: ann.message_id(index),
+            author: AuthorKind::User,
+            body: body.clone(),
+            created_at,
+            extra: Default::default(),
+        })
+        .collect()
+}
 pub(crate) fn is_pdf_path(rel_path: &SafeRelativePath) -> bool {
     rel_path
         .extension()

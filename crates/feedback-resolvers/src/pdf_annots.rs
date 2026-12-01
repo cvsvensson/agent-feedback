@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use feedback_domain::{
@@ -21,6 +22,16 @@ use crate::util::{canonicalize_workspace_root, head_chars, resolve_jailed_path, 
 const MAX_PAGE_TREE_DEPTH: usize = 256;
 const MAX_GRAPHICS_STACK_DEPTH: usize = 64;
 const MAX_NEARBY_TEXT_CHARS: usize = 160;
+const MAX_REPLY_DEPTH: usize = 32;
+const MAX_AUTHOR_CHARS: usize = 200;
+
+/// Largest PDF whose annotations are imported.
+pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+/// Most annotations examined in one PDF; the rest are ignored.
+pub const MAX_ANNOTATIONS_PER_PDF: usize = 2000;
+
+/// Annotation flags (`/F`) that keep an annotation from being shown: Hidden (2) and NoView (32).
+const HIDDEN_ANNOT_FLAGS: i64 = 2 | 32;
 
 /// Supported PDF markup annotation `/Subtype` values mapped to feedback threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,15 +86,41 @@ impl PdfAnnotationSubtype {
 }
 
 /// Native PDF annotation extracted via pure-Rust `lopdf`, ready for idempotent ingestion.
+///
+/// `thread_id` is derived from the annotation's `/NM` name when it has one, so editing or moving
+/// the annotation in a reader keeps its identity; otherwise from its position and text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedPdfAnnotation {
     pub thread_id: ThreadId,
-    pub message_id: MessageId,
     pub annot_key: Sha256Hex,
     pub subtype: PdfAnnotationSubtype,
     pub page: u32,
-    pub body: String,
+    /// The annotation's `/T` entry.
+    pub author: Option<String>,
+    /// The annotation's text followed by the reader replies (`/IRT`) to it, in file order.
+    pub comments: Vec<String>,
     pub anchor: ArtifactAnchor,
+}
+
+impl ExtractedPdfAnnotation {
+    /// Deterministic id of the `index`-th imported comment.
+    pub fn message_id(&self, index: usize) -> MessageId {
+        let input = if index == 0 {
+            format!("pdf-annot-msg:{}", self.annot_key.as_str())
+        } else {
+            format!("pdf-annot-msg:{}:{index}", self.annot_key.as_str())
+        };
+        MessageId::from_uuid(uuid_v5_from_hash_input(&input))
+    }
+}
+
+/// A shown, supported annotation that is not a reply, found in the first pass.
+struct TopAnnotation<'a> {
+    object_id: Option<ObjectId>,
+    page_num: u32,
+    page_id: ObjectId,
+    dict: &'a Dictionary,
+    subtype: PdfAnnotationSubtype,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -184,7 +221,29 @@ pub fn extract_pdf_annotations(
 }
 
 /// Extracts all commented markup annotations from in-memory PDF bytes.
+///
+/// Hostile input fails this one call: PDFs over [`MAX_PDF_BYTES`] and parser panics become
+/// errors, and at most [`MAX_ANNOTATIONS_PER_PDF`] annotations are examined.
 pub fn extract_pdf_annotations_from_bytes(
+    pdf_rel_path: &SafeRelativePath,
+    bytes: &[u8],
+) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
+    let parse_error = |message: String| ResolverError::Parse {
+        path: pdf_rel_path.to_string(),
+        message,
+    };
+    if bytes.len() as u64 > MAX_PDF_BYTES {
+        return Err(parse_error(format!(
+            "PDF is larger than {MAX_PDF_BYTES} bytes; annotations are not imported"
+        )));
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        extract_annotations(pdf_rel_path, bytes)
+    }))
+    .unwrap_or_else(|_| Err(parse_error("the PDF parser panicked".to_string())))
+}
+
+fn extract_annotations(
     pdf_rel_path: &SafeRelativePath,
     bytes: &[u8],
 ) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
@@ -200,130 +259,230 @@ pub fn extract_pdf_annotations_from_bytes(
         });
     }
 
-    let pdf_sha256 = Sha256Hex::hash_bytes(bytes);
-    let pages = doc.get_pages();
-    let mut extracted = Vec::new();
-
-    for (page_num, page_id) in pages {
+    // Pass 1: shown annotations, split into thread roots and reader replies (`/IRT`).
+    let mut tops: Vec<TopAnnotation<'_>> = Vec::new();
+    let mut reply_parent: HashMap<ObjectId, ObjectId> = HashMap::new();
+    let mut replies: Vec<(ObjectId, String)> = Vec::new();
+    let mut examined = 0usize;
+    'pages: for (page_num, page_id) in doc.get_pages() {
         if page_num == 0 {
             continue;
         }
         let Ok(page_dict) = doc.get_dictionary(page_id) else {
             continue;
         };
-        let Ok(annots) = doc.get_page_annotations(page_id) else {
-            continue;
-        };
-        if annots.is_empty() {
-            continue;
-        }
-
-        let effective_box = resolve_effective_page_box(&doc, page_dict);
-        let rotation_deg = resolve_page_rotation(&doc, page_dict);
-        let viewport = viewport_for_page(effective_box, rotation_deg);
-        let mut page_text_cache: Option<PageTextIndex> = None;
-
-        for annot in annots {
+        for (object_id, annot) in page_annotations(&doc, page_dict) {
+            examined += 1;
+            if examined > MAX_ANNOTATIONS_PER_PDF {
+                break 'pages;
+            }
+            if is_hidden(&doc, annot) || annot.has(b"StateModel") {
+                continue;
+            }
+            if let Ok(parent) = annot.get(b"IRT").and_then(Object::as_reference) {
+                if let Some(id) = object_id {
+                    reply_parent.insert(id, parent);
+                }
+                let grouped = annot
+                    .get(b"RT")
+                    .and_then(Object::as_name)
+                    .is_ok_and(|rt| rt == b"Group");
+                if !grouped {
+                    if let Some(body) = extract_annot_comment(&doc, annot) {
+                        replies.push((parent, body));
+                    }
+                }
+                continue;
+            }
             let Some(subtype) = parse_annot_subtype(&doc, annot) else {
                 continue;
             };
-
-            // Skip Acrobat review-state markers (`/StateModel` + `/IRT` system notes).
-            if annot.has(b"StateModel") {
-                continue;
-            }
-
-            let Some(body) = extract_annot_comment(&doc, annot) else {
-                continue;
-            };
-
-            let raw_pdf_rect = extract_annot_pdf_rect(&doc, annot);
-            let mut quad_boxes = if subtype.is_text_markup() {
-                extract_annot_quad_boxes(&doc, annot)
-            } else {
-                Vec::new()
-            };
-
-            if quad_boxes.is_empty() {
-                if let Some(rect_box) = raw_pdf_rect {
-                    quad_boxes.push(rect_box);
-                } else {
-                    continue;
-                }
-            }
-
-            let mut norm_rects = Vec::with_capacity(quad_boxes.len());
-            for pdf_box in &quad_boxes {
-                if let Some(norm) = pdf_rect_to_norm_rect(*pdf_box, effective_box, rotation_deg) {
-                    norm_rects.push(norm);
-                }
-            }
-            if norm_rects.is_empty() {
-                continue;
-            }
-
-            let union_norm_rect = match raw_pdf_rect
-                .and_then(|r| pdf_rect_to_norm_rect(r, effective_box, rotation_deg))
-            {
-                Some(r) => r,
-                None => union_norm_rects(&norm_rects),
-            };
-
-            let nm = extract_optional_text_key(&doc, annot, b"NM")
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-
-            let (annot_key, thread_id, message_id) = derive_deterministic_identity(
-                pdf_rel_path,
+            tops.push(TopAnnotation {
+                object_id,
                 page_num,
+                page_id,
+                dict: annot,
                 subtype,
-                nm.as_deref(),
-                &union_norm_rect,
-                &body,
-            );
-
-            let page_text = page_text_cache
-                .get_or_insert_with(|| build_page_text_index(&doc, page_id));
-
-            let selector = build_selector(
-                subtype,
-                page_num,
-                viewport,
-                &quad_boxes,
-                norm_rects,
-                union_norm_rect,
-                page_text,
-            );
-
-            let anchor = ArtifactAnchor {
-                target: ArtifactTarget::WorkspaceFile {
-                    path: pdf_rel_path.clone(),
-                    media_type: MediaType::Pdf,
-                    sha256: Some(pdf_sha256.clone()),
-                    git_head_oid: None,
-                },
-                selector,
-            };
-
-            if anchor.validate().is_err() {
-                continue;
-            }
-
-            extracted.push(ExtractedPdfAnnotation {
-                thread_id,
-                message_id,
-                annot_key,
-                subtype,
-                page: page_num,
-                body,
-                anchor,
             });
         }
+    }
+
+    let mut replies_by_root: HashMap<ObjectId, Vec<String>> = HashMap::new();
+    for (parent, body) in replies {
+        let mut root = parent;
+        for _ in 0..MAX_REPLY_DEPTH {
+            match reply_parent.get(&root) {
+                Some(next) => root = *next,
+                None => break,
+            }
+        }
+        replies_by_root.entry(root).or_default().push(body);
+    }
+
+    // Pass 2: one thread per root annotation that has any text.
+    let pdf_sha256 = Sha256Hex::hash_bytes(bytes);
+    let mut page_texts: HashMap<ObjectId, PageTextIndex> = HashMap::new();
+    let mut seen_ids: HashSet<ThreadId> = HashSet::new();
+    let mut extracted = Vec::new();
+
+    for top in tops {
+        let annot = top.dict;
+        let comments: Vec<String> = extract_annot_comment(&doc, annot)
+            .into_iter()
+            .chain(
+                top.object_id
+                    .and_then(|id| replies_by_root.remove(&id))
+                    .unwrap_or_default(),
+            )
+            .collect();
+        let Some(first_comment) = comments.first() else {
+            continue;
+        };
+
+        let Ok(page_dict) = doc.get_dictionary(top.page_id) else {
+            continue;
+        };
+        let effective_box = resolve_effective_page_box(&doc, page_dict);
+        let rotation_deg = resolve_page_rotation(&doc, page_dict);
+        let viewport = viewport_for_page(effective_box, rotation_deg);
+
+        let raw_pdf_rect = extract_annot_pdf_rect(&doc, annot);
+        let mut quad_boxes = if top.subtype.is_text_markup() {
+            extract_annot_quad_boxes(&doc, annot)
+        } else {
+            Vec::new()
+        };
+        if quad_boxes.is_empty() {
+            let Some(rect_box) = raw_pdf_rect else {
+                continue;
+            };
+            quad_boxes.push(rect_box);
+        }
+
+        let norm_rects: Vec<NormRect> = quad_boxes
+            .iter()
+            .filter_map(|pdf_box| pdf_rect_to_norm_rect(*pdf_box, effective_box, rotation_deg))
+            .collect();
+        if norm_rects.is_empty() {
+            continue;
+        }
+
+        let union_norm_rect = match raw_pdf_rect
+            .and_then(|r| pdf_rect_to_norm_rect(r, effective_box, rotation_deg))
+        {
+            Some(r) => r,
+            None => union_norm_rects(&norm_rects),
+        };
+
+        let nm = extract_optional_text_key(&doc, annot, b"NM")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let rect_identity = || {
+            derive_deterministic_identity(
+                pdf_rel_path,
+                top.page_num,
+                top.subtype,
+                None,
+                &union_norm_rect,
+                first_comment,
+            )
+        };
+        let mut identity = match nm.as_deref() {
+            Some(name) => derive_deterministic_identity(
+                pdf_rel_path,
+                top.page_num,
+                top.subtype,
+                Some(name),
+                &union_norm_rect,
+                first_comment,
+            ),
+            None => rect_identity(),
+        };
+        if seen_ids.contains(&identity.1) {
+            identity = rect_identity();
+        }
+        let (annot_key, thread_id) = identity;
+        if !seen_ids.insert(thread_id) {
+            continue;
+        }
+
+        let page_text = page_texts
+            .entry(top.page_id)
+            .or_insert_with(|| build_page_text_index(&doc, top.page_id));
+
+        let selector = build_selector(
+            top.subtype,
+            top.page_num,
+            viewport,
+            &quad_boxes,
+            norm_rects,
+            union_norm_rect,
+            page_text,
+        );
+
+        let anchor = ArtifactAnchor {
+            target: ArtifactTarget::WorkspaceFile {
+                path: pdf_rel_path.clone(),
+                media_type: MediaType::Pdf,
+                sha256: Some(pdf_sha256.clone()),
+                git_head_oid: None,
+            },
+            selector,
+        };
+
+        if anchor.validate().is_err() {
+            continue;
+        }
+
+        let author = extract_optional_text_key(&doc, annot, b"T")
+            .map(|t| head_chars(t.trim(), MAX_AUTHOR_CHARS).to_string())
+            .filter(|t| !t.is_empty());
+
+        extracted.push(ExtractedPdfAnnotation {
+            thread_id,
+            annot_key,
+            subtype: top.subtype,
+            page: top.page_num,
+            author,
+            comments,
+            anchor,
+        });
     }
 
     Ok(extracted)
 }
 
+/// The page's `/Annots` entries with their object ids (direct dictionaries have none).
+fn page_annotations<'a>(
+    doc: &'a Document,
+    page_dict: &'a Dictionary,
+) -> Vec<(Option<ObjectId>, &'a Dictionary)> {
+    let Some(entries) = page_dict
+        .get(b"Annots")
+        .ok()
+        .and_then(|obj| doc.dereference(obj).ok())
+        .and_then(|(_, resolved)| resolved.as_array().ok())
+    else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Object::Reference(id) => doc.get_dictionary(*id).ok().map(|dict| (Some(*id), dict)),
+            Object::Dictionary(dict) => Some((None, dict)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_hidden(doc: &Document, annot: &Dictionary) -> bool {
+    annot
+        .get(b"F")
+        .ok()
+        .and_then(|obj| doc.dereference(obj).ok())
+        .and_then(|(_, resolved)| resolved.as_i64().ok())
+        .is_some_and(|flags| flags & HIDDEN_ANNOT_FLAGS != 0)
+}
 fn build_selector(
     subtype: PdfAnnotationSubtype,
     page: u32,
@@ -372,15 +531,9 @@ fn derive_deterministic_identity(
     nm: Option<&str>,
     rect: &NormRect,
     contents_trimmed: &str,
-) -> (Sha256Hex, ThreadId, MessageId) {
+) -> (Sha256Hex, ThreadId) {
     let key_material = match nm {
-        Some(unique_name) => format!(
-            "pdf-annot:nm\0{}\0{}\0{}\0{}",
-            pdf_rel_path.as_str(),
-            page,
-            unique_name,
-            contents_trimmed
-        ),
+        Some(unique_name) => format!("pdf-annot:name\0{}\0{unique_name}", pdf_rel_path.as_str()),
         None => {
             let qx = quantize_unit(rect.x);
             let qy = quantize_unit(rect.y);
@@ -401,12 +554,8 @@ fn derive_deterministic_identity(
         "pdf-annot:{}",
         annot_key.as_str()
     )));
-    let message_id = MessageId::from_uuid(uuid_v5_from_hash_input(&format!(
-        "pdf-annot-msg:{}",
-        annot_key.as_str()
-    )));
 
-    (annot_key, thread_id, message_id)
+    (annot_key, thread_id)
 }
 
 fn quantize_unit(v: f64) -> u32 {

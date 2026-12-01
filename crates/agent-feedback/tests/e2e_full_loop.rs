@@ -50,6 +50,10 @@ impl JsonLineProcess {
     fn spawn(workspace: &Path, args: &[&str]) -> Self {
         let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
         let mut child = Command::new(bin)
+            .env(
+                "AGENT_FEEDBACK_DATA_DIR",
+                std::env::temp_dir().join("agent-feedback-test-data"),
+            )
             .arg("--workspace")
             .arg(workspace)
             .args(args)
@@ -525,6 +529,10 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
     // 4. Run `agent-feedback --workspace <ws> init-skill --target antigravity --json`.
     let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
     let skill_out = Command::new(bin)
+        .env(
+            "AGENT_FEEDBACK_DATA_DIR",
+            std::env::temp_dir().join("agent-feedback-test-data"),
+        )
         .arg("--workspace")
         .arg(ws.path())
         .args(["init-skill", "--target", "antigravity", "--json"])

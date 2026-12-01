@@ -28,7 +28,12 @@ fn setup_workspace() -> TempDir {
 
 fn cli(ws: &Path) -> Command {
     let mut cmd = Command::cargo_bin("agent-feedback").expect("locate agent-feedback binary");
-    cmd.arg("--workspace").arg(ws);
+    cmd.env(
+        "AGENT_FEEDBACK_DATA_DIR",
+        std::env::temp_dir().join("agent-feedback-test-data"),
+    )
+    .arg("--workspace")
+    .arg(ws);
     cmd
 }
 
@@ -299,6 +304,10 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
     // Auto-discover workspace root from nested subdirectory without --workspace
     let mut create_whole = Command::cargo_bin("agent-feedback").unwrap();
     let whole_out = create_whole
+        .env(
+            "AGENT_FEEDBACK_DATA_DIR",
+            std::env::temp_dir().join("agent-feedback-test-data"),
+        )
         .current_dir(&sub)
         .args([
             "create",
@@ -392,6 +401,10 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
     // `mcp` completes handshake over stdio and exits cleanly with 0 on EOF stdin
     let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
     let mut mcp_child = std::process::Command::new(bin)
+        .env(
+            "AGENT_FEEDBACK_DATA_DIR",
+            std::env::temp_dir().join("agent-feedback-test-data"),
+        )
         .arg("--workspace")
         .arg(ws.path())
         .arg("mcp")
@@ -438,6 +451,10 @@ fn cli_stdio_rpc_serves_ndjson_and_exits_cleanly_on_eof() {
     let ws = setup_workspace();
     let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
     let mut child = std::process::Command::new(bin)
+        .env(
+            "AGENT_FEEDBACK_DATA_DIR",
+            std::env::temp_dir().join("agent-feedback-test-data"),
+        )
         .arg("--workspace")
         .arg(ws.path())
         .args(["serve", "--stdio-rpc"])
@@ -501,11 +518,15 @@ impl Drop for ChildGuard {
 fn spawn_and_read_banner(ws: &Path, args: &[&str]) -> Value {
     let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
     let mut cmd = std::process::Command::new(bin);
-    cmd.arg("--workspace")
-        .arg(ws)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.env(
+        "AGENT_FEEDBACK_DATA_DIR",
+        std::env::temp_dir().join("agent-feedback-test-data"),
+    )
+    .arg("--workspace")
+    .arg(ws)
+    .args(args)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
 
     let mut guard = ChildGuard(cmd.spawn().expect("spawn agent-feedback server"));
     let stdout = guard.0.stdout.take().expect("capture stdout");
@@ -567,4 +588,53 @@ fn cli_open_and_serve_emit_viewer_url_json_banners() {
         .as_str()
         .unwrap()
         .contains("/#token=test-secret"));
+}
+
+#[test]
+fn human_output_escapes_terminal_control_characters() {
+    let ws = setup_workspace();
+    cli(ws.path())
+        .args([
+            "create",
+            "--file",
+            "sample.rs",
+            "--message",
+            "alert \u{1b}]0;pwned\u{7} \u{9b}2J",
+        ])
+        .assert()
+        .success();
+    let out = cli(ws.path()).arg("list").output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !stdout.chars().any(|c| c.is_control() && c != '\n' && c != '\r'),
+        "{stdout:?}"
+    );
+    assert!(stdout.contains(r"\u{1b}"), "{stdout:?}");
+}
+
+#[test]
+fn incoming_threads_are_listed_on_request_and_adopted_by_source() {
+    let ws = setup_workspace();
+    let other_machine = TempDir::new().unwrap();
+    cli(ws.path())
+        .env("AGENT_FEEDBACK_DATA_DIR", other_machine.path())
+        .args(["create", "--file", "sample.rs", "--message", "From elsewhere"])
+        .assert()
+        .success();
+
+    let listed: ListFeedbackResponse =
+        parse_stdout_json(&cli(ws.path()).args(["list", "--json"]).output().unwrap());
+    assert!(listed.items.is_empty());
+    assert_eq!(listed.counts.incoming, 1);
+    let human = cli(ws.path()).args(["list", "--incoming"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&human.stdout).contains("[incoming, repository]"));
+
+    cli(ws.path())
+        .args(["adopt", "--from", "repository"])
+        .assert()
+        .success();
+    let listed: ListFeedbackResponse =
+        parse_stdout_json(&cli(ws.path()).args(["list", "--json"]).output().unwrap());
+    assert_eq!(listed.items.len(), 1);
+    assert!(!listed.items[0].incoming);
 }

@@ -10,11 +10,12 @@ use feedback_domain::{
     ArtifactTarget, AuthorKind, BlobRef, BlobUploadResponse, CommentMessage,
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, DiffHunk, DiffLine,
     DiffLineKind, DiffSide, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
-    Geometry2D, GitDiffFileSummary, HostEvent, LineSpan, ListFeedbackQuery, ListFeedbackResponse,
-    MarkdownBlockKind, MediaType, MessageId, NormRect, PdfPageHighlight, ProtocolWireSchema,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath,
-    SelectorKind, Sha256Hex, SourceConfidence, SourceHint, StatusCounts, TextQuote, ThreadId,
-    ViewportInfo, WorkspaceFileEntry,
+    Geometry2D, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan,
+    ListFeedbackQuery, ListFeedbackResponse, MarkdownBlockKind, MediaType, MessageId, NormRect,
+    PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
+    ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, SourceConfidence,
+    SourceHint, StatusCounts, TextQuote, ThreadId, ThreadOrigin, ThreadRef, ViewportInfo,
+    WorkspaceFileEntry,
 };
 use schemars::JsonSchema;
 use ts_rs::{Config, TypeVisitor, TS};
@@ -179,6 +180,7 @@ impl<'a> TsCollector<'a> {
         // Entities
         self.register::<FeedbackStatus>()?;
         self.register::<AuthorKind>()?;
+        self.register::<ThreadOrigin>()?;
         self.register::<CommentMessage>()?;
         self.register::<FeedbackItem>()?;
 
@@ -202,6 +204,8 @@ impl<'a> TsCollector<'a> {
         self.register::<ResolveFeedbackRequest>()?;
         self.register::<ReopenFeedbackRequest>()?;
         self.register::<DeleteFeedbackRequest>()?;
+        self.register::<ThreadRef>()?;
+        self.register::<IncomingDecisionRequest>()?;
         self.register::<BlobUploadResponse>()?;
 
         Ok(())

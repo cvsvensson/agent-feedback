@@ -35,6 +35,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tower::ServiceExt;
 
+/// Keeps trust records out of the real per-user data directory.
+fn test_config(ws: &std::path::Path) -> ServiceConfig {
+    ServiceConfig::new(ws).with_data_dir(std::env::temp_dir().join("agent-feedback-test-data"))
+}
 const SAMPLE_PNG: &[u8] = include_bytes!("../../../fixtures/artifacts/sample.png");
 
 fn setup_router(
@@ -44,7 +48,7 @@ fn setup_router(
     let service = Arc::new(
         FeedbackService::open(ServiceConfig {
             watch_debounce: Duration::from_millis(40),
-            ..ServiceConfig::new(ws.path())
+            ..test_config(ws.path())
         })
         .unwrap(),
     );
@@ -723,7 +727,7 @@ async fn websocket_receives_live_store_updated_from_external_disk_write() {
 #[tokio::test]
 async fn tcp_server_binds_loopback_and_shuts_down_cleanly() {
     let ws = TempDir::new().unwrap();
-    let service = Arc::new(FeedbackService::open(ServiceConfig::new(ws.path())).unwrap());
+    let service = Arc::new(FeedbackService::open(test_config(ws.path())).unwrap());
     let server = FeedbackServer::start(service, ServerConfig::default())
         .await
         .unwrap();

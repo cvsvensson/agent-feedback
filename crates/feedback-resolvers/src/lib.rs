@@ -20,10 +20,10 @@ pub use heuristic::HeuristicTextResolver;
 pub use markdown_resolver::{strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver};
 pub use pdf_annots::{
     extract_pdf_annotations, extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation,
-    PdfAnnotationSubtype,
+    PdfAnnotationSubtype, MAX_ANNOTATIONS_PER_PDF, MAX_PDF_BYTES,
 };
 pub use pipeline::{ResolverPipeline, SourceResolver};
-pub use synctex::{SyncTexIndex, SyncTexNode, SyncTexNodeKind, SyncTeXResolver};
+pub use synctex::{SyncTeXResolver, SyncTexIndex, SyncTexNode, SyncTexNodeKind};
 pub use typst_resolver::{ParsedTypstFile, TypstResolver};
 
 pub const CRATE_NAME: &str = "feedback-resolvers";

@@ -2,8 +2,9 @@
 import type { AnchorResolution } from "./AnchorResolution.js";
 import type { FeedbackItem } from "./FeedbackItem.js";
 import type { Sha256Hex } from "./Sha256Hex.js";
+import type { ThreadOrigin } from "./ThreadOrigin.js";
 
 /**
  * Full thread detail paired with optimistic concurrency `etag` and live `AnchorResolution`.
  */
-export type FeedbackDetail = { item: FeedbackItem, etag: Sha256Hex, resolution?: AnchorResolution | null, };
+export type FeedbackDetail = { item: FeedbackItem, etag: Sha256Hex, resolution?: AnchorResolution | null, origin?: ThreadOrigin, incoming?: boolean, };

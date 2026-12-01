@@ -16,16 +16,16 @@ use feedback_app::{
 };
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, CreateFeedbackRequest, DeleteFeedbackRequest,
-    DomainError, FeedbackStatus, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, Sha256Hex, TextQuote,
+    DomainError, FeedbackStatus, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, TextQuote, ThreadOrigin, ThreadRef,
 };
 use feedback_server::{run_stdio_rpc, FeedbackServer, ServerConfig, StdioRpcConfig};
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
 
 use crate::cli::{
-    Cli, Command, CreateArgs, DeleteArgs, GetArgs, ListArgs, OpenArgs, RefreshArgs, ReopenArgs,
-    ReplyArgs, ResolveArgs, ServeArgs,
+    Cli, Command, CreateArgs, DecideArgs, DeleteArgs, GetArgs, ListArgs, OpenArgs, RefreshArgs,
+    ReopenArgs, ReplyArgs, ResolveArgs, ServeArgs,
 };
 use crate::error::{print_error, print_usage_error, CliError};
 use crate::output::ServerStartInfo;
@@ -165,6 +165,16 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
             let service = open_service(cli.workspace.as_deref())?;
             run_delete(&service, args, json, quiet)
         }
+        Command::Adopt(args) => {
+            let service = open_service(cli.workspace.as_deref())?;
+            let details = service.adopt_feedback(&decision_request(&service, args)?)?;
+            output::print_adopted(&details, json, quiet)
+        }
+        Command::Dismiss(args) => {
+            let service = open_service(cli.workspace.as_deref())?;
+            let dismissed = service.dismiss_feedback(&decision_request(&service, args)?)?;
+            output::print_dismissed(dismissed, json, quiet)
+        }
         Command::Refresh(args) => {
             let service = open_service(cli.workspace.as_deref())?;
             run_refresh(&service, args, json, quiet)
@@ -212,7 +222,9 @@ fn run_open(
 ) -> Result<(), CliError> {
     let (service, effective_target) = if explicit_workspace.is_none() {
         let cwd = std::env::current_dir().map_err(|err| {
-            CliError::io(format!("failed to determine current working directory: {err}"))
+            CliError::io(format!(
+                "failed to determine current working directory: {err}"
+            ))
         })?;
         let cwd_workspace = find_ancestor_workspace(&cwd);
         if cwd_workspace.is_none() {
@@ -257,7 +269,10 @@ fn run_serve(
     quiet: bool,
 ) -> Result<(), CliError> {
     let bind_addr: SocketAddr = args.http.parse().map_err(|err| {
-        CliError::usage(format!("invalid --http socket address `{}`: {err}", args.http))
+        CliError::usage(format!(
+            "invalid --http socket address `{}`: {err}",
+            args.http
+        ))
     })?;
     if !bind_addr.ip().is_loopback() {
         return Err(CliError::usage(format!(
@@ -358,6 +373,7 @@ fn run_list(service: &FeedbackService, args: ListArgs, json: bool) -> Result<(),
         search: args.search,
         limit: args.limit,
         offset: args.offset,
+        include_incoming: args.incoming,
     };
 
     let resp = service.list_feedback(&query)?;
@@ -504,6 +520,55 @@ fn run_refresh(
         .transpose()?;
     service.refresh_feedback(args.id.as_deref(), path.as_deref())?;
     output::print_refresh(args.id.as_deref(), path.as_deref(), json, quiet)
+}
+
+/// The threads named by id, or every Incoming thread from `--from`, pinned to their listed content.
+fn decision_request(
+    service: &FeedbackService,
+    args: DecideArgs,
+) -> Result<IncomingDecisionRequest, CliError> {
+    let Some(source) = args.from else {
+        let threads = args
+            .ids
+            .into_iter()
+            .map(|id| ThreadRef {
+                id,
+                expected_etag: None,
+            })
+            .collect();
+        return Ok(IncomingDecisionRequest { threads });
+    };
+    let pdf_path = (source != "repository")
+        .then(|| normalize_filter_path(&source))
+        .transpose()?;
+    let listed = service.list_feedback(&ListFeedbackQuery {
+        path: pdf_path.clone(),
+        include_incoming: true,
+        limit: Some(u32::MAX),
+        ..ListFeedbackQuery::default()
+    })?;
+    let threads = listed
+        .items
+        .into_iter()
+        .filter(|item| {
+            item.incoming
+                && match &pdf_path {
+                    None => item.origin == ThreadOrigin::Repository,
+                    Some(path) => {
+                        matches!(item.origin, ThreadOrigin::PdfAnnotation { .. })
+                            && item
+                                .target_path
+                                .as_ref()
+                                .is_some_and(|p| p.as_str() == path)
+                    }
+                }
+        })
+        .map(|item| ThreadRef {
+            id: item.id.to_string(),
+            expected_etag: Some(item.etag),
+        })
+        .collect();
+    Ok(IncomingDecisionRequest { threads })
 }
 
 fn parse_optional_etag(raw: Option<&str>) -> Result<Option<Sha256Hex>, CliError> {

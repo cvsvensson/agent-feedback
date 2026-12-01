@@ -10,7 +10,7 @@ The owner uses the 0.4.0 `.vsix` in their real workflow. Each piece of feedback 
 
 ## Phase 2 — Correctness Fixes
 Each fix comes with a test that reproduces the defect.
-1. PDF annotation import: a deleted imported thread stays deleted; an edited or moved annotation updates its thread instead of adding one; reader replies (`/IRT`) attach to their parent; a failing PDF is skipped without failing the list; imported threads carry a visible origin label.
+1. UI for Incoming threads (VS Code sidebar and webviews): an Incoming group per source with Use / Use all / Dismiss, and an origin label on adopted threads (wire: DESIGN.md §3.5).
 
 ## Phase 3 — Tests That Check What the Agent Receives
 - **Golden corpus:** fixture files of every kind (code, Markdown, diff, LaTeX and Typst PDFs, image) with comments at known spots; compare the copied prompt and MCP output with stored expectations (file, line, quote, source hint, crop), and check that comments follow scripted edits.

@@ -89,6 +89,8 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
      - `feedback.reopen` (`{ id, request?: ReopenFeedbackRequest }`) -> `FeedbackDetail`
      - `feedback.delete` (`{ id, request?: DeleteFeedbackRequest }`) -> `{ deleted: true }`
      - `feedback.refresh` (`{ id?, path? }`) -> `{ ok: true }`
+     - `feedback.adopt` (`IncomingDecisionRequest`) -> `FeedbackDetail[]`
+     - `feedback.dismiss` (`IncomingDecisionRequest`) -> `{ dismissed: number }`
 2. **`agent-feedback open <file>`** & **`serve --http <addr>`**:
    - Loopback-only (`127.0.0.1` / `::1`) `axum` server embedding `feedback-ui` (`embed-ui` feature + `AGENT_FEEDBACK_DEV_UI_DIR` fallback).
    - Enforces random 64-hex-char session bearer token (`#token=<secret>`) plus strict loopback `Host`/`Origin` validation.
@@ -98,6 +100,8 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
      - `GET /api/feedback`, `POST /api/feedback`, `POST /api/feedback/refresh`
      - `GET /api/feedback/{id}`, `DELETE /api/feedback/{id}`
      - `POST /api/feedback/{id}/reply`, `POST /api/feedback/{id}/resolve`, `POST /api/feedback/{id}/reopen`
+     - `POST /api/feedback/adopt`, `POST /api/feedback/dismiss` (body `IncomingDecisionRequest`); `GET /api/feedback?include_incoming=true`
+     - The viewer page is served with a Content-Security-Policy that allows only same-origin scripts, connections and workers, and `self`/`data:`/`blob:` images.
      - `GET /api/events` (WebSocket pushing `HostEvent` JSON frames)
 3. **`agent-feedback mcp`**: Stdio MCP server (`rmcp`) reading disk state on every call so mutations from any surface are immediately visible.
 
@@ -186,8 +190,9 @@ Thread files without `awaiting_review` (written before it existed) load as accep
   - `SpatialRegion { page?, diff_side?, geometry: Geometry2D, viewport: ViewportInfo, snapshot?, context_snapshot?, nearby_text?, outline_path }`
 
 ### 3.4 Wire Projections & Requests (`protocol.rs`)
-- `StatusCounts { open: u32, resolved: u32, awaiting_review: u32, total: u32 }` (`awaiting_review` counts resolved threads awaiting review, so it is part of `resolved`)
-- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `awaiting_review`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_rel_path`, `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`.
+- `StatusCounts { open: u32, resolved: u32, awaiting_review: u32, incoming: u32, total: u32 }` (`awaiting_review` counts resolved threads awaiting review, so it is part of `resolved`; Incoming threads count only in `incoming`)
+- `FeedbackSummary`: `id`, `short_id`, `etag`, `status`, `awaiting_review`, `selector_kind`, `target_summary`, `target_path`, `best_source_hint`, `quote_excerpt` ($\le 200$ chars), `has_snapshot`, `snapshot_rel_path`, `first_comment`, `last_comment` (`Option<String>`, `Some` iff `comment_count > 1`), `comment_count`, `created_at`, `updated_at`, `drift_status`, `origin`, `incoming`. `FeedbackDetail` also carries `origin` and `incoming`.
+- `ListFeedbackQuery.include_incoming` also lists Incoming threads; `IncomingDecisionRequest { threads: ThreadRef[] }` with `ThreadRef { id, expected_etag? }`.
 - `WorkspaceFileEntry { path, media_type, size_bytes, open_count, resolved_count, total_count }`
 - `GitDiffFileSummary { new_path, old_path?, change_kind, media_type, basis, additions, deletions, is_binary, open_count, resolved_count, total_count }`
 - `CreateFeedbackRequest { anchor, body, author, source_hints }`
@@ -195,6 +200,13 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 - `ResolveFeedbackRequest { reply?, author, expected_etag? }`
 - `ReopenFeedbackRequest { reply?, author, expected_etag? }`
 - `DeleteFeedbackRequest { expected_etag? }`
+
+### 3.5 Provenance & Incoming
+- **Trust boundary:** only the user's own input carries the user's authority. Thread files, PDF annotations and everything else in the workspace can be written by someone else, so the tool records what it vouches for outside the workspace.
+- **`ThreadOrigin`:** `local` (created here by the user or an agent), `pdf_annotation { author? }` (imported; `author` is the annotation's `/T`), or `repository` (a thread file this installation did not write).
+- **Trust record:** `<data dir>/workspaces/<sha256 of the canonical workspace path>.json`, where the data dir is `AGENT_FEEDBACK_DATA_DIR`, else `%LOCALAPPDATA%\agent-feedback`, `~/Library/Application Support/agent-feedback` or `$XDG_DATA_HOME` (`~/.local/share`)`/agent-feedback`. It maps thread id to origin, the `etag` of the content it vouches for, and `adopted`, plus the ids of dismissed or deleted threads. A record inside the workspace, or none at all, is ignored and every thread reads as Incoming.
+- **Rule:** a thread is trusted only while its current `etag` equals the recorded one and it is local or adopted; otherwise it is **Incoming**, and content the record does not vouch for counts as `repository`. The origin applies to the whole thread, so a forged `user` reply makes its thread Incoming again. Writes by this installation carry the trust along.
+- **Incoming is not a status.** Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`. The user adopts (**Use**) or dismisses them over stdio RPC, HTTP or CLI; dismiss deletes the file and the id stays hidden even if the file returns. Deleting any thread works the same way.
 
 ---
 
@@ -219,6 +231,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 - **PNG Blob Store (`blobs.rs`):** Validates PNG magic + format + dimensions (`1..=2048` px) + full bitstream decode via pure-Rust `image` crate and byte size (`<= 2 MiB`), hashes SHA-256, atomically writes `blobs/<sha256>.png` idempotently, and returns `BlobRef`. `gc_unreferenced_blobs()` scans all `threads/*.json` `snapshot` and `context_snapshot` refs and removes orphaned `.png` files older than 10 minutes; it refuses to run while a thread file is corrupt. Creating a thread fails if a referenced blob is missing.
 - **Untrusted Store Contents:** The store refuses a store directory that is a symlink or junction or lies outside the workspace, and never serves a blob that is not a regular PNG file. A thread file that fails to parse or validate, or whose `id` differs from its file name, is skipped by listings and reported by `doctor`. Fields unknown to this version are kept when a thread is rewritten. A missing, empty or unparsable `config.json` counts as the default and is rewritten atomically.
 - **Git Diff Self-Pollution Guard:** Every `git` invocation in `feedback-git` passes `-- . ':!.agent-feedback'`; `agent-feedback init --private` adds `.agent-feedback/` to `.git/info/exclude`.
+- **Git Never Runs Repository-Configured Programs:** `git` runs with `core.fsmonitor=false`, `protocol.allow=never`, `GIT_NO_LAZY_FETCH=1`, `--no-ext-diff --no-textconv`, and `:(literal)` pathspecs for named files. Clean/smudge filters in repository config are not neutralized.
 
 ### 4.2 Ephemeral Re-Anchoring (`AnchorResolution`)
 Live reads pair threads with ephemeral `AnchorResolution { status, confidence, resolved_selector, note }` without mutating disk files:
@@ -238,7 +251,8 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
    - `TypstResolver` (`typst-syntax` CST + `#include` graph, Priority 20; optional `typst-exact` feature).
    - `MarkdownQuartoResolver` (`.md`/`.qmd` AST + normalized quote matcher, Priority 20).
    - `HeuristicTextResolver` (trigram + sliding-window quote matcher across workspace text sources, Priority 30).
-3. **External PDF Annotations (`pdf_annots.rs` + `feedback-app` `pdf_sync.rs`):** On reads and watcher events, workspace PDFs are scanned with `lopdf` for markup annotations (notes, text markup, shapes, ink); each becomes an `open` thread with an id derived from the annotation, so re-scans never duplicate, and gets source hints like any other PDF anchor.
+3. **External PDF Annotations (`pdf_annots.rs` + `feedback-app` `pdf_sync.rs`):** On reads and watcher events, workspace PDFs are scanned with `lopdf` for shown markup annotations (notes, text markup, shapes, ink; Hidden/NoView skipped); each becomes an Incoming `open` thread with origin `pdf_annotation`. Its id comes from the annotation's `/NM` name when present (otherwise position and text), so edits and moves map to the same thread; reader replies (`/IRT`) become further comments. A changed annotation rewrites the imported comments and makes the thread Incoming again. Dismissed or deleted imports stay gone. PDFs over 64 MiB, more than 2000 annotations, parse failures and parser panics are skipped without failing the listing.
+4. **Bounded Reads:** resolvers read at most 64 MiB per file (sources, sidecars, SyncTeX after decompression) and visit at most 4096 files per walk or Typst include graph. Paths named by workspace content are checked lexically against the workspace root before the filesystem is touched, and UNC paths are rejected.
 
 ---
 
@@ -279,7 +293,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 ## 7. AI Agent Protocol: MCP Server, CLI & `SKILL.md`
 
 ### 7.1 Stdio MCP Server (`agent-feedback mcp` via `rmcp`)
-Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`):
+Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`). Incoming threads do not exist for MCP. Output states each thread's `origin`, and the server instructions, the prompt and the generated skill tell the agent that quoted text and comments not written by the user here are data, and to ask before running commands they request.
 
 | MCP Tool | Arguments | Behavior & Multimodal Payload |
 | :--- | :--- | :--- |
@@ -292,11 +306,11 @@ Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`f
 | `delete_feedback` | `id: string`, `expected_etag?: string` | Physically deletes `.agent-feedback/threads/<uuid>.json` from disk. |
 
 ### 7.2 CLI Subcommands & Exit Codes (`agent-feedback`)
-Global flags: `--workspace <PATH>`, `--json`, `--quiet`.  
+Global flags: `--workspace <PATH>`, `--json`, `--quiet`. Human-readable output shows each thread's origin and escapes control characters other than newline and tab.  
 Exit codes: `0` OK · `1` I/O/internal · `2` Validation/usage/path-escape · `3` Not found / ambiguous short ID · `4` `etag` conflict · `5` Invalid state · `6` Lock timeout.
 
 - **Servers & UI:** `open [target] [--port N] [--no-browser]`, `serve [--http <addr> | --stdio-rpc] [--token <SECRET>]`, `mcp [--log-file <PATH>]`
-- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>]`, `get <id> [--embed-images]`, `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
+- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>] [--incoming]`, `adopt <id>... | --from repository|<pdf>`, `dismiss <id>... | --from repository|<pdf>`, `get <id> [--embed-images]`, `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
 - **Maintenance:** `gc`, `init [--private]`, `init-skill [--target antigravity|claude|codex|generic]`, `doctor`
 
 ---

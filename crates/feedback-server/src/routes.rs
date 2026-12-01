@@ -17,8 +17,8 @@ use base64::Engine;
 use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     ArtifactTarget, BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
-    FeedbackStatus, HostEvent, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SelectorKind, Sha256Hex,
+    FeedbackStatus, HostEvent, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SelectorKind, Sha256Hex,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -89,10 +89,9 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/feedback", get(list_feedback).post(create_feedback))
         .route("/feedback/refresh", post(refresh_feedback))
-        .route(
-            "/feedback/{id}",
-            get(get_feedback).delete(delete_feedback),
-        )
+        .route("/feedback/adopt", post(adopt_feedback))
+        .route("/feedback/dismiss", post(dismiss_feedback))
+        .route("/feedback/{id}", get(get_feedback).delete(delete_feedback))
         .route("/feedback/{id}/reply", post(reply_feedback))
         .route("/feedback/{id}/resolve", post(resolve_feedback))
         .route("/feedback/{id}/reopen", post(reopen_feedback))
@@ -349,6 +348,22 @@ async fn refresh_feedback(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn adopt_feedback(
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<IncomingDecisionRequest>,
+) -> Result<Response, ApiError> {
+    let details = run_blocking(state.service, move |svc| svc.adopt_feedback(&req)).await?;
+    Ok(Json(details).into_response())
+}
+
+async fn dismiss_feedback(
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<IncomingDecisionRequest>,
+) -> Result<Response, ApiError> {
+    let dismissed = run_blocking(state.service, move |svc| svc.dismiss_feedback(&req)).await?;
+    Ok(Json(serde_json::json!({ "dismissed": dismissed })).into_response())
+}
+
 async fn ws_events(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
     let rx = state.service.subscribe();
     ws.on_upgrade(move |socket| handle_ws_socket(socket, rx))
@@ -439,6 +454,7 @@ fn parse_list_feedback_query(raw_query: Option<&str>) -> Result<ListFeedbackQuer
                 out.kind = Some(parsed);
             }
             "search" => out.search = Some(val),
+            "include_incoming" => out.include_incoming = matches!(val.as_str(), "true" | "1"),
             "limit" => {
                 let parsed = val
                     .parse::<u32>()

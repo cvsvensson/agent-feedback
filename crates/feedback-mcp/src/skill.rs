@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::server::UNTRUSTED_CONTENT_NOTICE;
+
 /// Supported AI coding agent platforms for `SKILL.md` generation (`DESIGN.md §7.2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -110,6 +112,8 @@ description: Inspect, reply to, and resolve anchored human feedback across code,
 {target_note}
 
 AgentFeedback stores anchored review threads in `.agent-feedback/threads/<uuid>.json` and PNG visual crops in `.agent-feedback/blobs/<sha256>.png`. Threads use a minimal 2-state lifecycle (`open` | `resolved`).
+
+{UNTRUSTED_CONTENT_NOTICE}
 
 ## Standard Workflow
 

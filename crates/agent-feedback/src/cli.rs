@@ -50,6 +50,10 @@ pub enum Command {
     Reopen(ReopenArgs),
     /// Physically delete a feedback thread file from disk.
     Delete(DeleteArgs),
+    /// Use Incoming threads: accept them as ordinary threads that agents can see.
+    Adopt(DecideArgs),
+    /// Dismiss Incoming threads: delete them and keep them from coming back.
+    Dismiss(DecideArgs),
     /// Trigger re-anchoring / refresh broadcast across workspace threads.
     Refresh(RefreshArgs),
     /// Prune unreferenced binary PNG blobs from `.agent-feedback/blobs/`.
@@ -107,6 +111,9 @@ pub struct ListArgs {
     /// Number of matched threads to skip.
     #[arg(long)]
     pub offset: Option<u32>,
+    /// Also list Incoming threads (from a PDF or the repository, not yet adopted).
+    #[arg(long)]
+    pub incoming: bool,
 }
 
 #[derive(Debug, Args)]
@@ -186,6 +193,16 @@ pub struct DeleteArgs {
     /// Expected thread `etag` for optimistic concurrency control.
     #[arg(long)]
     pub expected_etag: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct DecideArgs {
+    /// Full UUIDs or >=6-character short ID prefixes.
+    #[arg(required_unless_present = "from")]
+    pub ids: Vec<String>,
+    /// Every Incoming thread from one source: `repository` or the workspace path of a PDF.
+    #[arg(long, value_name = "SOURCE", conflicts_with = "ids")]
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Args)]

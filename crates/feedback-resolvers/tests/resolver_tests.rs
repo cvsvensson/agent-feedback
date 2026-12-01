@@ -694,7 +694,7 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
     let sticky = &extracted[0];
     assert_eq!(sticky.subtype, PdfAnnotationSubtype::Text);
     assert_eq!(sticky.page, 1);
-    assert_eq!(sticky.body, "Check bar chart scaling");
+    assert_eq!(sticky.comments, ["Check bar chart scaling"]);
     match &sticky.anchor.selector {
         AnchorSelector::SpatialRegion {
             page,
@@ -717,7 +717,7 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
     // Highlight -> UTF-16BE decoded body + PdfText("1 Introduction") + SyncTeX sample.tex:10.
     let hl = &extracted[1];
     assert_eq!(hl.subtype, PdfAnnotationSubtype::Highlight);
-    assert_eq!(hl.body, utf16_comment);
+    assert_eq!(hl.comments, [utf16_comment]);
     match &hl.anchor.selector {
         AnchorSelector::PdfText { segments, quote, .. } => {
             assert_eq!(segments.len(), 1);
@@ -735,7 +735,7 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
     // FreeText -> stripped XML from /RC.
     let ft = &extracted[2];
     assert_eq!(ft.subtype, PdfAnnotationSubtype::FreeText);
-    assert_eq!(ft.body, "Verify & tighten summary");
+    assert_eq!(ft.comments, ["Verify & tighten summary"]);
 
     let synctex = SyncTeXResolver::new();
     let fx = fixtures_dir();
@@ -812,4 +812,169 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
         }
         other => panic!("expected SpatialRegion for rotated square, got {other:?}"),
     }
+}
+
+/// `sample.pdf` with page 1's `/Annots` set to the annotations `add` creates.
+fn sample_pdf_with_annots(
+    add: impl FnOnce(&mut lopdf::Document) -> Vec<lopdf::Object>,
+) -> Vec<u8> {
+    let sample_bytes = fs::read(fixtures_dir().join("sample.pdf")).unwrap();
+    let mut doc = lopdf::Document::load_mem(&sample_bytes).unwrap();
+    let page_id = *doc.get_pages().get(&1).unwrap();
+    let annots = add(&mut doc);
+    doc.get_dictionary_mut(page_id).unwrap().set("Annots", annots);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+fn sticky_note(nm: &str, body: &str, rect: [i64; 4]) -> lopdf::Dictionary {
+    use lopdf::{dictionary, Object};
+    dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => rect.iter().map(|v| Object::Integer(*v)).collect::<Vec<_>>(),
+        "Contents" => Object::string_literal(body),
+        "NM" => Object::string_literal(nm),
+        "T" => Object::string_literal("Reviewer"),
+    }
+}
+
+#[test]
+fn pdf_annots_skip_hidden_annotations() {
+    use feedback_resolvers::extract_pdf_annotations_from_bytes;
+    let pdf = sample_pdf_with_annots(|doc| {
+        let mut hidden = sticky_note("hidden", "Hidden instruction", [72, 500, 96, 524]);
+        hidden.set("F", 2);
+        let mut no_view = sticky_note("no-view", "Invisible instruction", [72, 400, 96, 424]);
+        no_view.set("F", 32);
+        let shown = sticky_note("shown", "Visible note", [72, 300, 96, 324]);
+        vec![
+            doc.add_object(hidden).into(),
+            doc.add_object(no_view).into(),
+            doc.add_object(shown).into(),
+        ]
+    });
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extracted = extract_pdf_annotations_from_bytes(&rel, &pdf).unwrap();
+    let bodies: Vec<_> = extracted.iter().map(|a| a.comments.clone()).collect();
+    assert_eq!(bodies, vec![vec!["Visible note".to_string()]]);
+    assert_eq!(extracted[0].author.as_deref(), Some("Reviewer"));
+}
+
+#[test]
+fn pdf_annots_attach_reader_replies_to_their_parent() {
+    use feedback_resolvers::extract_pdf_annotations_from_bytes;
+    use lopdf::Object;
+    let pdf = sample_pdf_with_annots(|doc| {
+        let parent = doc.add_object(sticky_note("parent", "Fix the axis", [72, 500, 96, 524]));
+        let mut reply = sticky_note("reply", "Also the legend", [72, 500, 96, 524]);
+        reply.set("IRT", Object::Reference(parent));
+        let reply = doc.add_object(reply);
+        let mut reply_to_reply = sticky_note("reply-2", "Agreed", [72, 500, 96, 524]);
+        reply_to_reply.set("IRT", Object::Reference(reply));
+        let reply_to_reply = doc.add_object(reply_to_reply);
+        vec![parent.into(), reply.into(), reply_to_reply.into()]
+    });
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extracted = extract_pdf_annotations_from_bytes(&rel, &pdf).unwrap();
+    assert_eq!(extracted.len(), 1);
+    assert_eq!(
+        extracted[0].comments,
+        ["Fix the axis", "Also the legend", "Agreed"]
+    );
+}
+
+#[test]
+fn pdf_annots_keep_identity_when_a_named_annotation_is_edited_or_moved() {
+    use feedback_resolvers::extract_pdf_annotations_from_bytes;
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extract = |body: &str, rect: [i64; 4]| {
+        let pdf = sample_pdf_with_annots(|doc| {
+            vec![doc.add_object(sticky_note("note-1", body, rect)).into()]
+        });
+        extract_pdf_annotations_from_bytes(&rel, &pdf).unwrap().remove(0)
+    };
+    let original = extract("Fix the axis", [72, 500, 96, 524]);
+    let edited = extract("Fix the axis label", [72, 500, 96, 524]);
+    let moved = extract("Fix the axis", [200, 300, 224, 324]);
+    assert_eq!(edited.thread_id, original.thread_id);
+    assert_eq!(moved.thread_id, original.thread_id);
+}
+
+#[test]
+fn pdf_annots_bound_file_size_and_annotation_count() {
+    use feedback_resolvers::{
+        extract_pdf_annotations_from_bytes, MAX_ANNOTATIONS_PER_PDF, MAX_PDF_BYTES,
+    };
+    let rel = SafeRelativePath::new("big.pdf").unwrap();
+    let oversized = vec![b' '; MAX_PDF_BYTES as usize + 1];
+    assert!(extract_pdf_annotations_from_bytes(&rel, &oversized).is_err());
+
+    let pdf = sample_pdf_with_annots(|doc| {
+        (0..=MAX_ANNOTATIONS_PER_PDF)
+            .map(|i| {
+                let note = sticky_note(&format!("n{i}"), &format!("Note {i}"), [72, 500, 96, 524]);
+                doc.add_object(note).into()
+            })
+            .collect()
+    });
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extracted = extract_pdf_annotations_from_bytes(&rel, &pdf).unwrap();
+    assert_eq!(extracted.len(), MAX_ANNOTATIONS_PER_PDF);
+}
+
+#[test]
+fn workspace_named_paths_outside_the_root_are_rejected_before_resolving_links() {
+    use feedback_resolvers::util::jail_external_or_rel_path;
+    let ws = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    fs::create_dir_all(ws.path().join("sub")).unwrap();
+    fs::write(ws.path().join("sub/main.tex"), "x").unwrap();
+    // An outside link into the workspace is only followed by resolving it on disk.
+    let link = outside.path().join("link");
+    let linked = {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(ws.path().join("sub"), &link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(ws.path().join("sub"))
+                .output()
+                .is_ok_and(|out| out.status.success())
+        }
+    };
+    let root = fs::canonicalize(ws.path()).unwrap();
+
+    assert_eq!(
+        jail_external_or_rel_path(&root, &root, "sub/main.tex").map(|p| p.into_string()),
+        Some("sub/main.tex".to_string())
+    );
+    assert_eq!(jail_external_or_rel_path(&root, &root, r"\\server\share\main.tex"), None);
+    assert_eq!(jail_external_or_rel_path(&root, &root, "//server/share/main.tex"), None);
+    if linked {
+        let via_link = link.join("main.tex");
+        assert_eq!(
+            jail_external_or_rel_path(&root, &root, &via_link.to_string_lossy()),
+            None
+        );
+    }
+}
+
+#[test]
+fn resolver_reads_are_bounded() {
+    use feedback_resolvers::util::{read_bounded, MAX_RESOLVER_FILE_BYTES};
+    let dir = TempDir::new().unwrap();
+    let small = dir.path().join("small.synctex");
+    let large = dir.path().join("large.synctex");
+    fs::write(&small, "SyncTeX Version:1\n").unwrap();
+    let file = fs::File::create(&large).unwrap();
+    file.set_len(MAX_RESOLVER_FILE_BYTES + 1).unwrap();
+    assert_eq!(read_bounded(&small).unwrap(), b"SyncTeX Version:1\n");
+    assert!(read_bounded(&large).is_none());
+    assert!(read_bounded(dir.path()).is_none());
 }

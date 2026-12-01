@@ -11,8 +11,8 @@ use base64::Engine;
 use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     ArtifactTarget, BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
-    HostEvent, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SafeRelativePath, Sha256Hex,
+    HostEvent, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -555,6 +555,20 @@ fn dispatch_rpc(
                 .delete_feedback(&args.id, args.request)
                 .map_err(JsonRpcError::from_app_error)?;
             Ok(json!({ "deleted": true }))
+        }
+        "feedback.adopt" => {
+            let req: IncomingDecisionRequest = parse_params(params)?;
+            let details = service
+                .adopt_feedback(&req)
+                .map_err(JsonRpcError::from_app_error)?;
+            to_value(details)
+        }
+        "feedback.dismiss" => {
+            let req: IncomingDecisionRequest = parse_params(params)?;
+            let dismissed = service
+                .dismiss_feedback(&req)
+                .map_err(JsonRpcError::from_app_error)?;
+            Ok(json!({ "dismissed": dismissed }))
         }
         "feedback.refresh" => {
             let args: RefreshParams = parse_optional_params(params)?;

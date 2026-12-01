@@ -4,7 +4,7 @@ use std::path::Path;
 use feedback_app::{DoctorReport, InitReport};
 use feedback_domain::{
     AnchorDriftStatus, AnchorSelector, FeedbackDetail, FeedbackStatus, ListFeedbackResponse,
-    SelectorKind,
+    SelectorKind, ThreadOrigin,
 };
 use serde::Serialize;
 
@@ -89,10 +89,11 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
     }
 
     println!(
-        "Threads: {} total (open: {}, resolved: {}) — showing {} of {}",
+        "Threads: {} total (open: {}, resolved: {}, incoming: {}) — showing {} of {}",
         resp.counts.total,
         resp.counts.open,
         resp.counts.resolved,
+        resp.counts.incoming,
         resp.items.len(),
         resp.total_matched
     );
@@ -106,9 +107,10 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
         let status = status_label(item.status);
         let comment = single_line_excerpt(&item.first_comment);
         println!(
-            "[{}] [{status:<8}] {} ({} comment{}) — {}",
+            "[{}] [{status:<8}] [{}] {} ({} comment{}) — {}",
             item.short_id,
-            item.target_summary,
+            origin_label(&item.origin, item.incoming),
+            escape_controls(&item.target_summary),
             item.comment_count,
             if item.comment_count == 1 { "" } else { "s" },
             comment
@@ -138,9 +140,10 @@ pub fn print_detail(
         item.created_at.to_rfc3339(),
         item.updated_at.to_rfc3339()
     );
+    println!("Origin: {}", origin_label(&detail.origin, detail.incoming));
     println!(
         "Anchor: {} ({})",
-        item.anchor.target.summary_label(),
+        escape_controls(&item.anchor.target.summary_label()),
         selector_kind_label(item.anchor.selector.kind())
     );
 
@@ -151,7 +154,11 @@ pub fn print_detail(
         for hint in &item.source_hints {
             println!(
                 "  - {}:{}-{} ({:?}, {})",
-                hint.path, hint.lines.start_line, hint.lines.end_line, hint.confidence, hint.resolver
+                escape_controls(hint.path.as_str()),
+                hint.lines.start_line,
+                hint.lines.end_line,
+                hint.confidence,
+                escape_controls(&hint.resolver)
             );
         }
     }
@@ -160,7 +167,7 @@ pub fn print_detail(
         let note_part = res
             .note
             .as_deref()
-            .map(|n| format!(" — {n}"))
+            .map(|n| format!(" — {}", escape_controls(n)))
             .unwrap_or_default();
         println!(
             "Drift: {} ({:?}){note_part}",
@@ -176,7 +183,7 @@ pub fn print_detail(
             idx + 1,
             msg.created_at.to_rfc3339(),
             msg.author,
-            msg.body
+            escape_controls(&msg.body)
         );
     }
 
@@ -197,7 +204,7 @@ pub fn print_mutation_detail(
             "{action} thread {} ({}) on {} [etag: {}]",
             detail.item.id.short_id(),
             status_label(detail.item.status),
-            detail.item.anchor.target.summary_label(),
+            escape_controls(&detail.item.anchor.target.summary_label()),
             detail.etag
         );
     }
@@ -209,7 +216,35 @@ pub fn print_delete(id: &str, json: bool, quiet: bool) -> Result<(), CliError> {
         return print_json(&DeleteOutput { deleted: true, id });
     }
     if !quiet {
-        println!("Deleted thread {id}.");
+        println!("Deleted thread {}.", escape_controls(id));
+    }
+    Ok(())
+}
+
+pub fn print_adopted(details: &[FeedbackDetail], json: bool, quiet: bool) -> Result<(), CliError> {
+    if json {
+        return print_json(&details);
+    }
+    if !quiet {
+        for detail in details {
+            println!(
+                "Adopted thread {} [{}] on {}",
+                detail.item.id.short_id(),
+                origin_label(&detail.origin, detail.incoming),
+                escape_controls(&detail.item.anchor.target.summary_label())
+            );
+        }
+        println!("Adopted {} thread(s).", details.len());
+    }
+    Ok(())
+}
+
+pub fn print_dismissed(dismissed: u32, json: bool, quiet: bool) -> Result<(), CliError> {
+    if json {
+        return print_json(&serde_json::json!({ "dismissed": dismissed }));
+    }
+    if !quiet {
+        println!("Dismissed {dismissed} thread(s).");
     }
     Ok(())
 }
@@ -318,7 +353,7 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
                 println!("New lines: {}-{}", new.start_line, new.end_line);
             }
             if let Some(header) = hunk_header {
-                println!("Hunk: {header}");
+                println!("Hunk: {}", escape_controls(header));
             }
             if !quote.exact.is_empty() {
                 println!("Quote: {}", single_line_excerpt(&quote.exact));
@@ -332,7 +367,7 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
             source_lines,
         } => {
             if !heading_path.is_empty() {
-                println!("Heading: {}", heading_path.join(" > "));
+                println!("Heading: {}", escape_controls(&heading_path.join(" > ")));
             }
             println!("Block: {block_kind:?} (#{block_ordinal})");
             if let Some(lines) = source_lines {
@@ -350,7 +385,7 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
             let pages: Vec<String> = segments.iter().map(|s| s.page.to_string()).collect();
             println!("PDF pages: {}", pages.join(", "));
             if !outline_path.is_empty() {
-                println!("Outline: {}", outline_path.join(" > "));
+                println!("Outline: {}", escape_controls(&outline_path.join(" > ")));
             }
             println!("Quote: {}", single_line_excerpt(&quote.exact));
         }
@@ -365,7 +400,7 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
                 println!("PDF page: {p}");
             }
             if let Some(text) = nearby_text {
-                println!("Nearby text: {text}");
+                println!("Nearby text: {}", escape_controls(text));
             }
             if embed_images {
                 if let Some(snap) = snapshot {
@@ -379,8 +414,36 @@ fn print_selector_details(selector: &AnchorSelector, embed_images: bool) {
     }
 }
 
+/// Escapes C0 and C1 control characters other than newline and tab, so text from the workspace
+/// cannot drive the terminal.
+fn escape_controls(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| {
+            if ch.is_control() && ch != '\n' && ch != '\t' {
+                ch.escape_unicode().to_string()
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect()
+}
+
+fn origin_label(origin: &ThreadOrigin, incoming: bool) -> String {
+    let label = match origin {
+        ThreadOrigin::PdfAnnotation {
+            author: Some(author),
+        } => format!("pdf_annotation by {}", escape_controls(author)),
+        other => other.label().to_string(),
+    };
+    if incoming {
+        format!("incoming, {label}")
+    } else {
+        label
+    }
+}
+
 fn single_line_excerpt(raw: &str) -> String {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = escape_controls(&raw.split_whitespace().collect::<Vec<_>>().join(" "));
     let mut chars = collapsed.chars();
     let preview: String = chars.by_ref().take(80).collect();
     if chars.next().is_some() {

@@ -63,7 +63,7 @@ struct InitSkillOutput {
 
 pub fn run_mcp(explicit_workspace: Option<&Path>, _args: &McpArgs) -> Result<(), CliError> {
     let workspace_root = discover_workspace_root(explicit_workspace)?;
-    let service = Arc::new(FeedbackService::new(workspace_root)?);
+    let service = Arc::new(FeedbackService::new(workspace_root)?.for_agents());
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -8,6 +8,7 @@ pub mod error;
 pub mod item;
 pub mod primitives;
 pub mod protocol;
+pub mod provenance;
 pub mod state_machine;
 
 pub use anchor::{
@@ -16,9 +17,7 @@ pub use anchor::{
     TextQuote,
 };
 pub use error::{DomainError, ValidationError};
-pub use item::{
-    AuthorKind, CommentMessage, FeedbackItem, FeedbackStatus, CURRENT_SCHEMA_VERSION,
-};
+pub use item::{AuthorKind, CommentMessage, FeedbackItem, FeedbackStatus, CURRENT_SCHEMA_VERSION};
 pub use primitives::{
     extract_text_quote, normalize_uuid_prefix, resolve_short_id, utf16_col_to_utf8_byte,
     utf8_byte_to_utf16_col, BlobRef, Geometry2D, LineSpan, MessageId, NormRect, SafeRelativePath,
@@ -28,7 +27,8 @@ pub use primitives::{
 pub use protocol::{
     AnchorDriftStatus, AnchorResolution, ArtifactContent, BlobUploadResponse,
     CreateFeedbackRequest, DeleteFeedbackRequest, DiffHunk, DiffLine, DiffLineKind, FeedbackDetail,
-    FeedbackSummary, GitDiffFileSummary, HostEvent, ListFeedbackQuery, ListFeedbackResponse,
-    ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest,
-    StatusCounts, WorkspaceFileEntry, SUMMARY_QUOTE_MAX_CHARS,
+    FeedbackSummary, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, ListFeedbackQuery,
+    ListFeedbackResponse, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
+    ResolveFeedbackRequest, StatusCounts, ThreadRef, WorkspaceFileEntry, SUMMARY_QUOTE_MAX_CHARS,
 };
+pub use provenance::{Provenance, ThreadOrigin, TrustEntry, TrustRecord};

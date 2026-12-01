@@ -5,4 +5,8 @@ import type { SelectorKind } from "./SelectorKind.js";
 /**
  * Filter & pagination parameters for `list_feedback`.
  */
-export type ListFeedbackQuery = { status?: Array<FeedbackStatus> | null, path?: string | null, kind?: SelectorKind | null, search?: string | null, limit?: number | null, offset?: number | null, };
+export type ListFeedbackQuery = { status?: Array<FeedbackStatus> | null, path?: string | null, kind?: SelectorKind | null, search?: string | null, limit?: number | null, offset?: number | null, 
+/**
+ * Also list Incoming threads (flagged `incoming`); ignored for agents.
+ */
+include_incoming?: boolean, };
