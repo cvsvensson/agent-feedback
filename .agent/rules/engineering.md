@@ -22,4 +22,4 @@ These rules apply to all agents modifying `AgentFeedback`:
    - Keep `.agent-feedback/threads/<uuid>.json` anchors immutable; compute re-anchoring ephemerally; physically delete `<uuid>.json` on `delete`.
 
 4. **Verification Before Handoff:**
-   - Verify `cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, and `npm --workspace @agent-feedback/ui run test` as applicable to your task.
+   - Verify `cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, and `npm test` as applicable to your task.

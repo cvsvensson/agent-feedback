@@ -1,6 +1,6 @@
 # AgentFeedback — Repository Engineering Rules
 
-> **Authoritative Specs:** [DESIGN.md](./DESIGN.md) · [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) · [.agent/rules/engineering.md](./.agent/rules/engineering.md)
+> **Spec:** [DESIGN.md](./DESIGN.md) (UX principles in §6.1) · **Plan:** [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) · [.agent/rules/engineering.md](./.agent/rules/engineering.md)
 
 ## 1. Strict Separation of Concerns & Layering
 - **`crates/feedback-domain` (Layer 0):** Pure domain types, structural validation (`ArtifactAnchor::validate`), coordinate helpers, and the 2-state `FeedbackStatus` (`open | resolved`) lifecycle with `AuthorKind` (`user | agent`). **Zero** filesystem, network, or process I/O.
@@ -23,6 +23,5 @@
 - Keep the Rust workspace **100% pure-Rust** (never add C/C++ FFI crates such as `git2`, `openssl-sys`, `pdfium-render`, or `synctex-sys`).
 - Persist immutable anchors in `.agent-feedback/threads/<uuid>.json`; delete physically removes `<uuid>.json`; keep live drift detection and re-anchoring strictly ephemeral.
 
-## 5. Verification & Subagent Hygiene
-- Respect wave directory ownership (`IMPLEMENTATION_PLAN.md §3`).
+## 5. Verification
 - Before finishing any task, run the relevant gates (`cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, `npm test`) and report exact exit codes.
