@@ -186,7 +186,6 @@ export const markdownViewerFactory: ViewerFactory = {
     let draftBody = "";
     let draftWords = "";
 
-    const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
 
     const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
@@ -615,21 +614,15 @@ export const markdownViewerFactory: ViewerFactory = {
         const wholeSlot = el("div", { className: "af-whole-slot" });
         for (const detail of wholeThreads) {
           const isSelected = props.selectedThreadId === detail.item.id;
-          const expanded = isSelected || expandedThreadIds.has(detail.item.id);
           wholeSlot.appendChild(
             renderThreadCard({
               detail,
               anchorLabel: "Document",
-              expanded,
+              expanded: isSelected,
               selected: isSelected,
               readonly: props.readonly,
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
-              onToggleExpand: (id) => {
-                if (expandedThreadIds.has(id)) expandedThreadIds.delete(id);
-                else expandedThreadIds.add(id);
-                renderPreviewBlocks();
-              },
               callbacks: props.callbacks,
             })
           );
@@ -731,7 +724,6 @@ export const markdownViewerFactory: ViewerFactory = {
       const inlineSlot = el("div", { className: "af-md-block-inline" });
       for (const detail of blockThreads) {
         const isSelected = props.selectedThreadId === detail.item.id;
-        const expanded = isSelected || expandedThreadIds.has(detail.item.id);
         const sel = getEffectiveSelector(detail);
         const span = extractSelectorLineSpan(sel);
         const anchorLbl = span ? formatLineSpan(span) : lineBadgeText;
@@ -739,16 +731,11 @@ export const markdownViewerFactory: ViewerFactory = {
           renderThreadCard({
             detail,
             anchorLabel: anchorLbl,
-            expanded,
+            expanded: isSelected,
             selected: isSelected,
             readonly: props.readonly,
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
-            onToggleExpand: (id) => {
-              if (expandedThreadIds.has(id)) expandedThreadIds.delete(id);
-              else expandedThreadIds.add(id);
-              renderPreviewBlocks();
-            },
             callbacks: props.callbacks,
           })
         );
@@ -875,9 +862,6 @@ export const markdownViewerFactory: ViewerFactory = {
 
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
-    if (initialProps.selectedThreadId) {
-      expandedThreadIds.add(initialProps.selectedThreadId);
-    }
     renderHeaderControls();
     renderModeContent();
 
@@ -886,10 +870,6 @@ export const markdownViewerFactory: ViewerFactory = {
         const prevInfo = getMarkdownContent(props);
         const nextInfo = getMarkdownContent(nextProps);
         props = nextProps;
-
-        if (nextProps.selectedThreadId) {
-          expandedThreadIds.add(nextProps.selectedThreadId);
-        }
 
         if (nextInfo.path !== prevInfo.path) {
           viewMode = nextProps.viewMode === "raw" ? "raw" : "preview";
@@ -921,7 +901,6 @@ export const markdownViewerFactory: ViewerFactory = {
       },
 
       scrollToThread(id: ThreadId): void {
-        expandedThreadIds.add(id);
         if (viewMode === "raw" && rawInstance?.scrollToThread) {
           rawInstance.scrollToThread(id);
           return;

@@ -41,6 +41,11 @@ window.__t = {
     return __t.shown("button", root).find((b) => b.textContent.trim() === label) || null;
   },
 };
+function expandedMarkdownCards() {
+  return __t.shown(".af-inline-thread-card")
+    .filter((c) => c.querySelector(".af-inline-thread-body"))
+    .map((c) => c.dataset.threadId);
+}
 `;
 
 const MENU_ADD = "Add Feedback Comment";
@@ -1040,6 +1045,27 @@ export const checks = [
       return card?.closest(".af-md-block")?.querySelector(".af-md-block-body")?.textContent.trim();
     });
     expect(where?.startsWith("Every thread lives"), `card is under "${where}"`);
+  }),
+  doc("sample.md", "the 2 open button and the card stepper expand one card at a time", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await open(ctx, "sample.md");
+    await clickButton(ctx, ".af-top-strip-right", "2 open");
+    const [first] = await ctx.page.waitFor("one expanded card", () => {
+      const ids = expandedMarkdownCards();
+      return ids.length === 1 && ids;
+    });
+    await clickButton(ctx, ".af-inline-card-selected", "›");
+    const now = await ctx.page.waitFor("another expanded card", (prev) => {
+      const ids = expandedMarkdownCards();
+      return ids.some((id) => id !== prev) && ids;
+    }, first);
+    same(now.length, 1, "expanded cards after stepping");
+  }),
+  doc("sample.md", "Escape closes the open card", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await open(ctx, "sample.md");
+    await clickButton(ctx, ".af-top-strip-right", "2 open");
+    await ctx.page.waitFor("an expanded card", () => expandedMarkdownCards().length === 1);
+    await ctx.page.key("Escape", "Escape", 27);
+    await ctx.page.waitFor("the card to close", () => expandedMarkdownCards().length === 0);
   }),
   doc("sample.md", "the preview fits the pane: paragraphs wrap, only tables and code scroll sideways", "DESIGN §6.1 Target setup", async (ctx) => {
     const overflow = await ctx.page.eval(() => {

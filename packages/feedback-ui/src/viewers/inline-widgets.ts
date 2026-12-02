@@ -253,7 +253,6 @@ export interface ThreadCardOptions {
   floating?: boolean;
   initialReplyText?: string;
   onReplyTextChange?: (text: string) => void;
-  onToggleExpand?: (threadId: ThreadId) => void;
   onClosePopover?: () => void;
   callbacks: ViewerCallbacks;
 }
@@ -387,24 +386,17 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           className: "af-inline-thread-header",
           onClick: (e: Event) => {
             e.stopPropagation();
-            if (opts.onToggleExpand) {
-              callbacks.onSelectThread(item.id);
-              opts.onToggleExpand(item.id);
-            } else {
-              callbacks.onSelectThread(item.id);
-            }
+            callbacks.onSelectThread(selected ? null : item.id);
           },
         },
         el(
           "div",
           { className: "af-inline-thread-meta" },
-          opts.onToggleExpand
-            ? el(
-                "span",
-                { className: "af-chevron-toggle" },
-                createIcon(expanded ? "chevronDown" : "chevronRight", 13)
-              )
-            : null,
+          el(
+            "span",
+            { className: "af-chevron-toggle" },
+            createIcon(expanded ? "chevronDown" : "chevronRight", 13)
+          ),
           stepperEl,
           originTagEl,
           ...driftBadges,

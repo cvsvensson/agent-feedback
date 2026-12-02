@@ -162,7 +162,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
     let activeDraftEndLine: number | "whole" | null = null;
     let draftBody = "";
 
-    const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
 
     const root = el("div", { className: "af-viewer-shell af-code-viewer" });
@@ -426,23 +425,16 @@ export const markdownRawViewerFactory: ViewerFactory = {
       if (wholeThreads.length > 0 || activeDraftEndLine === "whole") {
         for (const detail of wholeThreads) {
           const isSelected = props.selectedThreadId === detail.item.id;
-          const expanded =
-            isSelected || expandedThreadIds.has(detail.item.id);
           wholeSlot.appendChild(
             renderThreadCard({
               detail,
               anchorLabel: "File",
-              expanded,
+              expanded: isSelected,
               selected: isSelected,
               readonly: props.readonly,
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (text) =>
                 replyDrafts.set(detail.item.id, text),
-              onToggleExpand: (id) => {
-                if (expandedThreadIds.has(id)) expandedThreadIds.delete(id);
-                else expandedThreadIds.add(id);
-                syncDecorationsAndInlineRows();
-              },
               callbacks: props.callbacks,
             })
           );
@@ -496,23 +488,16 @@ export const markdownRawViewerFactory: ViewerFactory = {
             const span = extractSelectorLineSpan(selector);
             const anchorLbl = span ? formatLineSpan(span) : undefined;
             const isSelected = props.selectedThreadId === detail.item.id;
-            const expanded =
-              isSelected || expandedThreadIds.has(detail.item.id);
             stack.appendChild(
               renderThreadCard({
                 detail,
                 anchorLabel: anchorLbl,
-                expanded,
+                expanded: isSelected,
                 selected: isSelected,
                 readonly: props.readonly,
                 initialReplyText: replyDrafts.get(detail.item.id) ?? "",
                 onReplyTextChange: (text) =>
                   replyDrafts.set(detail.item.id, text),
-                onToggleExpand: (id) => {
-                  if (expandedThreadIds.has(id)) expandedThreadIds.delete(id);
-                  else expandedThreadIds.add(id);
-                  syncDecorationsAndInlineRows();
-                },
                 callbacks: props.callbacks,
               })
             );
@@ -579,9 +564,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
     root.addEventListener("af-clear-inline-draft", clearDraft);
 
     renderCodeRows();
-    if (initialProps.selectedThreadId) {
-      expandedThreadIds.add(initialProps.selectedThreadId);
-    }
     syncDecorationsAndInlineRows();
 
     return {
@@ -589,10 +571,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
         const prevInfo = getTextContentValue(props);
         const nextInfo = getTextContentValue(nextProps);
         props = nextProps;
-
-        if (nextProps.selectedThreadId) {
-          expandedThreadIds.add(nextProps.selectedThreadId);
-        }
 
         const contentChanged =
           nextInfo.sha256 !== renderedSha ||
@@ -620,7 +598,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
       },
 
       scrollToThread(id: ThreadId): void {
-        expandedThreadIds.add(id);
         syncDecorationsAndInlineRows();
         const card = root.querySelector(
           `[data-thread-id="${id}"]`
