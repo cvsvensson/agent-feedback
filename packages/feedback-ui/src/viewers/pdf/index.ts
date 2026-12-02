@@ -780,171 +780,56 @@ export const pdfViewerFactory: ViewerFactory = {
 
         for (const detail of props.threads) {
           const sel = getEffectiveSelector(detail);
-          const isSelected = props.selectedThreadId === detail.item.id;
-          const isHovered = hoveredTextThreadId === detail.item.id;
-          const statusClass = markerSlug(detail);
-
-          if (sel.kind === "pdf_text") {
-            for (const seg of sel.segments) {
-              if (seg.page !== pageRec.pageNum) continue;
-              for (const r of seg.rects) {
-                const nr = clampNormRect(r);
-                pageRec.textHighlightSvg.appendChild(
-                  svgEl("rect", {
-                    x: nr.x,
-                    y: nr.y,
-                    width: nr.w,
-                    height: nr.h,
-                    className: `af-pdf-text-highlight af-spatial-${statusClass} ${isSelected ? "is-selected" : ""} ${isHovered ? "is-hovered" : ""}`,
-                    onClick: (e: Event) => {
-                      const selection =
-                        typeof window !== "undefined"
-                          ? window.getSelection()
-                          : null;
-                      if (selection && selection.isCollapsed === false) {
-                        return;
-                      }
-                      e.stopPropagation();
-                      regions.select(detail.item.id);
-                    },
-                  })
-                );
-              }
-            }
-          } else if (
-            sel.kind === "spatial_region" &&
-            sel.page === pageRec.pageNum
-          ) {
-            const geom = clampGeometry2D(sel.geometry);
-            const selectThread = (e: Event) => {
-              e.stopPropagation();
-              regions.select(detail.item.id);
-            };
-
-            if (geom.kind === "rect") {
-              regionTagNum += 1;
-              pageRec.overlaySvg.appendChild(
+          if (sel.kind !== "pdf_text") continue;
+          const cls = `af-spatial-${markerSlug(detail)} ${props.selectedThreadId === detail.item.id ? "is-selected" : ""} ${hoveredTextThreadId === detail.item.id ? "is-hovered" : ""}`;
+          for (const seg of sel.segments) {
+            if (seg.page !== pageRec.pageNum) continue;
+            for (const r of seg.rects) {
+              const nr = clampNormRect(r);
+              pageRec.textHighlightSvg.appendChild(
                 svgEl("rect", {
-                  x: geom.x,
-                  y: geom.y,
-                  width: geom.w,
-                  height: geom.h,
-                  className: "af-spatial-box-hit",
-                  onClick: selectThread,
-                })
-              );
-              pageRec.overlaySvg.appendChild(
-                svgEl("rect", {
-                  x: geom.x,
-                  y: geom.y,
-                  width: geom.w,
-                  height: geom.h,
-                  className: `af-spatial-box af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-                  onClick: selectThread,
-                })
-              );
-              const tagEl = el(
-                "button",
-                {
-                  type: "button",
-                  className: `af-spatial-tag af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-                  title: `Open comment #${regionTagNum}`,
-                  style: {
-                    left: `${(geom.x * 100).toFixed(4)}%`,
-                    top: `${(geom.y * 100).toFixed(4)}%`,
+                  x: nr.x,
+                  y: nr.y,
+                  width: nr.w,
+                  height: nr.h,
+                  className: `af-pdf-text-highlight ${cls}`,
+                  onClick: (e: Event) => {
+                    const selection =
+                      typeof window !== "undefined" ? window.getSelection() : null;
+                    if (selection && selection.isCollapsed === false) return;
+                    e.stopPropagation();
+                    regions.select(detail.item.id);
                   },
-                  onMouseDown: (e: Event) => e.stopPropagation(),
-                  onClick: selectThread,
-                },
-                `#${regionTagNum}`
-              );
-              if (geom.y < 0.04) {
-                tagEl.classList.add("is-inside-top");
-              }
-              pageRec.tagsLayer.appendChild(tagEl);
-            } else {
-              pageRec.overlaySvg.appendChild(
-                svgEl(
-                  "g",
-                  {
-                    className: `af-spatial-pin-group af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-                    onClick: selectThread,
-                  },
-                  svgEl("circle", {
-                    cx: geom.x,
-                    cy: geom.y,
-                    r: "0.015",
-                    className: "af-spatial-pin-halo",
-                  }),
-                  svgEl("circle", {
-                    cx: geom.x,
-                    cy: geom.y,
-                    r: "0.008",
-                    className: "af-spatial-pin-dot",
-                  })
-                )
+                })
               );
             }
           }
         }
 
         const draft = regions.draft;
-        if (draft) {
-          if (draft.selector.kind === "pdf_text") {
-            for (const seg of draft.selector.segments) {
-              if (seg.page !== pageRec.pageNum) continue;
-              for (const r of seg.rects) {
-                pageRec.textHighlightSvg.appendChild(
-                  svgEl("rect", {
-                    x: r.x,
-                    y: r.y,
-                    width: r.w,
-                    height: r.h,
-                    className: "af-pdf-text-highlight af-spatial-draft",
-                  })
-                );
-              }
-            }
-          } else if (
-            draft.selector.kind === "spatial_region" &&
-            draft.selector.page === pageRec.pageNum
-          ) {
-            const geom = clampGeometry2D(draft.selector.geometry);
-            if (geom.kind === "rect") {
-              pageRec.overlaySvg.appendChild(
+        if (draft?.selector.kind === "pdf_text") {
+          for (const seg of draft.selector.segments) {
+            if (seg.page !== pageRec.pageNum) continue;
+            for (const r of seg.rects) {
+              pageRec.textHighlightSvg.appendChild(
                 svgEl("rect", {
-                  x: geom.x,
-                  y: geom.y,
-                  width: geom.w,
-                  height: geom.h,
-                  className: "af-spatial-box af-spatial-draft",
-                })
-              );
-            } else {
-              pageRec.overlaySvg.appendChild(
-                svgEl("circle", {
-                  cx: geom.x,
-                  cy: geom.y,
-                  r: "0.012",
-                  className: "af-spatial-pin-dot af-spatial-draft",
+                  x: r.x,
+                  y: r.y,
+                  width: r.w,
+                  height: r.h,
+                  className: "af-pdf-text-highlight af-spatial-draft",
                 })
               );
             }
           }
         }
 
-        const r = regions.marquee(pageRec.pageNum);
-        if (r) {
-          pageRec.overlaySvg.appendChild(
-            svgEl("rect", {
-              x: r.x,
-              y: r.y,
-              width: r.w,
-              height: r.h,
-              className: "af-spatial-marquee",
-            })
-          );
-        }
+        regionTagNum = regions.drawMarkers(
+          pageRec.overlaySvg,
+          pageRec.tagsLayer,
+          pageRec.pageNum,
+          regionTagNum
+        );
       }
     }
 

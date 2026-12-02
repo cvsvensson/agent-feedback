@@ -14,7 +14,6 @@ import {
   pointFromClientCoords,
 } from "../../core/spatial.js";
 import { clearChildren, el, svgEl } from "../../ui/dom.js";
-import { markerSlug } from "../../ui/format.js";
 import type { PopoverAnchorCoords } from "../../ui/popover.js";
 import { getEffectiveSelector } from "../inline-widgets.js";
 import {
@@ -369,121 +368,7 @@ export const imageViewerFactory: ViewerFactory = {
       clearChildren(overlaySvg);
       clearChildren(tagsLayer);
 
-      let regionTagNum = 0;
-
-      for (const detail of props.threads) {
-        const sel = getEffectiveSelector(detail);
-        if (sel.kind !== "spatial_region") continue;
-        const geom = clampGeometry2D(sel.geometry);
-        const isSelected = props.selectedThreadId === detail.item.id;
-        const statusClass = markerSlug(detail);
-
-        const selectThread = (e: Event) => {
-          e.stopPropagation();
-          regions.select(detail.item.id);
-        };
-
-        if (geom.kind === "rect") {
-          regionTagNum += 1;
-          const visibleRect = svgEl("rect", {
-            x: geom.x,
-            y: geom.y,
-            width: geom.w,
-            height: geom.h,
-            className: `af-spatial-box af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-            onClick: selectThread,
-          });
-          const hitRing = svgEl("rect", {
-            x: geom.x,
-            y: geom.y,
-            width: geom.w,
-            height: geom.h,
-            className: "af-spatial-box-hit",
-            onClick: selectThread,
-          });
-          overlaySvg.appendChild(hitRing);
-          overlaySvg.appendChild(visibleRect);
-
-          const tagEl = el(
-            "button",
-            {
-              type: "button",
-              className: `af-spatial-tag af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-              title: `Open comment #${regionTagNum}`,
-              style: {
-                left: `${(geom.x * 100).toFixed(4)}%`,
-                top: `${(geom.y * 100).toFixed(4)}%`,
-              },
-              onMouseDown: (e: Event) => e.stopPropagation(),
-              onClick: selectThread,
-            },
-            `#${regionTagNum}`
-          );
-          if (geom.y < 0.05) {
-            tagEl.classList.add("is-inside-top");
-          }
-          tagsLayer.appendChild(tagEl);
-        } else {
-          const g = svgEl(
-            "g",
-            {
-              className: `af-spatial-pin-group af-spatial-${statusClass} ${isSelected ? "is-selected" : ""}`,
-              onClick: selectThread,
-            },
-            svgEl("circle", {
-              cx: geom.x,
-              cy: geom.y,
-              r: "0.015",
-              className: "af-spatial-pin-halo",
-            }),
-            svgEl("circle", {
-              cx: geom.x,
-              cy: geom.y,
-              r: "0.008",
-              className: "af-spatial-pin-dot",
-            })
-          );
-          overlaySvg.appendChild(g);
-        }
-      }
-
-      const draft = regions.draft;
-      if (draft && draft.selector.kind === "spatial_region") {
-        const geom = clampGeometry2D(draft.selector.geometry);
-        if (geom.kind === "rect") {
-          overlaySvg.appendChild(
-            svgEl("rect", {
-              x: geom.x,
-              y: geom.y,
-              width: geom.w,
-              height: geom.h,
-              className: "af-spatial-box af-spatial-draft",
-            })
-          );
-        } else {
-          overlaySvg.appendChild(
-            svgEl("circle", {
-              cx: geom.x,
-              cy: geom.y,
-              r: "0.012",
-              className: "af-spatial-pin-dot af-spatial-draft",
-            })
-          );
-        }
-      }
-
-      const r = regions.marquee(null);
-      if (r) {
-        overlaySvg.appendChild(
-          svgEl("rect", {
-            x: r.x,
-            y: r.y,
-            width: r.w,
-            height: r.h,
-            className: "af-spatial-marquee",
-          })
-        );
-      }
+      regions.drawMarkers(overlaySvg, tagsLayer, null, 0);
     }
 
     function geometryToViewportBox(geom: Geometry2D): PopoverAnchorCoords {

@@ -1,4 +1,5 @@
 import type {
+  AnchorSelector,
   ArtifactTarget,
   FeedbackDetail,
   Geometry2D,
@@ -7,6 +8,7 @@ import type {
 } from "@agent-feedback/protocol";
 import type { DraftAnchorInput, ViewerProps } from "@agent-feedback/protocol";
 import {
+  clampGeometry2D,
   computeContextCropPixelRegion,
   computeCropPixelRegion,
   type CropPixelRegion,
@@ -14,7 +16,8 @@ import {
   pointFromClientCoords,
   rectFromDragPoints,
 } from "../core/spatial.js";
-import { clearChildren, focusNoScroll } from "../ui/dom.js";
+import { clearChildren, el, focusNoScroll, svgEl } from "../ui/dom.js";
+import { markerSlug } from "../ui/format.js";
 import {
   attachCardDragBehavior,
   copyTextToClipboard,
@@ -24,9 +27,12 @@ import {
   positionFloatingPopover,
 } from "../ui/popover.js";
 import {
+  getEffectiveSelector,
   renderCommentComposer,
   renderThreadCard,
 } from "./inline-widgets.js";
+
+type SpatialSelector = Extract<AnchorSelector, { kind: "spatial_region" }>;
 
 const CORNER: PopoverAnchorCoords = { left: 24, top: 44, width: 0, height: 0 };
 
@@ -186,6 +192,11 @@ export function createRegionComments(host: RegionCommentsHost) {
     render();
   }
 
+  function select(id: ThreadId): void {
+    draft = null;
+    host.props().callbacks.onSelectThread(id);
+  }
+
   function startWholeFileDraft(): void {
     const props = host.props();
     if (props.readonly) return;
@@ -279,11 +290,85 @@ export function createRegionComments(host: RegionCommentsHost) {
       host.redrawMarkers();
       return true;
     },
-    /** The region being drawn on `page`, if any. */
-    marquee(page: number | null) {
-      if (!drawing || drawing.page !== page) return null;
-      const { start, current } = drawing;
-      return rectFromDragPoints(start.x, start.y, current.x, current.y);
+    /**
+     * Draws the saved and draft regions on `page` (`null`: anywhere) and the region being
+     * drawn; numbers the boxes' tags from `tagNum` and returns the next number.
+     */
+    drawMarkers(svg: SVGSVGElement, tags: HTMLElement, page: number | null, tagNum: number): number {
+      const props = host.props();
+      const onPage = (sel: AnchorSelector): sel is SpatialSelector =>
+        sel.kind === "spatial_region" && (page === null || sel.page === page);
+      for (const detail of props.threads) {
+        const sel = getEffectiveSelector(detail);
+        if (!onPage(sel)) continue;
+        const geom = clampGeometry2D(sel.geometry);
+        const cls = `af-spatial-${markerSlug(detail)} ${props.selectedThreadId === detail.item.id ? "is-selected" : ""}`;
+        const onClick = (e: Event) => {
+          e.stopPropagation();
+          select(detail.item.id);
+        };
+        if (geom.kind === "rect") {
+          tagNum += 1;
+          const box = { x: geom.x, y: geom.y, width: geom.w, height: geom.h };
+          svg.appendChild(svgEl("rect", { ...box, className: "af-spatial-box-hit", onClick }));
+          svg.appendChild(svgEl("rect", { ...box, className: `af-spatial-box ${cls}`, onClick }));
+          const tag = el(
+            "button",
+            {
+              type: "button",
+              className: `af-spatial-tag ${cls}`,
+              title: `Open comment #${tagNum}`,
+              style: {
+                left: `${(geom.x * 100).toFixed(4)}%`,
+                top: `${(geom.y * 100).toFixed(4)}%`,
+              },
+              onMouseDown: (e: Event) => e.stopPropagation(),
+              onClick,
+            },
+            `#${tagNum}`
+          );
+          if (geom.y < 0.05) tag.classList.add("is-inside-top");
+          tags.appendChild(tag);
+        } else {
+          svg.appendChild(
+            svgEl(
+              "g",
+              { className: `af-spatial-pin-group ${cls}`, onClick },
+              svgEl("circle", { cx: geom.x, cy: geom.y, r: "0.015", className: "af-spatial-pin-halo" }),
+              svgEl("circle", { cx: geom.x, cy: geom.y, r: "0.008", className: "af-spatial-pin-dot" })
+            )
+          );
+        }
+      }
+
+      if (draft && onPage(draft.selector)) {
+        const geom = clampGeometry2D(draft.selector.geometry);
+        svg.appendChild(
+          geom.kind === "rect"
+            ? svgEl("rect", {
+                x: geom.x,
+                y: geom.y,
+                width: geom.w,
+                height: geom.h,
+                className: "af-spatial-box af-spatial-draft",
+              })
+            : svgEl("circle", {
+                cx: geom.x,
+                cy: geom.y,
+                r: "0.012",
+                className: "af-spatial-pin-dot af-spatial-draft",
+              })
+        );
+      }
+
+      if (drawing && drawing.page === page) {
+        const { start, current } = drawing;
+        const r = rectFromDragPoints(start.x, start.y, current.x, current.y);
+        svg.appendChild(
+          svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, className: "af-spatial-marquee" })
+        );
+      }
+      return tagNum;
     },
     /**
      * Opens the right-click menu; `addComment` comments where it was opened, and selected
@@ -322,10 +407,7 @@ export function createRegionComments(host: RegionCommentsHost) {
       reposition();
     },
     startWholeFileDraft,
-    select(id: ThreadId): void {
-      draft = null;
-      host.props().callbacks.onSelectThread(id);
-    },
+    select,
     /** Closes the composer or card after a click elsewhere, unless it holds unsaved text. */
     clickAway(): void {
       const props = host.props();
