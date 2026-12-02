@@ -619,8 +619,8 @@ body,
   z-index: 1000;
 }
 
-.af-popover-card.is-dragging,
-.af-popover-card.is-dragging .af-floating-drag-bar {
+.af-popover-host.is-dragging .af-popover-card,
+.af-popover-host.is-dragging .af-floating-drag-bar {
   cursor: grabbing;
 }
 

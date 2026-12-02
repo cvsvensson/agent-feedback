@@ -1069,7 +1069,8 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     const dragBar = popoverCard.querySelector(".af-floating-drag-bar")!;
     const beforeLeft = Number.parseInt(String(popoverCard.style.left), 10);
     const beforeTop = Number.parseInt(String(popoverCard.style.top), 10);
-    for (const fn of popoverCard.listeners.get("mousedown") ?? []) {
+    const popoverHost = miniContainer.querySelector(".af-popover-host")!;
+    for (const fn of popoverHost.listeners.get("mousedown") ?? []) {
       fn({
         button: 0,
         clientX: 50,

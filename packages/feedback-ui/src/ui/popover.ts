@@ -119,11 +119,12 @@ export interface CardDragOptions {
 }
 
 /**
- * Makes the floating card's 26px drag header AND any non-interactive padding/footer
- * area draggable while keeping text selection in `.af-comment-body` and all controls clickable.
+ * Makes the floating cards in `host` draggable by their 26px drag header and any
+ * non-interactive padding or footer, while keeping text selection in `.af-comment-body` and
+ * all controls clickable. A drag outlives the card being redrawn.
  */
 export function attachCardDragBehavior(
-  card: HTMLElement,
+  host: HTMLElement,
   opts: CardDragOptions
 ): () => void {
   let activeCleanup: (() => void) | null = null;
@@ -131,7 +132,11 @@ export function attachCardDragBehavior(
   const onMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target && typeof target.closest === "function" && target.closest(NON_DRAG_SELECTOR)) {
+    if (
+      typeof target?.closest !== "function" ||
+      !target.closest(".af-popover-card") ||
+      target.closest(NON_DRAG_SELECTOR)
+    ) {
       return;
     }
 
@@ -145,7 +150,7 @@ export function attachCardDragBehavior(
     const baseDy = initial?.dy ?? 0;
     const lockedPlacement = initial?.placement ?? opts.getCurrentPlacement();
 
-    card.classList.add("is-dragging");
+    host.classList.add("is-dragging");
 
     const onWindowMouseMove = (moveEv: MouseEvent) => {
       opts.onDragOffsetChange({
@@ -156,7 +161,7 @@ export function attachCardDragBehavior(
     };
 
     const cleanup = () => {
-      card.classList.remove("is-dragging");
+      host.classList.remove("is-dragging");
       if (typeof window !== "undefined") {
         window.removeEventListener("mousemove", onWindowMouseMove);
         window.removeEventListener("mouseup", cleanup);
@@ -175,9 +180,10 @@ export function attachCardDragBehavior(
     }
   };
 
-  card.addEventListener("mousedown", onMouseDown);
+  // Capture: cards stop mousedown from reaching the document below them.
+  host.addEventListener("mousedown", onMouseDown, true);
   return () => {
-    card.removeEventListener("mousedown", onMouseDown);
+    host.removeEventListener("mousedown", onMouseDown, true);
     activeCleanup?.();
   };
 }

@@ -415,19 +415,12 @@ async function steady(ctx, what, probe) {
   throw new CheckError(`${what} did not come to rest`);
 }
 
-/**
- * Waits until the open card and its marker stay put: opening a card also loads the comment and
- * brings it into view, and the card is drawn again when that arrives.
- */
-async function cardSettled(ctx) {
-  await cardText(ctx);
-  await steady(ctx, "the card", () =>
-    ctx.page.eval(() => {
-      const card = __t.card();
-      if (card) card.__seen ??= Math.random();
-      return [card?.__seen, __t.rect(card), __t.rect(__t.shown(".af-spatial-box.is-selected")[0])];
-    })
+/** Opens the y-axis comment on sample.png: its box, at the image's left edge, leaves the card room below it. */
+async function clickLeftmostOpenTag(ctx) {
+  const tag = await ctx.page.eval(() =>
+    __t.rect(__t.shown(".af-spatial-tag.af-spatial-open").sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0])
   );
+  await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
 }
 
 /** Drags the open card by its grip and checks that it moved by the drag. */
@@ -509,7 +502,7 @@ async function openRegionCard(ctx, surface, fx, fy) {
   );
   expect(tag, "no region tag");
   await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
-  await cardSettled(ctx);
+  await cardText(ctx);
 }
 
 async function replyOnCard(ctx, file, body) {
@@ -639,7 +632,7 @@ export const checks = [
   }),
   doc("sample.pdf", "a dragged card keeps its place next to its marker when the page zooms and scrolls", "DESIGN §6.2 Thread Cards", async (ctx) => {
     await clickAt(ctx, ".af-spatial-tag");
-    await cardSettled(ctx);
+    await cardText(ctx);
     await dragCard(ctx, -40, -20);
     const offset = await cardFromMarker(ctx);
     await cardFollows(ctx, offset, "Zoom in", () => stripControl(ctx, "Zoom in"));
@@ -785,13 +778,29 @@ export const checks = [
     boxUnmoved(fit.box, wheeled.box, "after Ctrl+wheel");
     await resized(ctx, IMAGE, wheeled.width, () => stripControl(ctx, "Fit"));
   }),
+  doc("sample.png", "a card dragged right after it opens moves by the drag, although it is redrawn meanwhile", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await clickLeftmostOpenTag(ctx);
+    await ctx.page.waitFor("a card", () => {
+      const card = __t.card();
+      if (card) card.__beforeRedraw = true;
+      return Boolean(card);
+    });
+    const before = await cardFromMarker(ctx);
+    const grip = center(await rectOf(ctx, ".af-popover-card .af-drag-grip"));
+    const [dx, dy] = [40, -20];
+    await ctx.page.mouse("mousePressed", grip.x, grip.y, { buttons: 1 });
+    await ctx.page.mouse("mouseMoved", grip.x + dx / 2, grip.y + dy / 2, { buttons: 1 });
+    await ctx.page.waitFor("the card to be redrawn", () => __t.card() && !__t.card().__beforeRedraw);
+    await ctx.page.mouse("mouseMoved", grip.x + dx, grip.y + dy, { buttons: 1 });
+    await ctx.page.mouse("mouseReleased", grip.x + dx, grip.y + dy);
+    await steady(ctx, "the card", () => cardFromMarker(ctx));
+    const after = await cardFromMarker(ctx);
+    same([Math.round(after.dx - before.dx), Math.round(after.dy - before.dy)], [dx, dy], "card movement for the drag");
+    await closeCard(ctx);
+  }),
   doc("sample.png", "a dragged card keeps its place next to its marker when the image zooms and pans", "DESIGN §6.2 Thread Cards, ImageSvgViewer", async (ctx) => {
-    // The y-axis comment's box, at the image's left edge, leaves the card room below it at every step.
-    const tag = await ctx.page.eval(() =>
-      __t.rect(__t.shown(".af-spatial-tag.af-spatial-open").sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0])
-    );
-    await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
-    await cardSettled(ctx);
+    await clickLeftmostOpenTag(ctx);
+    await cardText(ctx);
     await dragCard(ctx, 40, -20);
     const offset = await cardFromMarker(ctx);
     await cardFollows(ctx, offset, "Ctrl+wheel zoom", async () => {

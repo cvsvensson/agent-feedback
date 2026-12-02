@@ -76,7 +76,6 @@ export function createRegionComments(host: RegionCommentsHost) {
   const replyDrafts = new Map<ThreadId, string>();
   const dragOffsets = new Map<string, PopoverDragOffset>();
   let placement: "above" | "below" = "below";
-  let detachCardDrag: (() => void) | null = null;
 
   const selectedDetail = (): FeedbackDetail | undefined => {
     const { threads, selectedThreadId } = host.props();
@@ -103,17 +102,18 @@ export function createRegionComments(host: RegionCommentsHost) {
     }).placement;
   }
 
-  function bindCardDrag(card: HTMLElement, key: string): void {
-    detachCardDrag?.();
-    detachCardDrag = attachCardDragBehavior(card, {
-      getDragOffset: () => dragOffsets.get(key) ?? null,
-      getCurrentPlacement: () => placement,
-      onDragOffsetChange: (offset) => {
-        dragOffsets.set(key, offset);
-        reposition();
-      },
-    });
-  }
+  const detachCardDrag = attachCardDragBehavior(popoverHost, {
+    getDragOffset: () => {
+      const key = dragKey();
+      return key ? dragOffsets.get(key) ?? null : null;
+    },
+    getCurrentPlacement: () => placement,
+    onDragOffsetChange: (offset) => {
+      const key = dragKey();
+      if (key) dragOffsets.set(key, offset);
+      reposition();
+    },
+  });
 
   function render(): void {
     const props = host.props();
@@ -128,8 +128,6 @@ export function createRegionComments(host: RegionCommentsHost) {
       (focused("af-inline-reply-input")?.closest("[data-thread-id]") as HTMLElement | null)
         ?.dataset.threadId ?? null;
 
-    detachCardDrag?.();
-    detachCardDrag = null;
     clearChildren(popoverHost);
 
     if (draft) {
@@ -146,7 +144,6 @@ export function createRegionComments(host: RegionCommentsHost) {
       });
       popoverHost.appendChild(card);
       reposition();
-      bindCardDrag(card, "draft");
       if (hadDraftFocus) {
         focusNoScroll(card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null);
       }
@@ -170,7 +167,6 @@ export function createRegionComments(host: RegionCommentsHost) {
     });
     popoverHost.appendChild(card);
     reposition();
-    bindCardDrag(card, id);
     if (replyThreadId === id) {
       focusNoScroll(card.querySelector(".af-inline-reply-input") as HTMLTextAreaElement | null);
     }
@@ -437,7 +433,7 @@ export function createRegionComments(host: RegionCommentsHost) {
       disarm();
     },
     destroy(): void {
-      detachCardDrag?.();
+      detachCardDrag();
       if (typeof window !== "undefined") {
         window.removeEventListener("mousemove", onWindowMouseMove);
         window.removeEventListener("mouseup", onWindowMouseUp);
