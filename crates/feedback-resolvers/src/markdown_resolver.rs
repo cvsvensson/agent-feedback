@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 
 use feedback_domain::{
@@ -441,16 +440,6 @@ fn pandoc_citation_regex() -> Regex {
     Regex::new(r"\[[^\[\]]*@[A-Za-z0-9_:.#$%&\-+?<>~/]+[^\[\]]*\]").expect("valid citation regex")
 }
 
-#[derive(Debug, Clone)]
-struct MdBlock {
-    kind: MarkdownBlockKind,
-    heading_path: Vec<String>,
-    ordinal: u32,
-    lines: LineSpan,
-    text: String,
-    raw_slice: String,
-}
-
 fn locate_markdown_block(
     source: &str,
     target_heading_path: &[String],
@@ -458,14 +447,11 @@ fn locate_markdown_block(
     target_ordinal: u32,
     quote_exact: &str,
 ) -> Option<LineSpan> {
-    let line_ranges = line_byte_ranges(source);
-    let (body, body_offset) = strip_yaml_frontmatter(source);
-    let blocks = collect_md_blocks(body, body_offset, &line_ranges);
     let norm_quote = normalize_text(quote_exact);
 
     let mut scored: Vec<(f64, LineSpan)> = Vec::new();
-    for block in blocks {
-        let plain_norm = normalize_text(&block.text);
+    for block in parse_markdown_blocks(source) {
+        let plain_norm = normalize_text(&block.plain_text);
         let raw_norm = normalize_text(&block.raw_slice);
 
         let matches_text = if norm_quote.is_empty() {
@@ -504,111 +490,113 @@ fn locate_markdown_block(
     scored.first().map(|(_, lines)| *lines)
 }
 
-fn collect_md_blocks(
-    body: &str,
-    body_offset: usize,
-    line_ranges: &[(usize, usize)],
-) -> Vec<MdBlock> {
+/// A block of a Markdown document, numbered as the Markdown viewer numbers it.
+#[derive(Debug, Clone)]
+pub struct ParsedMarkdownBlock {
+    pub kind: MarkdownBlockKind,
+    /// Titles of the enclosing headings; a heading's own path ends with its title.
+    pub heading_path: Vec<String>,
+    /// The heading path in effect where the block starts, before a heading adds its own title.
+    pub parent_heading_path: Vec<String>,
+    /// Position among the blocks the viewer draws, counted across the document.
+    pub ordinal: u32,
+    pub lines: LineSpan,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub plain_text: String,
+    pub raw_slice: String,
+}
+
+/// Splits `text` into the blocks that `AnchorSelector::MarkdownBlock` addresses, in document order.
+pub fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
     struct Active {
         kind: MarkdownBlockKind,
-        heading_path: Vec<String>,
+        heading_level: Option<HeadingLevel>,
+        parent_heading_path: Vec<String>,
         start_byte: usize,
         text: String,
-        heading_level: Option<HeadingLevel>,
         has_display_math: bool,
-        has_other: bool,
+        has_other_content: bool,
     }
 
+    let lines = line_byte_ranges(text);
+    let block = |kind, heading_path, parent_heading_path, start, end, plain_text: &str| {
+        ParsedMarkdownBlock {
+            kind,
+            heading_path,
+            parent_heading_path,
+            ordinal: 0,
+            lines: bytes_to_line_span(&lines, start, end),
+            start_byte: start,
+            end_byte: end,
+            plain_text: plain_text.trim().to_string(),
+            raw_slice: text[start..end].trim().to_string(),
+        }
+    };
+    let current_path =
+        |stack: &[(u8, String)]| stack.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut stack: Vec<Active> = Vec::new();
-    let mut counts: HashMap<(Vec<String>, MarkdownBlockKind), u32> = HashMap::new();
-    let mut out = Vec::new();
+    let mut blocks = Vec::new();
 
-    for (event, range) in Parser::new_ext(body, Options::all()).into_offset_iter() {
-        let abs_start = body_offset + range.start;
-        let abs_end = body_offset + range.end;
-        let cur_headings: Vec<String> = heading_stack.iter().map(|(_, t)| t.clone()).collect();
-
+    for (event, range) in Parser::new_ext(text, Options::all()).into_offset_iter() {
         match event {
-            Event::Start(tag) => match tag {
-                Tag::Heading { level, .. } => stack.push(Active {
-                    kind: MarkdownBlockKind::Heading,
-                    heading_path: cur_headings,
-                    start_byte: abs_start,
-                    text: String::new(),
-                    heading_level: Some(level),
-                    has_display_math: false,
-                    has_other: false,
-                }),
-                Tag::Paragraph => {
-                    if !stack.iter().any(|b| {
-                        matches!(
-                            b.kind,
-                            MarkdownBlockKind::ListItem | MarkdownBlockKind::Blockquote
-                        )
-                    }) {
-                        stack.push(Active {
-                            kind: MarkdownBlockKind::Paragraph,
-                            heading_path: cur_headings,
-                            start_byte: abs_start,
-                            text: String::new(),
-                            heading_level: None,
-                            has_display_math: false,
-                            has_other: false,
-                        });
+            Event::Start(tag) => {
+                let inside_container = stack.iter().any(|b| {
+                    matches!(
+                        b.kind,
+                        MarkdownBlockKind::ListItem | MarkdownBlockKind::Blockquote
+                    )
+                });
+                let (kind, heading_level) = match tag {
+                    Tag::Heading { level, .. } => (MarkdownBlockKind::Heading, Some(level)),
+                    Tag::Paragraph if !inside_container => (MarkdownBlockKind::Paragraph, None),
+                    Tag::Item => (MarkdownBlockKind::ListItem, None),
+                    Tag::CodeBlock(_) => (MarkdownBlockKind::CodeBlock, None),
+                    Tag::BlockQuote(_) => (MarkdownBlockKind::Blockquote, None),
+                    Tag::Table(_) => (MarkdownBlockKind::Table, None),
+                    Tag::HtmlBlock | Tag::FootnoteDefinition(_) => {
+                        (MarkdownBlockKind::Other, None)
                     }
-                }
-                Tag::Item => stack.push(Active {
-                    kind: MarkdownBlockKind::ListItem,
-                    heading_path: cur_headings,
-                    start_byte: abs_start,
+                    _ => continue,
+                };
+                stack.push(Active {
+                    kind,
+                    heading_level,
+                    parent_heading_path: current_path(&heading_stack),
+                    start_byte: range.start,
                     text: String::new(),
-                    heading_level: None,
                     has_display_math: false,
-                    has_other: false,
-                }),
-                Tag::CodeBlock(_) => stack.push(Active {
-                    kind: MarkdownBlockKind::CodeBlock,
-                    heading_path: cur_headings,
-                    start_byte: abs_start,
-                    text: String::new(),
-                    heading_level: None,
-                    has_display_math: false,
-                    has_other: false,
-                }),
-                Tag::BlockQuote(_) => stack.push(Active {
-                    kind: MarkdownBlockKind::Blockquote,
-                    heading_path: cur_headings,
-                    start_byte: abs_start,
-                    text: String::new(),
-                    heading_level: None,
-                    has_display_math: false,
-                    has_other: false,
-                }),
-                Tag::Table(_) => stack.push(Active {
-                    kind: MarkdownBlockKind::Table,
-                    heading_path: cur_headings,
-                    start_byte: abs_start,
-                    text: String::new(),
-                    heading_level: None,
-                    has_display_math: false,
-                    has_other: false,
-                }),
-                _ => {}
-            },
-            Event::End(end_tag) => {
+                    has_other_content: false,
+                });
+            }
+            Event::End(tag_end) => {
                 let matches_top = stack.last().is_some_and(|top| {
                     matches!(
-                        (top.kind, end_tag),
+                        (top.kind, tag_end),
                         (MarkdownBlockKind::Heading, TagEnd::Heading(_))
                             | (MarkdownBlockKind::Paragraph, TagEnd::Paragraph)
                             | (MarkdownBlockKind::ListItem, TagEnd::Item)
                             | (MarkdownBlockKind::CodeBlock, TagEnd::CodeBlock)
                             | (MarkdownBlockKind::Blockquote, TagEnd::BlockQuote(_))
                             | (MarkdownBlockKind::Table, TagEnd::Table)
+                            | (
+                                MarkdownBlockKind::Other,
+                                TagEnd::HtmlBlock | TagEnd::FootnoteDefinition
+                            )
                     )
                 });
                 if !matches_top {
+                    if matches!(
+                        tag_end,
+                        TagEnd::TableCell | TagEnd::TableRow | TagEnd::TableHead
+                    ) {
+                        if let Some(top) = stack.last_mut() {
+                            if !top.text.ends_with(' ') {
+                                top.text.push(' ');
+                            }
+                        }
+                    }
                     continue;
                 }
                 let Some(mut active) = stack.pop() else {
@@ -616,7 +604,7 @@ fn collect_md_blocks(
                 };
                 if active.kind == MarkdownBlockKind::Paragraph
                     && active.has_display_math
-                    && !active.has_other
+                    && !active.has_other_content
                 {
                     active.kind = MarkdownBlockKind::MathBlock;
                 }
@@ -626,49 +614,89 @@ fn collect_md_blocks(
                         heading_stack.pop();
                     }
                     heading_stack.push((lvl, active.text.trim().to_string()));
-                    active.heading_path = heading_stack.iter().map(|(_, t)| t.clone()).collect();
                 }
-
-                let lines = bytes_to_line_span(line_ranges, active.start_byte, abs_end);
-                let ord_ref = counts
-                    .entry((active.heading_path.clone(), active.kind))
-                    .or_insert(0);
-                let ordinal = *ord_ref;
-                *ord_ref += 1;
-
-                out.push(MdBlock {
-                    kind: active.kind,
-                    heading_path: active.heading_path,
-                    ordinal,
-                    lines,
-                    text: active.text.trim().to_string(),
-                    raw_slice: body[range.start..range.end].trim().to_string(),
-                });
+                blocks.push(block(
+                    active.kind,
+                    current_path(&heading_stack),
+                    active.parent_heading_path,
+                    active.start_byte,
+                    range.end,
+                    &active.text,
+                ));
             }
-            Event::Text(t) | Event::Code(t) | Event::InlineMath(t) => {
+            Event::Text(t)
+            | Event::Code(t)
+            | Event::InlineMath(t)
+            | Event::Html(t)
+            | Event::InlineHtml(t) => {
                 for active in &mut stack {
                     active.text.push_str(&t);
                     if !t.trim().is_empty() {
-                        active.has_other = true;
+                        active.has_other_content = true;
                     }
                 }
             }
             Event::DisplayMath(m) => {
-                for active in &mut stack {
-                    active.text.push_str(&m);
-                    active.has_display_math = true;
+                if stack.is_empty() {
+                    let path = current_path(&heading_stack);
+                    blocks.push(block(
+                        MarkdownBlockKind::MathBlock,
+                        path.clone(),
+                        path,
+                        range.start,
+                        range.end,
+                        &m,
+                    ));
+                } else {
+                    for active in &mut stack {
+                        active.text.push_str(&m);
+                        active.has_display_math = true;
+                    }
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
                 for active in &mut stack {
-                    active.text.push('\n');
+                    if !active.text.ends_with('\n') && !active.text.ends_with(' ') {
+                        active.text.push('\n');
+                    }
                 }
+            }
+            Event::Rule => {
+                let path = current_path(&heading_stack);
+                blocks.push(block(
+                    MarkdownBlockKind::ThematicBreak,
+                    path.clone(),
+                    path,
+                    range.start,
+                    range.end,
+                    &text[range.clone()],
+                ));
             }
             _ => {}
         }
     }
 
-    out
+    number_blocks_like_the_viewer(&mut blocks);
+    blocks
+}
+
+/// Numbers `blocks` in document order the way the viewer does: a blockquote is one block, so
+/// the blocks inside it share its number.
+fn number_blocks_like_the_viewer(blocks: &mut [ParsedMarkdownBlock]) {
+    blocks.sort_by_key(|b| b.start_byte);
+    let mut next = 0;
+    let mut quote_end = 0;
+    for block in blocks {
+        if block.start_byte < quote_end {
+            block.ordinal = next - 1;
+            continue;
+        }
+        block.ordinal = next;
+        next += 1;
+        if block.kind == MarkdownBlockKind::Blockquote {
+            quote_end = block.end_byte;
+        }
+    }
 }
 
 fn heading_bonus_at(

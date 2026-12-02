@@ -17,7 +17,10 @@ pub use coords::{
 };
 pub use error::ResolverError;
 pub use heuristic::HeuristicTextResolver;
-pub use markdown_resolver::{strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver};
+pub use markdown_resolver::{
+    parse_markdown_blocks, strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver,
+    ParsedMarkdownBlock,
+};
 pub use pdf_annots::{
     extract_pdf_annotations, extract_pdf_annotations_from_bytes, locate_pdf_quote,
     ExtractedPdfAnnotation,

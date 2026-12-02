@@ -501,6 +501,37 @@ fn markdown_quarto_and_dom_resolvers_strip_frontmatter_and_citations() {
 }
 
 #[test]
+fn markdown_block_ordinal_counts_blocks_across_the_document() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("doc.md"), "# A\n\n# B\n\nb0\n\nb1\n\nb2\n").unwrap();
+    // The viewer numbers `# A`, `# B`, `b0`, ... as 0, 1, 2, ...
+    let anchor = ArtifactAnchor {
+        target: ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("doc.md").unwrap(),
+            media_type: MediaType::Markdown,
+            sha256: None,
+            git_head_oid: None,
+        },
+        selector: AnchorSelector::MarkdownBlock {
+            heading_path: vec!["B".into()],
+            block_kind: MarkdownBlockKind::Paragraph,
+            block_ordinal: 2,
+            quote: TextQuote {
+                exact: String::new(),
+                prefix: String::new(),
+                suffix: String::new(),
+            },
+            source_lines: None,
+        },
+    };
+    let hints = MarkdownQuartoResolver::new()
+        .resolve(dir.path(), &anchor)
+        .unwrap();
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].lines, LineSpan::new(5, 5));
+}
+
+#[test]
 fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("compiled.pdf"), b"%PDF-1.4\n").unwrap();
