@@ -8,7 +8,6 @@ import type {
   FeedbackDetail,
   FeedbackItem,
   FeedbackSummary,
-  GitDiffFileSummary,
   HostEvent,
   IncomingDecisionRequest,
   ListFeedbackQuery,
@@ -27,9 +26,7 @@ import type {
 import type {
   ArtifactBytes,
   FeedbackTransport,
-  ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
-  ReadArtifactOptions,
   RefreshFeedbackInput,
   TransportCapabilities,
   Unsubscribe,
@@ -187,16 +184,10 @@ export interface MockFileSeed {
   mimeType?: string;
 }
 
-export interface MockDiffSeed {
-  summary: GitDiffFileSummary;
-  content: Extract<ArtifactContent, { kind: "diff" }>;
-}
-
 export interface MockMemoryTransportOptions {
   workspaceName?: string;
   initialTarget?: string | null;
   files?: MockFileSeed[];
-  diffs?: MockDiffSeed[];
 }
 
 interface StoredMockFile {
@@ -210,7 +201,6 @@ interface StoredMockFile {
 
 export class MockMemoryTransport implements FeedbackTransport {
   readonly capabilities: TransportCapabilities = {
-    supportsGitDiff: true,
     supportsBlobUpload: true,
     supportsResolve: true,
     supportsRefresh: true,
@@ -220,7 +210,6 @@ export class MockMemoryTransport implements FeedbackTransport {
   private readonly workspaceName: string;
   private readonly initialTarget: string | null;
   private readonly files = new Map<string, StoredMockFile>();
-  private readonly diffs = new Map<string, MockDiffSeed>();
   private readonly blobs = new Map<
     Sha256Hex,
     { bytes: Uint8Array; ref: BlobRef }
@@ -242,10 +231,6 @@ export class MockMemoryTransport implements FeedbackTransport {
         false,
         file.mimeType
       );
-    }
-
-    for (const diff of options.diffs ?? []) {
-      this.setDiffFixture(diff.summary, diff.content, false);
     }
   }
 
@@ -286,20 +271,6 @@ export class MockMemoryTransport implements FeedbackTransport {
     });
     if (emit) {
       this.emitEvent({ event: "artifact.changed", paths: [path] });
-    }
-  }
-
-  setDiffFixture(
-    summary: GitDiffFileSummary,
-    content: Extract<ArtifactContent, { kind: "diff" }>,
-    emit = true
-  ): void {
-    this.diffs.set(`${summary.basis.kind}:${summary.new_path}`, {
-      summary: structuredClone(summary),
-      content: structuredClone(content),
-    });
-    if (emit) {
-      this.emitEvent({ event: "git.changed", head_oid: null });
     }
   }
 
@@ -542,38 +513,11 @@ export class MockMemoryTransport implements FeedbackTransport {
     return entries;
   }
 
-  async listGitDiffs(
-    query?: ListGitDiffsQuery
-  ): Promise<GitDiffFileSummary[]> {
-    const out: GitDiffFileSummary[] = [];
-    for (const entry of this.diffs.values()) {
-      if (query?.basis && entry.summary.basis.kind !== query.basis.kind) {
-        continue;
-      }
-      out.push(structuredClone(entry.summary));
-    }
-    return out;
-  }
-
-  async readArtifact(
-    target: ArtifactTarget,
-    _options?: ReadArtifactOptions
-  ): Promise<ArtifactContent> {
-    if (target.kind === "git_diff_entry") {
-      const hit = this.diffs.get(`${target.basis.kind}:${target.new_path}`);
-      if (!hit) {
-        throw new TransportError(
-          "not_found",
-          `Diff '${target.new_path}' not found`,
-          { status: 404 }
-        );
-      }
-      return structuredClone(hit.content);
-    }
+  async readArtifact(target: ArtifactTarget): Promise<ArtifactContent> {
     if (target.kind !== "workspace_file") {
       throw new TransportError(
         "unsupported",
-        "MockMemoryTransport only reads workspace_file or seeded git_diff_entry targets",
+        "MockMemoryTransport only reads workspace_file targets",
         { status: 400 }
       );
     }
@@ -611,12 +555,7 @@ export class MockMemoryTransport implements FeedbackTransport {
   }
 
   async readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes> {
-    const path =
-      target.kind === "workspace_file"
-        ? target.path
-        : target.kind === "git_diff_entry"
-          ? target.new_path
-          : null;
+    const path = target.kind === "workspace_file" ? target.path : null;
     if (!path) {
       throw new TransportError("unsupported", "External artifact has no path");
     }

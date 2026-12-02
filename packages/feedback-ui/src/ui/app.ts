@@ -467,10 +467,6 @@ export function mountApp(
       queueMicrotask(() => {
         mountedInstance?.scrollToThread?.(effect.threadId!);
       });
-    } else if (effect.kind === "scroll_to_line" && effect.line !== undefined) {
-      queueMicrotask(() => {
-        mountedInstance?.scrollToLine?.(effect.line!);
-      });
     }
   });
 

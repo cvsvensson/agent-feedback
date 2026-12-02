@@ -6,7 +6,6 @@ import type {
   CreateFeedbackRequest,
   DeleteFeedbackRequest,
   FeedbackDetail,
-  GitDiffFileSummary,
   HostEvent,
   IncomingDecisionRequest,
   ListFeedbackQuery,
@@ -27,9 +26,7 @@ import type {
   StepDirection,
   WebviewRpcError,
   WebviewToHostMessage,
-  ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
-  ReadArtifactOptions,
   RefreshFeedbackInput,
   TransportCapabilities,
   TransportErrorCode,
@@ -294,7 +291,6 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     this.initialTarget = init.target ?? null;
     this.workspaceName = init.workspaceName ?? "Workspace";
     this.capabilities = {
-      supportsGitDiff: init.capabilities?.supportsGitDiff ?? true,
       supportsBlobUpload: init.capabilities?.supportsBlobUpload ?? true,
       supportsResolve: init.capabilities?.supportsResolve ?? true,
       supportsRefresh: init.capabilities?.supportsRefresh ?? true,
@@ -409,16 +405,7 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     return this.rpc<WorkspaceFileEntry[]>("files.list", query ?? {});
   }
 
-  async listGitDiffs(
-    query?: ListGitDiffsQuery
-  ): Promise<GitDiffFileSummary[]> {
-    return this.rpc<GitDiffFileSummary[]>("diffs.list", query ?? {});
-  }
-
-  async readArtifact(
-    target: ArtifactTarget,
-    _options?: ReadArtifactOptions
-  ): Promise<ArtifactContent> {
+  async readArtifact(target: ArtifactTarget): Promise<ArtifactContent> {
     return this.rpc<ArtifactContent>("artifact.read", { target });
   }
 

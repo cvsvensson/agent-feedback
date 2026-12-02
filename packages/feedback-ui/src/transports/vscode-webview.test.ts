@@ -33,7 +33,6 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
       target,
       workspaceName: "PaperRepo",
       capabilities: {
-        supportsGitDiff: true,
         supportsBlobUpload: true,
         supportsResolve: true,
         supportsRefresh: true,

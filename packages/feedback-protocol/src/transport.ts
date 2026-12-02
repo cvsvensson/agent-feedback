@@ -4,9 +4,7 @@ import type {
   BlobRef,
   CreateFeedbackRequest,
   DeleteFeedbackRequest,
-  DiffBasis,
   FeedbackDetail,
-  GitDiffFileSummary,
   HostEvent,
   IncomingDecisionRequest,
   ListFeedbackQuery,
@@ -53,7 +51,6 @@ export class TransportError extends Error {
 }
 
 export interface TransportCapabilities {
-  supportsGitDiff: boolean;
   supportsBlobUpload: boolean;
   supportsResolve: boolean;
   supportsRefresh: boolean;
@@ -64,14 +61,6 @@ export type Unsubscribe = () => void;
 
 export interface ListWorkspaceFilesQuery {
   prefix?: string;
-}
-
-export interface ListGitDiffsQuery {
-  basis?: DiffBasis;
-}
-
-export interface ReadArtifactOptions {
-  diffView?: "unified" | "split";
 }
 
 export interface ArtifactBytes {
@@ -103,11 +92,7 @@ export interface FeedbackTransport {
   listWorkspaceFiles(
     query?: ListWorkspaceFilesQuery
   ): Promise<WorkspaceFileEntry[]>;
-  listGitDiffs(query?: ListGitDiffsQuery): Promise<GitDiffFileSummary[]>;
-  readArtifact(
-    target: ArtifactTarget,
-    options?: ReadArtifactOptions
-  ): Promise<ArtifactContent>;
+  readArtifact(target: ArtifactTarget): Promise<ArtifactContent>;
   readArtifactBytes?(target: ArtifactTarget): Promise<ArtifactBytes>;
 
   // Content-addressed visual crops & asset blobs

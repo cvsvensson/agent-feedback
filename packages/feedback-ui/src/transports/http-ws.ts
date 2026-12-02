@@ -7,7 +7,6 @@ import type {
   DeleteFeedbackRequest,
   FeedbackDetail,
   FeedbackStatus,
-  GitDiffFileSummary,
   HostEvent,
   IncomingDecisionRequest,
   ListFeedbackQuery,
@@ -22,9 +21,7 @@ import type {
 import type {
   ArtifactBytes,
   FeedbackTransport,
-  ListGitDiffsQuery,
   ListWorkspaceFilesQuery,
-  ReadArtifactOptions,
   RefreshFeedbackInput,
   TransportCapabilities,
   TransportErrorCode,
@@ -174,7 +171,6 @@ export function discoverAuthFromLocation(opts?: {
 
 export class HttpWsTransport implements FeedbackTransport {
   capabilities: TransportCapabilities = {
-    supportsGitDiff: false,
     supportsBlobUpload: true,
     supportsResolve: true,
     supportsRefresh: true,
@@ -278,32 +274,12 @@ export class HttpWsTransport implements FeedbackTransport {
     );
   }
 
-  async listGitDiffs(
-    query?: ListGitDiffsQuery
-  ): Promise<GitDiffFileSummary[]> {
-    const params = new URLSearchParams();
-    if (query?.basis) {
-      params.set("basis", JSON.stringify(query.basis));
-    }
-    const qs = params.toString();
-    return this.requestJson<GitDiffFileSummary[]>(
-      "GET",
-      `/api/diffs${qs ? `?${qs}` : ""}`
-    );
-  }
-
-  async readArtifact(
-    target: ArtifactTarget,
-    options?: ReadArtifactOptions
-  ): Promise<ArtifactContent> {
+  async readArtifact(target: ArtifactTarget): Promise<ArtifactContent> {
     const params = new URLSearchParams();
     if (target.kind === "workspace_file") {
       params.set("path", target.path);
     } else {
       params.set("target", JSON.stringify(target));
-    }
-    if (options?.diffView) {
-      params.set("diff_view", options.diffView);
     }
 
     const content = await this.requestJson<ArtifactContent>(
@@ -317,27 +293,11 @@ export class HttpWsTransport implements FeedbackTransport {
         raw_url: this.authorizeUrl(content.raw_url),
       };
     }
-    if (content.kind === "diff") {
-      return {
-        ...content,
-        old_raw_url: content.old_raw_url
-          ? this.authorizeUrl(content.old_raw_url)
-          : content.old_raw_url,
-        new_raw_url: content.new_raw_url
-          ? this.authorizeUrl(content.new_raw_url)
-          : content.new_raw_url,
-      };
-    }
     return content;
   }
 
   async readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes> {
-    const path =
-      target.kind === "workspace_file"
-        ? target.path
-        : target.kind === "git_diff_entry"
-          ? target.new_path
-          : null;
+    const path = target.kind === "workspace_file" ? target.path : null;
     if (!path) {
       throw new TransportError(
         "unsupported",

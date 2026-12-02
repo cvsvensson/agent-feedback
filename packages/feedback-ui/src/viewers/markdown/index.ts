@@ -882,24 +882,6 @@ export const markdownViewerFactory: ViewerFactory = {
         }
       },
 
-      scrollToLine(line: number): void {
-        if (viewMode === "raw" && rawInstance?.scrollToLine) {
-          rawInstance.scrollToLine(line);
-          return;
-        }
-        ensureParsedDoc();
-        const block =
-          parsedDoc.blocks.find(
-            (b) => line >= b.startLine && line <= b.endLine
-          ) ?? parsedDoc.blocks[0];
-        if (block) {
-          const node = blockNodes.get(block.blockOrdinal);
-          if (node && typeof node.scrollIntoView === "function") {
-            node.scrollIntoView({ block: "center", behavior: "smooth" });
-          }
-        }
-      },
-
       scrollToThread(id: ThreadId): void {
         expandedThreadIds.add(id);
         if (viewMode === "raw" && rawInstance?.scrollToThread) {

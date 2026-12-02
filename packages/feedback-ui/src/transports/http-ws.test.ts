@@ -38,7 +38,7 @@ test("discoverAuthFromLocation saves #token to sessionStorage and strips #token 
   assert.equal(replacedUrl, "/#target=fixtures%2Fsample.md");
 });
 
-test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets, and structured errors", async () => {
+test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, and structured errors", async () => {
   const calls: Array<{
     url: string;
     method: string;
@@ -70,7 +70,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets,
             workspace_name: "Repo",
             initial_target: "README.md",
             capabilities: {
-              supportsGitDiff: true,
               supportsBlobUpload: true,
               supportsResolve: true,
               supportsRefresh: true,
@@ -111,20 +110,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets,
       }
 
       if (url.includes("/api/artifact")) {
-        if (url.includes("target=")) {
-          return new Response(
-            JSON.stringify({
-              kind: "diff",
-              new_path: "src/lib.rs",
-              change_kind: "modified",
-              basis: { kind: "working_tree_vs_index" },
-              media_type: "text",
-              is_binary: false,
-              hunks: [],
-            }),
-            { status: 200 }
-          );
-        }
         return new Response(
           JSON.stringify({
             kind: "binary",
@@ -214,7 +199,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets,
   const info = await transport.fetchServerInfo();
   assert.equal(info.workspace_name, "Repo");
   assert.equal(transport.capabilities.supportsBlobUpload, true);
-  assert.equal(transport.capabilities.supportsGitDiff, true);
 
   assert.equal(
     transport.blobUrl(blobSha),
@@ -241,16 +225,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, git diff targets,
   const rawBytes = await transport.readArtifactBytes(binTarget);
   assert.equal(rawBytes.mimeType, "image/png");
   assert.deepEqual(rawBytes.bytes, pngFixture);
-
-  // Git diff artifact read sends ?target=JSON
-  const diffArtifact = await transport.readArtifact({
-    kind: "git_diff_entry",
-    new_path: "src/lib.rs",
-    change_kind: "modified",
-    basis: { kind: "working_tree_vs_index" },
-    media_type: "text",
-  });
-  assert.equal(diffArtifact.kind, "diff");
 
   // 2-state status filters: omitted when both ["open", "resolved"] requested
   await transport.listFeedback({ status: ["open"], path: "src/lib.rs" });

@@ -65,7 +65,6 @@ export interface ViewerProps {
 export interface ViewerInstance {
   update(props: ViewerProps): void;
   scrollToThread?(id: ThreadId): void;
-  scrollToLine?(line: number): void;
   destroy(): void;
 }
 

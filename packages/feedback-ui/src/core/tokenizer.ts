@@ -241,17 +241,6 @@ export function normalizeCodeLang(lang?: string): CanonicalLang {
   return LANG_ALIASES[key] ?? "plain";
 }
 
-export function inferCodeLang(filePath: string): string {
-  const fileName = filePath.split("/").pop()?.toLowerCase() ?? "";
-  if (fileName === "dockerfile" || fileName === "makefile") {
-    return "shell";
-  }
-  const dot = fileName.lastIndexOf(".");
-  if (dot < 0) return "plain";
-  const ext = fileName.slice(dot + 1);
-  return LANG_ALIASES[ext] ?? "plain";
-}
-
 function pushToken(tokens: CodeToken[], kind: TokenKind, text: string): void {
   if (text.length === 0) return;
   const prev = tokens[tokens.length - 1];
@@ -478,15 +467,6 @@ function tokenizeLineWithState(
   }
 
   return { tokens, inBlockComment };
-}
-
-/**
- * Lightweight zero-dependency single-line lexical tokenizer.
- * Guarantees concatenated token texts always reconstruct `line` verbatim.
- */
-export function tokenizeCodeLine(line: string, lang?: string): CodeToken[] {
-  const canonical = normalizeCodeLang(lang);
-  return tokenizeLineWithState(line, canonical, false).tokens;
 }
 
 /**

@@ -619,13 +619,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
         }
       },
 
-      scrollToLine(line: number): void {
-        const row = lineRows.get(line);
-        if (row && typeof row.scrollIntoView === "function") {
-          row.scrollIntoView({ block: "center", behavior: "smooth" });
-        }
-      },
-
       scrollToThread(id: ThreadId): void {
         expandedThreadIds.add(id);
         syncDecorationsAndInlineRows();

@@ -1,25 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  inferCodeLang,
-  tokenizeCodeLine,
-  tokenizeCodeLines,
-} from "./tokenizer.js";
+import { tokenizeCodeLines } from "./tokenizer.js";
 
-test("inferCodeLang maps all supported languages", () => {
-  assert.equal(inferCodeLang("src/main.rs"), "rust");
-  assert.equal(inferCodeLang("src/app.ts"), "typescript");
-  assert.equal(inferCodeLang("index.js"), "javascript");
-  assert.equal(inferCodeLang("script.py"), "python");
-  assert.equal(inferCodeLang("package.json"), "json");
-  assert.equal(inferCodeLang("Cargo.toml"), "toml");
-  assert.equal(inferCodeLang("paper.typ"), "typst");
-  assert.equal(inferCodeLang("paper.tex"), "latex");
-  assert.equal(inferCodeLang("README.md"), "markdown");
-  assert.equal(inferCodeLang("run.sh"), "shell");
-});
+const tokenizeCodeLine = (line: string, lang: string) => tokenizeCodeLines([line], lang)[0]!;
 
-test("tokenizeCodeLine highlights syntax and preserves exact source text", () => {
+test("tokenizeCodeLines highlights syntax and preserves exact source text", () => {
   const cases: Array<[string, string]> = [
     ["rust", `pub fn area(&self) -> f64 { let s = "hi"; // comment 42`],
     ["typescript", `export const count: number = 10; // note`],

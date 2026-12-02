@@ -4,7 +4,6 @@ import type {
   AuthorKind,
   CreateFeedbackRequest,
   FeedbackDetail,
-  GitDiffFileSummary,
   HostEvent,
   MediaType,
   SafeRelativePath,
@@ -30,9 +29,8 @@ export interface DocumentServerInfo {
 }
 
 export interface DocumentUiEffect {
-  kind: "scroll_to_thread" | "scroll_to_line";
+  kind: "scroll_to_thread";
   threadId?: ThreadId;
-  line?: number;
 }
 
 
@@ -40,7 +38,6 @@ export interface DocumentViewerState {
   workspaceName: string;
   workspaceRoot?: string;
   files: WorkspaceFileEntry[];
-  diffs: GitDiffFileSummary[];
   target: ArtifactTarget | null;
   content: ArtifactContent | null;
   threadsById: Map<ThreadId, FeedbackDetail>;
@@ -219,7 +216,6 @@ export class DocumentViewerStore {
       workspaceName: options?.workspaceName ?? "Workspace",
       workspaceRoot: undefined,
       files: [],
-      diffs: [],
       target: null,
       content: null,
       threadsById: new Map(),
@@ -422,7 +418,7 @@ export class DocumentViewerStore {
     this.setState({ hasExplicitInitialTarget: hasExplicitInitial, error: null });
 
     try {
-      // Only fetch file/diff catalog in standalone mode without an explicit target,
+      // Only fetch the file catalog in standalone mode without an explicit target,
       // or when non-vscode needs file type lookup.
       if (!hasExplicitInitial) {
         await this.refreshWorkspaceCatalog();
@@ -439,8 +435,6 @@ export class DocumentViewerStore {
           this.state.files.find((f) => f.open_count > 0) ??
           this.state.files[0]!;
         await this.openEntry(firstActive);
-      } else if (this.state.diffs.length > 0) {
-        await this.openDiffEntry(this.state.diffs[0]!);
       }
     } catch (err) {
       this.captureError(err);
@@ -460,17 +454,14 @@ export class DocumentViewerStore {
   }
 
   async refreshWorkspaceCatalog(): Promise<void> {
-    const [allFiles, diffs] = await Promise.all([
-      this.transport.listWorkspaceFiles().catch(() => [] as WorkspaceFileEntry[]),
-      this.state.capabilities.supportsGitDiff
-        ? this.transport.listGitDiffs().catch(() => [] as GitDiffFileSummary[])
-        : Promise.resolve([] as GitDiffFileSummary[]),
-    ]);
+    const allFiles = await this.transport
+      .listWorkspaceFiles()
+      .catch(() => [] as WorkspaceFileEntry[]);
     const files = allFiles.filter((f) =>
       this.canShow({ kind: "workspace_file", path: f.path, media_type: f.media_type })
     );
     if (!this.disposed) {
-      this.setState({ files, diffs });
+      this.setState({ files });
     }
   }
 
@@ -546,21 +537,7 @@ export class DocumentViewerStore {
     });
   }
 
-  async openDiffEntry(entry: GitDiffFileSummary): Promise<void> {
-    await this.selectTarget({
-      kind: "git_diff_entry",
-      new_path: entry.new_path,
-      old_path: entry.old_path ?? null,
-      change_kind: entry.change_kind,
-      basis: entry.basis,
-      media_type: entry.media_type,
-    });
-  }
-
-  async openPath(
-    path: string,
-    options?: { line?: number }
-  ): Promise<void> {
+  async openPath(path: string): Promise<void> {
     const known = this.state.files.find((f) => f.path === path);
     const mediaType = known?.media_type ?? inferMediaTypeFromPath(path);
     await this.selectTarget({
@@ -568,9 +545,6 @@ export class DocumentViewerStore {
       path,
       media_type: mediaType,
     });
-    if (options?.line !== undefined) {
-      this.emitEffect({ kind: "scroll_to_line", line: options.line });
-    }
   }
 
   async selectTarget(target: ArtifactTarget): Promise<void> {
@@ -1065,11 +1039,6 @@ export class DocumentViewerStore {
         case "git.changed": {
           if (!this.state.hasExplicitInitialTarget) {
             await this.refreshWorkspaceCatalog();
-          }
-          if (this.state.target?.kind === "git_diff_entry") {
-            const content = await this.transport.readArtifact(this.state.target);
-            this.setState({ content });
-            await this.refreshTargetThreads();
           }
           break;
         }
