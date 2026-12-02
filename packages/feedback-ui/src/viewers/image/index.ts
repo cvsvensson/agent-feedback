@@ -11,15 +11,17 @@ import type {
 import {
   clampGeometry2D,
   geometryAnchorPoint,
-  isSignificantDrag,
   pointFromClientCoords,
-  rectFromDragPoints,
 } from "../../core/spatial.js";
 import { clearChildren, el, svgEl } from "../../ui/dom.js";
 import { markerSlug } from "../../ui/format.js";
-import { openContextMenu, type PopoverAnchorCoords } from "../../ui/popover.js";
+import type { PopoverAnchorCoords } from "../../ui/popover.js";
 import { getEffectiveSelector } from "../inline-widgets.js";
-import { createRegionComments, regionDraft } from "../region-comments.js";
+import {
+  createRegionComments,
+  MARKER_SELECTOR,
+  regionDraft,
+} from "../region-comments.js";
 
 export function clampImagePanToViewport(
   panX: number,
@@ -88,13 +90,6 @@ export const imageViewerFactory: ViewerFactory = {
     let panOriginX = 0;
     let panOriginY = 0;
 
-    let oneShotRegionArmed = false;
-    let isDrawingBox = false;
-    let drawStartClientX = 0;
-    let drawStartClientY = 0;
-    let drawStartNorm = { x: 0, y: 0 };
-    let drawCurrentNorm = { x: 0, y: 0 };
-
     let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
 
     const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
@@ -122,6 +117,7 @@ export const imageViewerFactory: ViewerFactory = {
 
     const popoverHost = el("div", { className: "af-popover-host" });
     const regions = createRegionComments({
+      root,
       popoverHost,
       props: () => props,
       threadAnchor: (detail) => {
@@ -131,6 +127,8 @@ export const imageViewerFactory: ViewerFactory = {
           : null;
       },
       redrawMarkers: () => renderOverlay(),
+      surfaceBounds: () => frame.getBoundingClientRect(),
+      regionDrawn: (_page, geometry) => void createSpatialDraft(geometry),
     });
 
     const zoomToggleBtn = el(
@@ -295,18 +293,6 @@ export const imageViewerFactory: ViewerFactory = {
       panX = stageX - imgX * zoom;
       panY = stageY - imgY * zoom;
       applyTransform();
-    }
-
-    function disarmOneShotRegion(): void {
-      if (!oneShotRegionArmed) return;
-      oneShotRegionArmed = false;
-      root.classList.remove("af-image-box-mode");
-    }
-
-    function armOneShotRegion(): void {
-      if (props.readonly) return;
-      oneShotRegionArmed = true;
-      root.classList.add("af-image-box-mode");
     }
 
     function revokeObjectUrl(): void {
@@ -486,13 +472,8 @@ export const imageViewerFactory: ViewerFactory = {
         }
       }
 
-      if (isDrawingBox) {
-        const r = rectFromDragPoints(
-          drawStartNorm.x,
-          drawStartNorm.y,
-          drawCurrentNorm.x,
-          drawCurrentNorm.y
-        );
+      const r = regions.marquee(null);
+      if (r) {
         overlaySvg.appendChild(
           svgEl("rect", {
             x: r.x,
@@ -559,31 +540,12 @@ export const imageViewerFactory: ViewerFactory = {
     }
 
     const onFrameMouseDown = (e: MouseEvent) => {
-      const targetEl = e.target as HTMLElement | null;
+      if (!(spacePressed || e.altKey) && regions.beginRegion(e, null)) return;
       if (
-        !oneShotRegionArmed &&
+        !regions.armed &&
         !e.shiftKey &&
-        targetEl?.closest?.(
-          ".af-spatial-box, .af-spatial-box-hit, .af-spatial-tag, .af-spatial-pin-group"
-        )
+        (e.target as HTMLElement | null)?.closest?.(MARKER_SELECTOR)
       ) {
-        return;
-      }
-
-      if (
-        !props.readonly &&
-        e.button === 0 &&
-        (oneShotRegionArmed || e.shiftKey) &&
-        !(spacePressed || e.altKey)
-      ) {
-        e.preventDefault();
-        const bounds = frame.getBoundingClientRect();
-        drawStartClientX = e.clientX;
-        drawStartClientY = e.clientY;
-        drawStartNorm = pointFromClientCoords(e.clientX, e.clientY, bounds);
-        drawCurrentNorm = { ...drawStartNorm };
-        isDrawingBox = true;
-        renderOverlay();
         return;
       }
 
@@ -602,9 +564,7 @@ export const imageViewerFactory: ViewerFactory = {
       if (e.button !== 0) return;
       const targetEl = e.target as HTMLElement | null;
       if (
-        targetEl?.closest?.(
-          ".af-popover-card, .af-spatial-box, .af-spatial-box-hit, .af-spatial-tag, .af-spatial-pin-group"
-        )
+        targetEl?.closest?.(`.af-popover-card, ${MARKER_SELECTOR}`)
       ) {
         return;
       }
@@ -619,46 +579,10 @@ export const imageViewerFactory: ViewerFactory = {
     };
 
     const onStageContextMenu = (e: MouseEvent) => {
-      if (props.readonly) return;
-      if ((e.target as HTMLElement | null)?.closest?.(".af-popover-card")) {
-        return;
-      }
-      e.preventDefault();
-      if (oneShotRegionArmed) {
-        disarmOneShotRegion();
-        return;
-      }
-      const bounds = frame.getBoundingClientRect();
-      const pt = pointFromClientCoords(e.clientX, e.clientY, bounds);
-      const clickCoords: PopoverAnchorCoords = {
-        left: e.clientX,
-        top: e.clientY,
-        width: 0,
-        height: 0,
-      };
-      openContextMenu(e.clientX, e.clientY, [
-        {
-          label: "Add Feedback Comment on Region...",
-          onSelect: () => {
-            armOneShotRegion();
-          },
-        },
-        {
-          label: "Add Feedback Comment",
-          onSelect: () => {
-            void createSpatialDraft(
-              { kind: "point", x: pt.x, y: pt.y },
-              clickCoords
-            );
-          },
-        },
-        {
-          label: "Add Feedback Comment on Whole File",
-          onSelect: () => {
-            regions.startWholeFileDraft();
-          },
-        },
-      ]);
+      const pt = pointFromClientCoords(e.clientX, e.clientY, frame.getBoundingClientRect());
+      regions.contextMenu(e, (click) =>
+        void createSpatialDraft({ kind: "point", x: pt.x, y: pt.y }, click)
+      );
     };
 
     const onStageWheel = (e: WheelEvent) => {
@@ -687,68 +611,20 @@ export const imageViewerFactory: ViewerFactory = {
         panX = panOriginX + dx;
         panY = panOriginY + dy;
         applyTransform();
-        return;
-      }
-      if (isDrawingBox) {
-        drawCurrentNorm = pointFromClientCoords(
-          e.clientX,
-          e.clientY,
-          frame.getBoundingClientRect()
-        );
-        renderOverlay();
       }
     };
 
-    const onWindowMouseUp = (e: MouseEvent) => {
+    const onWindowMouseUp = () => {
       if (isPanning) {
         isPanning = false;
         if (!panMoved) {
           regions.clickAway();
         }
-        return;
-      }
-      if (!isDrawingBox) return;
-      isDrawingBox = false;
-      disarmOneShotRegion();
-      const endNorm = pointFromClientCoords(
-        e.clientX,
-        e.clientY,
-        frame.getBoundingClientRect()
-      );
-      if (
-        isSignificantDrag(
-          drawStartClientX,
-          drawStartClientY,
-          e.clientX,
-          e.clientY,
-          6
-        )
-      ) {
-        const rect = rectFromDragPoints(
-          drawStartNorm.x,
-          drawStartNorm.y,
-          endNorm.x,
-          endNorm.y
-        );
-        void createSpatialDraft({
-          kind: "rect",
-          x: rect.x,
-          y: rect.y,
-          w: rect.w,
-          h: rect.h,
-        });
-      } else {
-        renderOverlay();
       }
     };
 
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") spacePressed = true;
-      if (e.key === "Escape" && oneShotRegionArmed) {
-        e.preventDefault();
-        e.stopPropagation();
-        disarmOneShotRegion();
-      }
     };
     const onWindowKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") spacePressed = false;
@@ -773,7 +649,6 @@ export const imageViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onWindowResize);
     }
 
-    root.addEventListener("af-clear-inline-draft", regions.clearDraft);
 
     renderHeaderControls();
     void loadImageArtifact();
@@ -793,7 +668,6 @@ export const imageViewerFactory: ViewerFactory = {
 
         if (nextPath !== loadedTargetPath) {
           regions.reset();
-          disarmOneShotRegion();
           pendingScrollThreadId = nextProps.selectedThreadId;
           void loadImageArtifact();
         }
@@ -824,7 +698,6 @@ export const imageViewerFactory: ViewerFactory = {
           window.removeEventListener("keyup", onWindowKeyUp);
           window.removeEventListener("resize", onWindowResize);
         }
-        root.removeEventListener("af-clear-inline-draft", regions.clearDraft);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);
         }

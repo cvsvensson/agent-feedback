@@ -1165,7 +1165,7 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
       fn({ stopPropagation: () => {} });
     }
     const viewerRoot = miniContainer.querySelector(".af-image-viewer")!;
-    assert.equal(viewerRoot.classList.contains("af-image-box-mode"), true);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), true);
 
     const frame = miniContainer.querySelector(".af-image-frame")!;
     for (const fn of frame.listeners.get("mousedown") ?? []) {
@@ -1182,7 +1182,7 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
       fn({ button: 0, clientX: 260, clientY: 220 });
     }
     await new Promise((r) => setTimeout(r, 15));
-    assert.equal(viewerRoot.classList.contains("af-image-box-mode"), false);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), false);
     assert.equal(drafts.length, 1);
     assert.equal((drafts[0]!.selector.geometry as { kind: string }).kind, "rect");
 
@@ -1390,9 +1390,9 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
       fn({ stopPropagation: () => {} });
     }
     const viewerRoot = miniContainer.querySelector(".af-pdf-viewer")!;
-    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), true);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), true);
 
-    // Drag box -> resets .af-pdf-box-mode immediately and emits spatial_region rect
+    // Drag box -> resets .af-region-mode immediately and emits spatial_region rect
     for (const fn of page1.listeners.get("mousedown") ?? []) {
       fn({
         button: 0,
@@ -1407,7 +1407,7 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
       fn({ button: 0, clientX: 280, clientY: 240 });
     }
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), false);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), false);
     assert.equal(drafts.length, 1);
     assert.equal(drafts[0]!.selector.kind, "spatial_region");
     assert.equal((drafts[0]!.selector.geometry as { kind: string }).kind, "rect");
@@ -1432,11 +1432,11 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     for (const fn of pointMenuItems[0]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
-    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), true);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), true);
     for (const fn of windowListeners.get("keydown") ?? []) {
       fn({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} });
     }
-    assert.equal(viewerRoot.classList.contains("af-pdf-box-mode"), false);
+    assert.equal(viewerRoot.classList.contains("af-region-mode"), false);
 
     instance.destroy();
   } finally {

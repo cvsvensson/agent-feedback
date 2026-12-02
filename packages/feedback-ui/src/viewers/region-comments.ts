@@ -10,10 +10,15 @@ import {
   computeContextCropPixelRegion,
   computeCropPixelRegion,
   type CropPixelRegion,
+  isSignificantDrag,
+  pointFromClientCoords,
+  rectFromDragPoints,
 } from "../core/spatial.js";
 import { clearChildren, focusNoScroll } from "../ui/dom.js";
 import {
   attachCardDragBehavior,
+  copyTextToClipboard,
+  openContextMenu,
   type PopoverAnchorCoords,
   type PopoverDragOffset,
   positionFloatingPopover,
@@ -25,24 +30,39 @@ import {
 
 const CORNER: PopoverAnchorCoords = { left: 24, top: 44, width: 0, height: 0 };
 
+export const MARKER_SELECTOR =
+  ".af-spatial-box, .af-spatial-box-hit, .af-spatial-tag, .af-spatial-pin-group";
+
 export interface RegionCommentsHost {
+  root: HTMLElement;
   popoverHost: HTMLElement;
   props(): ViewerProps;
   /** Screen box of a saved comment's anchor; `null` puts its card in the corner. */
   threadAnchor(detail: FeedbackDetail): PopoverAnchorCoords | null;
   anchorLabel?(detail: FeedbackDetail): string | undefined;
   redrawMarkers(): void;
+  /** Client rect of the surface that regions on `page` are drawn on; an unpaged document uses `null`. */
+  surfaceBounds(page: number | null): DOMRect | null;
+  regionDrawn(page: number | null, geometry: Geometry2D): void;
 }
 
 export type RegionComments = ReturnType<typeof createRegionComments>;
 
 /**
- * The floating composer and thread card of a viewer whose comments sit on regions of a
- * document: draft and reply text, card placement next to the anchor, and card dragging,
- * whose offset is kept per comment while the document scrolls, zooms or updates.
+ * Region commenting shared by the PDF and image viewers: the right-click menu, region drags
+ * (armed from the menu, or with Shift), and the floating composer and thread card, whose
+ * dragged offset is kept per comment while the document scrolls, zooms or updates.
  */
 export function createRegionComments(host: RegionCommentsHost) {
-  const { popoverHost } = host;
+  const { root, popoverHost } = host;
+  let armed = false;
+  let drawing: {
+    page: number | null;
+    clientX: number;
+    clientY: number;
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+  } | null = null;
   let draft: DraftAnchorInput | null = null;
   let draftAnchor: (() => PopoverAnchorCoords) | null = null;
   let clickAnchor: PopoverAnchorCoords | null = null;
@@ -166,6 +186,12 @@ export function createRegionComments(host: RegionCommentsHost) {
     render();
   }
 
+  function startWholeFileDraft(): void {
+    const props = host.props();
+    if (props.readonly) return;
+    openDraft({ target: props.target, selector: { kind: "whole_artifact" } }, null, CORNER);
+  }
+
   function clearDraft(): void {
     draft = null;
     draftAnchor = null;
@@ -176,9 +202,115 @@ export function createRegionComments(host: RegionCommentsHost) {
     render();
   }
 
+  function arm(): void {
+    if (host.props().readonly) return;
+    try {
+      window.getSelection()?.removeAllRanges?.();
+    } catch {
+      // Ignore selection clear failures
+    }
+    armed = true;
+    root.classList.add("af-region-mode");
+  }
+
+  function disarm(): void {
+    if (!armed) return;
+    armed = false;
+    root.classList.remove("af-region-mode");
+  }
+
+  const onWindowMouseMove = (e: MouseEvent) => {
+    if (!drawing) return;
+    const bounds = host.surfaceBounds(drawing.page);
+    if (!bounds) return;
+    drawing.current = pointFromClientCoords(e.clientX, e.clientY, bounds);
+    host.redrawMarkers();
+  };
+
+  const onWindowMouseUp = (e: MouseEvent) => {
+    const d = drawing;
+    if (!d) return;
+    drawing = null;
+    disarm();
+    const bounds = host.surfaceBounds(d.page);
+    if (bounds && isSignificantDrag(d.clientX, d.clientY, e.clientX, e.clientY, 6)) {
+      const end = pointFromClientCoords(e.clientX, e.clientY, bounds);
+      const r = rectFromDragPoints(d.start.x, d.start.y, end.x, end.y);
+      host.regionDrawn(d.page, { kind: "rect", ...r });
+    } else {
+      host.redrawMarkers();
+    }
+  };
+
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && armed) {
+      e.preventDefault();
+      e.stopPropagation();
+      disarm();
+    }
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("mousemove", onWindowMouseMove);
+    window.addEventListener("mouseup", onWindowMouseUp);
+    window.addEventListener("keydown", onWindowKeyDown);
+  }
+  root.addEventListener("af-clear-inline-draft", clearDraft);
+
   return {
     get draft() {
       return draft;
+    },
+    /** True while a region drag is armed or in progress. */
+    get regionMode() {
+      return armed || drawing !== null;
+    },
+    get armed() {
+      return armed;
+    },
+    /** Starts drawing a region on `page` if the press asks for one (armed, or Shift held). */
+    beginRegion(e: MouseEvent, page: number | null): boolean {
+      if (e.button !== 0 || host.props().readonly || !(armed || e.shiftKey)) return false;
+      const bounds = host.surfaceBounds(page);
+      if (!bounds) return false;
+      e.preventDefault();
+      const start = pointFromClientCoords(e.clientX, e.clientY, bounds);
+      drawing = { page, clientX: e.clientX, clientY: e.clientY, start, current: start };
+      host.redrawMarkers();
+      return true;
+    },
+    /** The region being drawn on `page`, if any. */
+    marquee(page: number | null) {
+      if (!drawing || drawing.page !== page) return null;
+      const { start, current } = drawing;
+      return rectFromDragPoints(start.x, start.y, current.x, current.y);
+    },
+    /**
+     * Opens the right-click menu; `addComment` comments where it was opened, and selected
+     * `copyText` adds `Copy`.
+     */
+    contextMenu(
+      e: MouseEvent,
+      addComment: (click: PopoverAnchorCoords) => void,
+      copyText = ""
+    ): void {
+      if (host.props().readonly) return;
+      if ((e.target as HTMLElement | null)?.closest?.(".af-popover-card")) return;
+      e.preventDefault();
+      if (armed) {
+        disarm();
+        return;
+      }
+      const click = { left: e.clientX, top: e.clientY, width: 0, height: 0 };
+      const region = { label: "Add Feedback Comment on Region...", onSelect: arm };
+      const comment = { label: "Add Feedback Comment", onSelect: () => addComment(click) };
+      const whole = { label: "Add Feedback Comment on Whole File", onSelect: startWholeFileDraft };
+      const copy = { label: "Copy", onSelect: () => void copyTextToClipboard(copyText) };
+      openContextMenu(
+        e.clientX,
+        e.clientY,
+        copyText ? [copy, comment, region, whole] : [region, comment, whole]
+      );
     },
     render,
     reposition,
@@ -189,11 +321,7 @@ export function createRegionComments(host: RegionCommentsHost) {
       clickAnchor = null;
       reposition();
     },
-    startWholeFileDraft(): void {
-      const props = host.props();
-      if (props.readonly) return;
-      openDraft({ target: props.target, selector: { kind: "whole_artifact" } }, null, CORNER);
-    },
+    startWholeFileDraft,
     select(id: ThreadId): void {
       draft = null;
       host.props().callbacks.onSelectThread(id);
@@ -224,9 +352,16 @@ export function createRegionComments(host: RegionCommentsHost) {
       clickAnchor = null;
       draftBody = "";
       dragOffsets.clear();
+      disarm();
     },
     destroy(): void {
       detachCardDrag?.();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mousemove", onWindowMouseMove);
+        window.removeEventListener("mouseup", onWindowMouseUp);
+        window.removeEventListener("keydown", onWindowKeyDown);
+      }
+      root.removeEventListener("af-clear-inline-draft", clearDraft);
     },
   };
 }

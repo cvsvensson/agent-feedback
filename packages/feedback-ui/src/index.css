@@ -1368,8 +1368,8 @@ body,
   cursor: grab;
 }
 
-.af-image-box-mode .af-image-stage,
-.af-image-box-mode .af-image-stage.af-image-can-pan {
+.af-region-mode .af-image-stage,
+.af-region-mode .af-image-stage.af-image-can-pan {
   cursor: crosshair;
 }
 
@@ -1561,18 +1561,12 @@ body,
 }
 
 /* During one-shot region drag, never intercept mouse events on existing boxes/tags */
-.af-pdf-box-mode .af-spatial-overlay,
-.af-pdf-box-mode .af-spatial-tags-layer,
-.af-pdf-box-mode .af-spatial-box,
-.af-pdf-box-mode .af-spatial-box-hit,
-.af-pdf-box-mode .af-spatial-tag,
-.af-pdf-box-mode .af-spatial-pin-group,
-.af-image-box-mode .af-spatial-overlay,
-.af-image-box-mode .af-spatial-tags-layer,
-.af-image-box-mode .af-spatial-box,
-.af-image-box-mode .af-spatial-box-hit,
-.af-image-box-mode .af-spatial-tag,
-.af-image-box-mode .af-spatial-pin-group {
+.af-region-mode .af-spatial-overlay,
+.af-region-mode .af-spatial-tags-layer,
+.af-region-mode .af-spatial-box,
+.af-region-mode .af-spatial-box-hit,
+.af-region-mode .af-spatial-tag,
+.af-region-mode .af-spatial-pin-group {
   pointer-events: none;
 }
 
@@ -1657,11 +1651,11 @@ body,
   display: contents;
 }
 
-.af-pdf-box-mode .af-pdf-text-layer {
+.af-region-mode .af-pdf-text-layer {
   pointer-events: none;
 }
 
-.af-pdf-box-mode .af-pdf-page {
+.af-region-mode .af-pdf-page {
   cursor: crosshair;
 }
 
