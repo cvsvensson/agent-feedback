@@ -74,10 +74,7 @@ export interface ViewerFactory {
   mount(container: HTMLElement, props: ViewerProps): ViewerInstance;
 }
 
-/**
- * Plugin metadata + lazy loader for an artifact viewer (`CodeViewer`, `DiffViewer`,
- * `MarkdownViewer`, `PdfViewer`, `ImageSvgViewer`, or future custom formats).
- */
+/** Plugin metadata + lazy loader for an artifact viewer (PDF, image/SVG, Markdown). */
 export interface ViewerDescriptor {
   readonly id: string;
   /** Lower numeric priority wins when multiple descriptors support a target. */

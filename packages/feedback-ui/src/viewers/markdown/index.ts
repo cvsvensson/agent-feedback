@@ -27,7 +27,7 @@ import { createIcon } from "../../icons.js";
 import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { markerSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
-import { codeViewerFactory } from "../code/index.js";
+import { markdownRawViewerFactory } from "./raw.js";
 import {
   getEffectiveSelector,
   renderCommentComposer,
@@ -825,7 +825,7 @@ export const markdownViewerFactory: ViewerFactory = {
       if (viewMode === "raw") {
         clearChildren(stage);
         stage.className = "af-md-stage af-md-raw-host";
-        rawInstance = codeViewerFactory.mount(stage, props);
+        rawInstance = markdownRawViewerFactory.mount(stage, props);
       } else {
         if (rawInstance) {
           rawInstance.destroy();

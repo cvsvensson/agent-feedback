@@ -16,7 +16,7 @@ import {
   lineInSpan,
   lineRangeFromDrag,
 } from "../../core/selection.js";
-import { inferCodeLang, tokenizeCodeLines } from "../../core/tokenizer.js";
+import { tokenizeCodeLines } from "../../core/tokenizer.js";
 import { clearChildren, el, focusNoScroll } from "../../ui/dom.js";
 import { statusSlug } from "../../ui/format.js";
 import { copyTextToClipboard, openContextMenu } from "../../ui/popover.js";
@@ -145,7 +145,8 @@ function extractSelectionLineSpanFromTable(
   };
 }
 
-export const codeViewerFactory: ViewerFactory = {
+/** The Raw mode of the Markdown viewer: the source with line numbers, commented by line. */
+export const markdownRawViewerFactory: ViewerFactory = {
   mount(container: HTMLElement, initialProps: ViewerProps): ViewerInstance {
     let props = initialProps;
     let renderedSha = "";
@@ -226,9 +227,8 @@ export const codeViewerFactory: ViewerFactory = {
 
     function renderCodeRows(): void {
       const info = getTextContentValue(props);
-      const lang = inferCodeLang(info.path);
       lines = splitLinesPreservingCount(info.text);
-      const tokenized = tokenizeCodeLines(lines, lang);
+      const tokenized = tokenizeCodeLines(lines, "markdown");
 
       clearChildren(tbody);
       lineRows.clear();

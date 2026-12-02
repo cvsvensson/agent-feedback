@@ -59,6 +59,7 @@ export function mountApp(
   const registry = options.registry ?? createDefaultViewerRegistry();
   const store = new DocumentViewerStore(transport, {
     workspaceName: options.serverInfo?.workspace_name,
+    canShow: (target) => registry.resolve(target) !== undefined,
   });
 
   // Single merged 32px solid top strip (never stacked to 64px)
@@ -67,18 +68,7 @@ export function mountApp(
     "aria-label": "Select workspace file",
     onChange: (e: Event) => {
       const val = (e.target as HTMLSelectElement).value;
-      if (!val) return;
-      if (val.startsWith("diff:")) {
-        const diffPath = val.slice("diff:".length);
-        const diffEntry = store
-          .getSnapshot()
-          .diffs.find((d) => d.new_path === diffPath);
-        if (diffEntry) {
-          void store.openDiffEntry(diffEntry);
-        }
-      } else {
-        void store.openPath(val);
-      }
+      if (val) void store.openPath(val);
     },
   }) as HTMLSelectElement;
 
@@ -255,13 +245,9 @@ export function mountApp(
     getThreadReviewPosition(threadId) {
       return store.getReviewPosition(threadId);
     },
-    onNavigateSourceHint(hint) {
-      if (transport.openSourceHint) {
-        transport.openSourceHint(hint);
-      } else {
-        void store.openPath(hint.path, { line: hint.lines.start_line });
-      }
-    },
+    onNavigateSourceHint: transport.openSourceHint
+      ? (hint) => transport.openSourceHint!(hint)
+      : undefined,
     resolveBlobUrl(sha256) {
       return transport.blobUrl(sha256);
     },
@@ -289,16 +275,12 @@ export function mountApp(
 
   function renderTopStrip(state: DocumentViewerState): void {
     const showFilePicker =
-      !state.hasExplicitInitialTarget &&
-      (state.files.length > 0 || state.diffs.length > 0);
+      !state.hasExplicitInitialTarget && state.files.length > 0;
 
     if (showFilePicker) {
       filePickerSelect.classList.remove("hidden");
       clearChildren(filePickerSelect);
-      const activeKey =
-        state.target?.kind === "git_diff_entry"
-          ? `diff:${state.target.new_path}`
-          : getTargetPath(state.target) ?? "";
+      const activeKey = getTargetPath(state.target) ?? "";
 
       for (const file of state.files) {
         const badge = file.open_count > 0 ? ` (${file.open_count})` : "";
@@ -312,23 +294,6 @@ export function mountApp(
             `${file.path}${badge}`
           )
         );
-      }
-      if (state.diffs.length > 0) {
-        const group = el("optgroup", { label: "Git Diffs" });
-        for (const diff of state.diffs) {
-          const val = `diff:${diff.new_path}`;
-          group.appendChild(
-            el(
-              "option",
-              {
-                value: val,
-                selected: activeKey === val,
-              },
-              `${diff.new_path} (+${diff.additions}/-${diff.deletions})`
-            )
-          );
-        }
-        filePickerSelect.appendChild(group);
       }
       filePickerSelect.value = activeKey;
     } else {
@@ -395,16 +360,6 @@ export function mountApp(
       return;
     }
 
-    if (!state.content) {
-      if (!mountedInstance) {
-        clearChildren(viewerStage);
-        viewerStage.appendChild(
-          el("div", { className: "af-stage-loading" }, "Loading document...")
-        );
-      }
-      return;
-    }
-
     const descriptor = registry.resolve(state.target);
     if (!descriptor) {
       if (mountedInstance) {
@@ -418,16 +373,24 @@ export function mountApp(
         el(
           "div",
           { className: "af-stage-empty" },
-          createIcon("alertCircle", 26),
-          el("h2", {}, "Unsupported artifact"),
           el(
             "p",
-            { className: "af-mono" },
-            `media_type=${state.target.media_type} · kind=${state.target.kind}`
+            {},
+            "AgentFeedback shows PDFs, images and Markdown here; comment on this file in your editor."
           )
         )
       );
       renderTopStrip(state);
+      return;
+    }
+
+    if (!state.content) {
+      if (!mountedInstance) {
+        clearChildren(viewerStage);
+        viewerStage.appendChild(
+          el("div", { className: "af-stage-loading" }, "Loading document...")
+        );
+      }
       return;
     }
 

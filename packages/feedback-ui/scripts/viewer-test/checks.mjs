@@ -107,7 +107,7 @@ const READY = {
     return img && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().width > 0;
   },
   md: () => document.querySelector(".af-md-preview .af-md-block"),
-  py: () => document.querySelector(".af-code-row"),
+  py: () => document.querySelector(".af-stage-empty"),
 };
 
 let navigations = 0;
@@ -609,6 +609,12 @@ export const checks = [
     })
   ),
 
+  doc("sample.py", "the document area says to comment on the file in an editor", "DESIGN §2 Topology", async (ctx) => {
+    await open(ctx, "sample.py");
+    const text = await ctx.page.eval(() => document.querySelector(".af-viewer-stage").textContent.trim());
+    same(text, "AgentFeedback shows PDFs, images and Markdown here; comment on this file in your editor.", "notice");
+  }),
+
   // ------------------------------------------------------------------ sample.pdf
   doc("sample.pdf", 'the text highlight sits on "1 Introduction"', "checklist: sample.pdf", async (ctx) => {
     await open(ctx, "sample.pdf");
@@ -650,6 +656,23 @@ export const checks = [
     expect(copied.startsWith("Address this feedback comment in workspace"), `copied "${copied.slice(0, 80)}"`);
     expect(copied.includes("Call this section 'Motivation'."), "the prompt lacks the comment");
     expect(!copied.includes("Replace this placeholder"), "the prompt includes another comment");
+    await closeCard(ctx);
+  }),
+  doc("sample.pdf", "a card names its source line as a plain label, not a link", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await clickAt(ctx, ".af-pdf-text-highlight");
+    await cardText(ctx);
+    const chips = await ctx.page.eval(() =>
+      [...__t.card().querySelectorAll(".af-source-hint-chip")].map((c) => ({
+        tag: c.tagName,
+        text: c.textContent,
+        cursor: getComputedStyle(c).cursor,
+      }))
+    );
+    expect(chips.length > 0, "the card shows no source line");
+    for (const c of chips) {
+      expect(c.text.startsWith("sample.tex:"), `chip "${c.text}"`);
+      expect(c.tag !== "BUTTON" && c.cursor !== "pointer", `chip "${c.text}" is clickable`);
+    }
     await closeCard(ctx);
   }),
   doc("sample.pdf", "the 2 open button and the card stepper go through the comments in creation order", "DESIGN §6.2 Single Top Strip, Thread Cards", async (ctx) => {

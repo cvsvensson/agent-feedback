@@ -5,10 +5,9 @@ import path from "node:path";
 import type { FeedbackDetail, SourceHint } from "@agent-feedback/protocol";
 import { extractTextQuote } from "../core/selection.js";
 import type { ViewerCallbacks } from "@agent-feedback/protocol";
-import { codeViewerFactory } from "./code/index.js";
-import { diffViewerFactory } from "./diff/index.js";
 import { clampImagePanToViewport, imageViewerFactory } from "./image/index.js";
 import { markdownViewerFactory } from "./markdown/index.js";
+import { markdownRawViewerFactory } from "./markdown/raw.js";
 import {
   computePdfFitScale,
   computePdfHighlightScrollTop,
@@ -391,11 +390,11 @@ function installMiniDom(): {
   };
 }
 
-test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", async () => {
+test("Markdown Raw view preserves scroll and renders the Save / Save & Copy composer", async () => {
   const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
   try {
-    const sampleRs = fs.readFileSync(
-      path.resolve("../../fixtures/artifacts/sample.rs"),
+    const sampleMd = fs.readFileSync(
+      path.resolve("../../fixtures/artifacts/sample.md"),
       "utf8"
     );
     const container = new MiniElement("div") as unknown as HTMLElement;
@@ -404,8 +403,8 @@ test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", 
 
     const target = {
       kind: "workspace_file" as const,
-      path: "fixtures/artifacts/sample.rs",
-      media_type: "text" as const,
+      path: "fixtures/artifacts/sample.md",
+      media_type: "markdown" as const,
     };
     const codeCallbacks: ViewerCallbacks = {
       onSelectThread: () => {},
@@ -416,15 +415,15 @@ test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", 
       },
       resolveBlobUrl: (s) => `/api/blobs/${s}`,
     };
-    const instance = codeViewerFactory.mount(container, {
+    const instance = markdownRawViewerFactory.mount(container, {
       target,
       content: {
         kind: "text",
-        path: "fixtures/artifacts/sample.rs",
-        media_type: "text",
+        path: "fixtures/artifacts/sample.md",
+        media_type: "markdown",
         sha256: "a".repeat(64),
-        size_bytes: sampleRs.length,
-        content: sampleRs,
+        size_bytes: sampleMd.length,
+        content: sampleMd,
       },
       threads: [],
       selectedThreadId: null,
@@ -432,7 +431,7 @@ test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", 
     });
 
     const miniContainer = container as unknown as MiniElement;
-    assert.equal(miniContainer.querySelectorAll(".af-code-row").length, 52);
+    assert.equal(miniContainer.querySelectorAll(".af-code-row").length, 36);
 
     const scrollHost = miniContainer.querySelector(".af-code-scroll")!;
     scrollHost.scrollTop = 240;
@@ -526,11 +525,11 @@ test("CodeViewer preserves scroll and renders the Save / Save & Copy composer", 
       target,
       content: {
         kind: "text",
-        path: "fixtures/artifacts/sample.rs",
-        media_type: "text",
+        path: "fixtures/artifacts/sample.md",
+        media_type: "markdown",
         sha256: "a".repeat(64),
-        size_bytes: sampleRs.length,
-        content: sampleRs,
+        size_bytes: sampleMd.length,
+        content: sampleMd,
       },
       threads: [],
       selectedThreadId: null,
@@ -822,128 +821,6 @@ test("MarkdownViewer prevents XSS, renders flat hairlines, hides Reply on resolv
     });
     assert.ok(miniContainer.querySelectorAll(".af-code-row").length > 30);
     assert.equal(miniContainer.querySelectorAll(".af-top-strip").length, 1);
-    instance.destroy();
-  } finally {
-    restore();
-  }
-});
-
-test("DiffViewer renders unified & split diff hunks, uses right-click menu, and emits valid DiffRange drafts", async () => {
-  const { body, win, copiedTexts, windowListeners, restore } = installMiniDom();
-  try {
-    const container = new MiniElement("div") as unknown as HTMLElement;
-    const drafts: Array<{ selector: Record<string, unknown> }> = [];
-    const target = {
-      kind: "git_diff_entry" as const,
-      new_path: "src/lib.rs",
-      old_path: null,
-      change_kind: "modified" as const,
-      basis: { kind: "working_tree_vs_index" as const },
-      media_type: "text" as const,
-    };
-
-    const instance = diffViewerFactory.mount(container, {
-      target,
-      content: {
-        kind: "diff",
-        new_path: "src/lib.rs",
-        change_kind: "modified",
-        basis: { kind: "working_tree_vs_index" },
-        media_type: "text",
-        is_binary: false,
-        hunks: [
-          {
-            header: "@@ -10,3 +10,3 @@ fn clamp()",
-            old_start: 10,
-            old_count: 3,
-            new_start: 10,
-            new_count: 3,
-            lines: [
-              { kind: "context", old_line: 10, new_line: 10, content: "let x = 1;" },
-              { kind: "deleted", old_line: 11, new_line: null, content: "let y = old();" },
-              { kind: "added", old_line: null, new_line: 11, content: "let y = new();" },
-            ],
-          },
-        ],
-      },
-      threads: [],
-      selectedThreadId: null,
-      callbacks: {
-        onSelectThread: () => {},
-        onStartDraftAnchor: (d) =>
-          drafts.push(d as unknown as { selector: Record<string, unknown> }),
-        resolveBlobUrl: (s) => `/api/blobs/${s}`,
-      },
-    });
-
-    const miniContainer = container as unknown as MiniElement;
-    const rows = miniContainer.querySelectorAll(".af-diff-row");
-    assert.equal(rows.length, 3);
-
-    // Click gutter on added row (index 2) -> creates DiffRange { side: "new", new_lines: {11..11} }
-    const addedRow = rows[2]!;
-    const gutter = addedRow.querySelector(".af-diff-gutter")!;
-    for (const fn of gutter.listeners.get("mousedown") ?? []) {
-      fn({ button: 0, shiftKey: false, preventDefault: () => {} });
-    }
-    for (const fn of windowListeners.get("mouseup") ?? []) {
-      fn({ button: 0 });
-    }
-    assert.equal(drafts.length, 1);
-    assert.equal(drafts[0]!.selector.kind, "diff_range");
-    assert.equal(drafts[0]!.selector.side, "new");
-    assert.deepEqual(drafts[0]!.selector.new_lines, { start_line: 11, end_line: 11 });
-
-    // Right-click row without selection -> "Add Feedback Comment" + "Add Feedback Comment on Whole File"
-    for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
-      fn({ clientX: 60, clientY: 80, preventDefault: () => {} });
-    }
-    const diffMenu = body.querySelectorAll(".af-context-menu-item");
-    assert.deepEqual(
-      diffMenu.map((m) => m.textContent),
-      ["Add Feedback Comment", "Add Feedback Comment on Whole File"]
-    );
-    for (const fn of diffMenu[0]!.listeners.get("click") ?? []) {
-      fn({ stopPropagation: () => {} });
-    }
-    assert.equal(drafts.length, 2);
-
-    // Right-click row WITH selection -> "Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"
-    const codeCell = addedRow.querySelector(".af-code-cell")!;
-    win.getSelection = () => ({
-      isCollapsed: false,
-      rangeCount: 1,
-      toString: () => "let y = new();",
-      getRangeAt: () => ({
-        commonAncestorContainer: codeCell,
-        startContainer: codeCell,
-        endContainer: codeCell,
-      }),
-    });
-    for (const fn of addedRow.listeners.get("contextmenu") ?? []) {
-      fn({ clientX: 65, clientY: 85, preventDefault: () => {} });
-    }
-    const diffSelMenu = body.querySelectorAll(".af-context-menu-item");
-    assert.deepEqual(
-      diffSelMenu.map((m) => m.textContent),
-      ["Copy", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
-    );
-    for (const fn of diffSelMenu[0]!.listeners.get("click") ?? []) {
-      fn({ stopPropagation: () => {} });
-    }
-    await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(copiedTexts, ["let y = new();"]);
-    win.getSelection = () => null;
-
-    // Switch to Split view
-    const splitBtn = miniContainer
-      .querySelectorAll(".af-seg-btn")
-      .find((b) => b.textContent === "Split")!;
-    for (const fn of splitBtn.listeners.get("click") ?? []) {
-      fn({});
-    }
-    assert.equal(miniContainer.querySelectorAll(".af-diff-split-row").length, 2);
-
     instance.destroy();
   } finally {
     restore();

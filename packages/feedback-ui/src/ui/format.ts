@@ -57,6 +57,7 @@ function formatExactTimestamp(iso: string): string {
   return new Date(ts).toLocaleString();
 }
 
+/** A source hint as a chip; it is a plain label when the host cannot open source files. */
 export function renderSourceHintChip(
   hint: SourceHint,
   onNavigate?: (hint: SourceHint) => void
@@ -65,21 +66,32 @@ export function renderSourceHintChip(
     hint.lines.end_line > hint.lines.start_line
       ? `${hint.lines.start_line}-${hint.lines.end_line}`
       : `${hint.lines.start_line}`;
-  const label = `\u2197 ${hint.path}:${lineText}`;
+  const location = `${hint.path}:${lineText}`;
+  const detail = hint.note
+    ? `${hint.resolver} (${hint.confidence}): ${hint.note}`
+    : null;
+  if (!onNavigate) {
+    return el(
+      "span",
+      {
+        className: "af-source-hint-chip af-mono",
+        title: detail ?? `Source: ${location} (${hint.resolver})`,
+      },
+      location
+    );
+  }
   return el(
     "button",
     {
       type: "button",
       className: "af-source-hint-chip af-mono",
-      title: hint.note
-        ? `${hint.resolver} (${hint.confidence}): ${hint.note}`
-        : `Jump to ${hint.path}:${lineText} (${hint.resolver})`,
+      title: detail ?? `Jump to ${location} (${hint.resolver})`,
       onClick: (e: Event) => {
         e.stopPropagation();
-        onNavigate?.(hint);
+        onNavigate(hint);
       },
     },
-    label
+    `↗ ${location}`
   );
 }
 

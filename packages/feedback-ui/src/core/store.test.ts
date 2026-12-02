@@ -278,6 +278,26 @@ test("MockMemoryTransport enforces etag CAS on reply/resolve and standalone boot
   store.dispose();
 });
 
+test("standalone boot lists and opens only files the viewer can show", async () => {
+  const transport = new MockMemoryTransport({
+    files: [
+      { path: "a.rs", content: "fn main() {}\n", mediaType: "text" },
+      { path: "b.md", content: "# B\n", mediaType: "markdown" },
+    ],
+  });
+  const store = new DocumentViewerStore(transport, {
+    canShow: (target) => target.media_type === "markdown",
+  });
+  await store.boot();
+  assert.deepEqual(store.getSnapshot().files.map((f) => f.path), ["b.md"]);
+  assert.equal(getTargetPath(store.getSnapshot().target), "b.md");
+
+  await store.openPath("a.rs");
+  assert.equal(getTargetPath(store.getSnapshot().target), "a.rs");
+  assert.equal(store.getSnapshot().error, null);
+  store.dispose();
+});
+
 async function bootWithAgentResolved(count: number) {
   const transport = new MockMemoryTransport({
     initialTarget: "a.rs",

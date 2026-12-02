@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDefaultViewerRegistry } from "./registry.js";
 
-test("ViewerRegistry routes all 5 target/media kinds in priority order and lazy-loads factories", async () => {
+test("ViewerRegistry routes PDFs, images and Markdown to their viewers and has none for source files or diffs", async () => {
   const registry = createDefaultViewerRegistry();
 
   // 1. PDF -> PdfViewer (priority 10)
@@ -41,7 +41,7 @@ test("ViewerRegistry routes all 5 target/media kinds in priority order and lazy-
   });
   assert.equal(svgDescriptor?.id, "image");
 
-  // 3. Markdown -> MarkdownViewer (priority 10) ahead of CodeViewer (priority 20)
+  // 3. Markdown -> MarkdownViewer
   const mdDescriptor = registry.resolve({
     kind: "workspace_file",
     path: "fixtures/artifacts/sample.md",
@@ -50,35 +50,31 @@ test("ViewerRegistry routes all 5 target/media kinds in priority order and lazy-
   assert.ok(mdDescriptor);
   assert.equal(mdDescriptor.id, "markdown");
 
-  // 4. Git Diff -> DiffViewer (priority 10), even if media_type is markdown or pdf
-  const diffDescriptor = registry.resolve({
-    kind: "git_diff_entry",
-    new_path: "fixtures/artifacts/sample.md",
-    change_kind: "modified",
-    basis: { kind: "working_tree_vs_index" },
-    media_type: "markdown",
-  });
-  assert.ok(diffDescriptor);
-  assert.equal(diffDescriptor.id, "diff");
-  assert.equal(diffDescriptor.priority, 10);
+  // Source files and Git diffs have no viewer
+  assert.equal(
+    registry.resolve({
+      kind: "git_diff_entry",
+      new_path: "fixtures/artifacts/sample.md",
+      change_kind: "modified",
+      basis: { kind: "working_tree_vs_index" },
+      media_type: "markdown",
+    }),
+    undefined
+  );
+  assert.equal(
+    registry.resolve({
+      kind: "workspace_file",
+      path: "fixtures/artifacts/sample.rs",
+      media_type: "text",
+    }),
+    undefined
+  );
 
-  // 5. Text/Code -> CodeViewer (priority 20)
-  const rsDescriptor = registry.resolve({
-    kind: "workspace_file",
-    path: "fixtures/artifacts/sample.rs",
-    media_type: "text",
-  });
-  assert.ok(rsDescriptor);
-  assert.equal(rsDescriptor.id, "code");
-  assert.equal(rsDescriptor.priority, 20);
-
-  // All 5 lazy factories load cleanly
+  // The lazy factories load cleanly
   for (const desc of [
     pdfDescriptor,
     pngDescriptor,
     mdDescriptor,
-    diffDescriptor,
-    rsDescriptor,
   ]) {
     const factory = await desc.load();
     assert.equal(typeof factory.mount, "function");

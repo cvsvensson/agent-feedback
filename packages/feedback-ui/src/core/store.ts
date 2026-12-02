@@ -193,6 +193,7 @@ function isHiddenWhenResolvedOff(detail: FeedbackDetail): boolean {
 
 export class DocumentViewerStore {
   private readonly transport: FeedbackTransport;
+  private readonly canShow: (target: ArtifactTarget) => boolean;
   private readonly listeners = new Set<(state: DocumentViewerState) => void>();
   private readonly effectListeners = new Set<
     (effect: DocumentUiEffect) => void
@@ -208,9 +209,12 @@ export class DocumentViewerStore {
     options?: {
       workspaceName?: string;
       showResolved?: boolean;
+      /** Whether the viewer can show a target; others are neither listed nor read. */
+      canShow?: (target: ArtifactTarget) => boolean;
     }
   ) {
     this.transport = transport;
+    this.canShow = options?.canShow ?? (() => true);
     this.state = {
       workspaceName: options?.workspaceName ?? "Workspace",
       workspaceRoot: undefined,
@@ -456,12 +460,15 @@ export class DocumentViewerStore {
   }
 
   async refreshWorkspaceCatalog(): Promise<void> {
-    const [files, diffs] = await Promise.all([
+    const [allFiles, diffs] = await Promise.all([
       this.transport.listWorkspaceFiles().catch(() => [] as WorkspaceFileEntry[]),
       this.state.capabilities.supportsGitDiff
         ? this.transport.listGitDiffs().catch(() => [] as GitDiffFileSummary[])
         : Promise.resolve([] as GitDiffFileSummary[]),
     ]);
+    const files = allFiles.filter((f) =>
+      this.canShow({ kind: "workspace_file", path: f.path, media_type: f.media_type })
+    );
     if (!this.disposed) {
       this.setState({ files, diffs });
     }
@@ -581,6 +588,10 @@ export class DocumentViewerStore {
     });
 
     try {
+      if (!this.canShow(target)) {
+        await this.refreshTargetThreads();
+        return;
+      }
       const content = await this.transport.readArtifact(target);
       if (seq !== this.openSeq || this.disposed) return;
 
@@ -1034,16 +1045,18 @@ export class DocumentViewerStore {
           }
           if (targetMatchesAnyPath(this.state.target, event.paths)) {
             const target = this.state.target!;
-            const content = await this.transport.readArtifact(target);
-            const enrichedTarget: ArtifactTarget =
-              target.kind === "workspace_file" &&
-              (content.kind === "text" || content.kind === "binary")
-                ? { ...target, sha256: content.sha256 }
-                : target;
-            this.setState({
-              target: enrichedTarget,
-              content,
-            });
+            if (this.canShow(target)) {
+              const content = await this.transport.readArtifact(target);
+              const enrichedTarget: ArtifactTarget =
+                target.kind === "workspace_file" &&
+                (content.kind === "text" || content.kind === "binary")
+                  ? { ...target, sha256: content.sha256 }
+                  : target;
+              this.setState({
+                target: enrichedTarget,
+                content,
+              });
+            }
             await this.refreshTargetThreads();
           }
           break;
