@@ -10,8 +10,8 @@ use feedback_domain::{
 };
 use lopdf::content::Content;
 use lopdf::{
-    decode_text_string, Dictionary, Document, Encoding, Object, ObjectId, StringFormat,
-    DEFAULT_MAX_DECOMPRESSED_SIZE,
+    decode_text_string, DecompressError, Dictionary, Document, Encoding, Object, ObjectId,
+    StringFormat,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -30,6 +30,12 @@ const MAX_AUTHOR_CHARS: usize = 200;
 /// Bytes read from one annotation text entry. Every annotation can reference the same large
 /// string or stream, so without this bound one PDF could expand to gigabytes of comments.
 const MAX_TEXT_ENTRY_BYTES: usize = 16 * 1024;
+/// Bytes one PDF may decompress for page text (content streams and font CMaps), summed over
+/// all pages. A text page decompresses to tens of kilobytes, so this covers hundreds of
+/// annotated pages; past it, annotations are imported without quotes and nearby text.
+const MAX_PAGE_TEXT_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+/// Memory one page's text index may hold; a real page holds a few kilobytes of text.
+const MAX_PAGE_TEXT_BYTES: usize = 1024 * 1024;
 
 /// Largest PDF whose annotations are imported.
 pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
@@ -327,7 +333,9 @@ fn extract_annotations(
 
     // Pass 2: one thread per root annotation that has any text.
     let pdf_sha256 = Sha256Hex::hash_bytes(bytes);
-    let mut page_texts: HashMap<ObjectId, PageTextIndex> = HashMap::new();
+    // `tops` are in page order, so only the current page's text needs to be kept.
+    let mut page_text: Option<(ObjectId, PageTextIndex)> = None;
+    let mut decompress_budget = MAX_PAGE_TEXT_DECOMPRESSED_BYTES;
     let mut seen_ids: HashSet<ThreadId> = HashSet::new();
     let mut extracted = Vec::new();
 
@@ -412,9 +420,15 @@ fn extract_annotations(
             continue;
         }
 
-        let page_text = page_texts
-            .entry(top.page_id)
-            .or_insert_with(|| build_page_text_index(&doc, top.page_id));
+        if page_text.as_ref().is_some_and(|(id, _)| *id != top.page_id) {
+            page_text = None;
+        }
+        let (_, page_text) = page_text.get_or_insert_with(|| {
+            (
+                top.page_id,
+                build_page_text_index(&doc, top.page_id, &mut decompress_budget),
+            )
+        });
 
         let selector = build_selector(
             top.subtype,
@@ -1062,8 +1076,10 @@ fn transform_origin(m: [f64; 6]) -> (f64, f64) {
     (m[4], m[5])
 }
 
-fn build_page_text_index(doc: &Document, page_id: ObjectId) -> PageTextIndex {
-    let mut runs = extract_raw_text_runs(doc, page_id);
+/// The page's text, decompressing at most `budget` bytes and charging what it decompresses.
+/// Empty when the budget runs out or the page holds more than [`MAX_PAGE_TEXT_BYTES`].
+fn build_page_text_index(doc: &Document, page_id: ObjectId, budget: &mut usize) -> PageTextIndex {
+    let mut runs = extract_raw_text_runs(doc, page_id, budget);
     if runs.is_empty() {
         return PageTextIndex {
             full_text: String::new(),
@@ -1098,28 +1114,54 @@ fn build_page_text_index(doc: &Document, page_id: ObjectId) -> PageTextIndex {
     PageTextIndex { full_text, runs }
 }
 
-fn extract_raw_text_runs(doc: &Document, page_id: ObjectId) -> Vec<PositionedTextRun> {
+/// The font's encoding, charging its `/ToUnicode` CMap to `budget`.
+fn font_encoding<'a>(
+    doc: &'a Document,
+    font: &'a Dictionary,
+    budget: &mut usize,
+) -> Option<Encoding<'a>> {
+    // lopdf does not report how much it decompressed, so the CMap is decoded once to measure it
+    // and lopdf is held to exactly that size.
+    let cmap_len = match font
+        .get_deref(b"ToUnicode", doc)
+        .and_then(Object::as_stream)
+    {
+        Ok(stream) => match stream.get_plain_content_with_limit(*budget) {
+            Ok(cmap) => cmap.len(),
+            Err(lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) => {
+                *budget = 0;
+                return None;
+            }
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    };
+    *budget -= cmap_len;
+    font.get_font_encoding_with_limit(doc, cmap_len).ok()
+}
+
+fn extract_raw_text_runs(
+    doc: &Document,
+    page_id: ObjectId,
+    budget: &mut usize,
+) -> Vec<PositionedTextRun> {
     let Ok(fonts) = doc.get_page_fonts(page_id) else {
         return Vec::new();
     };
     let encodings: BTreeMap<Vec<u8>, Encoding<'_>> = fonts
         .into_iter()
-        .filter_map(|(name, font)| {
-            font.get_font_encoding_with_limit(doc, DEFAULT_MAX_DECOMPRESSED_SIZE)
-                .ok()
-                .map(|enc| (name, enc))
-        })
+        .filter_map(|(name, font)| font_encoding(doc, font, budget).map(|enc| (name, enc)))
         .collect();
 
-    let Ok(content_data) = doc.get_page_content_with_limit(page_id, DEFAULT_MAX_DECOMPRESSED_SIZE)
-    else {
+    // A failed decompression has spent the rest of the budget.
+    let Ok(content_data) = doc.get_page_content_with_limit(page_id, *budget) else {
+        *budget = 0;
         return Vec::new();
     };
-    let Ok(content) = Content::decode(&content_data) else {
-        return Vec::new();
-    };
+    *budget = budget.saturating_sub(content_data.len());
 
     let mut runs = Vec::new();
+    let mut held_bytes = 0usize;
     let mut ctm_stack: Vec<[f64; 6]> = Vec::new();
     let mut ctm = IDENTITY_MATRIX;
     let mut tm = IDENTITY_MATRIX;
@@ -1128,7 +1170,12 @@ fn extract_raw_text_runs(doc: &Document, page_id: ObjectId) -> Vec<PositionedTex
     let mut font_size = 12.0f64;
     let mut current_encoding: Option<&Encoding<'_>> = None;
 
-    for op in &content.operations {
+    // Decoded one operation at a time: a whole decoded stream takes up to hundreds of times its
+    // size in memory.
+    for op in Content::decode_iter(&content_data) {
+        let Ok(op) = op else {
+            return Vec::new();
+        };
         match op.operator.as_str() {
             "q" => {
                 if ctm_stack.len() < MAX_GRAPHICS_STACK_DEPTH {
@@ -1235,6 +1282,11 @@ fn extract_raw_text_runs(doc: &Document, page_id: ObjectId) -> Vec<PositionedTex
                     px + approx_width,
                     py + 0.90 * eff_height,
                 ) {
+                    // The text is held twice: in the run and in the page's `full_text`.
+                    held_bytes += size_of::<PositionedTextRun>() + 2 * trimmed.len();
+                    if held_bytes > MAX_PAGE_TEXT_BYTES {
+                        return Vec::new();
+                    }
                     runs.push(PositionedTextRun {
                         text: trimmed.to_string(),
                         bbox,
@@ -1479,7 +1531,8 @@ fn locate_quote(pdf: &[u8], page: u32, quote: &TextQuote, near_y: f64) -> Option
     let page_dict = doc.get_dictionary(page_id).ok()?;
     let effective_box = resolve_effective_page_box(&doc, page_dict);
     let rotation_deg = resolve_page_rotation(&doc, page_dict);
-    let runs = build_page_text_index(&doc, page_id).runs;
+    let mut budget = MAX_PAGE_TEXT_DECOMPRESSED_BYTES;
+    let runs = build_page_text_index(&doc, page_id, &mut budget).runs;
 
     // Runs are joined by line breaks so hyphenated words rejoin as in the stored quote; each
     // char carries its index in `origin`, its (run, char-in-run) position.
