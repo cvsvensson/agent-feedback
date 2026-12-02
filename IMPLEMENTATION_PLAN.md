@@ -27,7 +27,7 @@ After two discarded UIs, remove what the audit found. The TypeScript packages ar
 - layering violations (see [AGENTS.md](./AGENTS.md));
 - format- or host-specific special-casing in the Rust crates outside the resolver pipeline;
 - logic duplicated across adapters (extension, server, CLI);
-- `feedback-git` (re-anchoring) and `feedback-resolvers` (`MarkdownDomResolver`) each walk Markdown blocks, and number them differently: the resolver counts per heading and kind, while stored `block_ordinal`s count across the document as the viewer does;
+- the Markdown viewer numbers blocks from the top of the file, while the Rust block walk skips YAML front matter, so `block_ordinal`s differ in files that start with front matter (only matters for anchors without `source_lines`);
 - the PDF and image viewers each carry their own region-comment popover, draft state, card drag and PNG crop code; extract one shared module.
 
 Prefer deleting to adding.
