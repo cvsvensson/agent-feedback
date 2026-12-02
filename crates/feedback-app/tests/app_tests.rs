@@ -508,28 +508,6 @@ impl GitProvider for StubGitProvider {
             total_count: 0,
         }])
     }
-
-    fn read_diff(
-        &self,
-        _canonical_workspace_root: &Path,
-        _target: &ArtifactTarget,
-    ) -> Result<ArtifactContent, AppError> {
-        Ok(ArtifactContent::Diff {
-            new_path: SafeRelativePath::new("lib.rs").unwrap(),
-            old_path: Some(SafeRelativePath::new("lib.rs").unwrap()),
-            change_kind: DiffChangeKind::Modified,
-            basis: DiffBasis::WorkingTreeVsIndex,
-            media_type: MediaType::Text,
-            is_binary: false,
-            old_blob_oid: None,
-            new_blob_oid: None,
-            new_sha256: None,
-            hunks: Vec::new(),
-            raw_patch: Some("@@ -1 +1 @@\n-old\n+new\n".to_string()),
-            old_raw_url: None,
-            new_raw_url: None,
-        })
-    }
 }
 
 struct StubSourceResolver;
@@ -588,9 +566,6 @@ fn pluggable_git_provider_and_source_resolver_hooks_wire_cleanly() {
     assert_eq!(diffs.len(), 1);
     assert_eq!(diffs[0].open_count, 1);
     assert_eq!(diffs[0].total_count, 1);
-
-    let read = svc.read_artifact(&diff_target).unwrap();
-    assert!(matches!(read, ArtifactContent::Diff { .. }));
 }
 
 #[test]
@@ -792,19 +767,6 @@ fn default_service_wires_git_reconciler_and_source_resolver_pipeline() {
     let diffs = svc.list_diffs(None).unwrap();
     assert_eq!(diffs.len(), 1);
     assert_eq!(diffs[0].new_path.as_str(), "sample.rs");
-
-    let diff_target = ArtifactTarget::GitDiffEntry {
-        new_path: SafeRelativePath::new("sample.rs").unwrap(),
-        old_path: Some(SafeRelativePath::new("sample.rs").unwrap()),
-        change_kind: DiffChangeKind::Modified,
-        basis: DiffBasis::WorkingTreeVsIndex,
-        media_type: MediaType::Text,
-        old_blob_oid: None,
-        new_blob_oid: None,
-        new_sha256: None,
-    };
-    let diff_content = svc.read_artifact(&diff_target).unwrap();
-    assert!(matches!(diff_content, ArtifactContent::Diff { .. }));
 
     // Create PDF SpatialRegion comment -> auto-resolves Deterministic SyncTeX hint to sample.tex:24.
     let pdf_detail = svc

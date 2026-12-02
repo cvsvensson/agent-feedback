@@ -4,8 +4,8 @@ use std::process::Command;
 
 use chrono::Utc;
 use feedback_domain::{
-    extract_text_quote, AnchorDriftStatus, AnchorSelector, ArtifactAnchor, ArtifactContent,
-    ArtifactTarget, AuthorKind, DiffBasis, DiffChangeKind, DiffLineKind, DiffSide, FeedbackItem,
+    extract_text_quote, AnchorDriftStatus, AnchorSelector, ArtifactAnchor, ArtifactTarget,
+    AuthorKind, DiffBasis, DiffChangeKind, DiffSide, FeedbackItem,
     LineSpan, MarkdownBlockKind, MediaType, NormRect, PdfPageHighlight, SafeRelativePath,
     Sha256Hex, TextQuote, ViewportInfo, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
@@ -104,8 +104,8 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
     assert_eq!(lib_entry.deletions, 1);
     assert!(!lib_entry.is_binary);
 
-    let lib_diff = git
-        .read_diff(
+    let lib_patch = git
+        .read_patch(
             repo.path(),
             &ArtifactTarget::GitDiffEntry {
                 new_path: SafeRelativePath::new("src/lib.rs").unwrap(),
@@ -118,37 +118,8 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
                 new_sha256: None,
             },
         )
-        .expect("read src/lib.rs diff");
-
-    let ArtifactContent::Diff {
-        hunks,
-        raw_patch,
-        new_sha256,
-        ..
-    } = lib_diff
-    else {
-        panic!("expected ArtifactContent::Diff");
-    };
-    assert!(raw_patch.is_some());
-    assert!(new_sha256.is_some());
-    assert_eq!(hunks.len(), 1);
-    let deleted_line = hunks[0]
-        .lines
-        .iter()
-        .find(|l| l.kind == DiffLineKind::Deleted)
-        .expect("deleted line");
-    assert_eq!(deleted_line.old_line, Some(2));
-    assert_eq!(deleted_line.new_line, None);
-    assert_eq!(deleted_line.content, "    1");
-
-    let added_line = hunks[0]
-        .lines
-        .iter()
-        .find(|l| l.kind == DiffLineKind::Added)
-        .expect("added line");
-    assert_eq!(added_line.old_line, None);
-    assert_eq!(added_line.new_line, Some(2));
-    assert_eq!(added_line.content, "    10");
+        .expect("read src/lib.rs patch");
+    assert!(lib_patch.contains("\n-    1\n+    10\n"));
 
     // 2) StagedVsHead
     let staged_diffs = git
@@ -164,8 +135,8 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
     assert_eq!(staged_diffs[0].media_type, MediaType::Markdown);
     assert_eq!(staged_diffs[0].additions, 1);
 
-    let notes_diff = git
-        .read_diff(
+    let notes_patch = git
+        .read_patch(
             repo.path(),
             &ArtifactTarget::GitDiffEntry {
                 new_path: SafeRelativePath::new("notes.md").unwrap(),
@@ -180,18 +151,8 @@ fn cli_git_provider_lists_and_reads_diffs_and_excludes_agent_feedback() {
                 new_sha256: None,
             },
         )
-        .expect("read staged notes.md diff");
-    let ArtifactContent::Diff {
-        hunks: staged_hunks,
-        ..
-    } = notes_diff
-    else {
-        panic!("expected Diff");
-    };
-    assert!(staged_hunks[0]
-        .lines
-        .iter()
-        .any(|l| l.kind == DiffLineKind::Added && l.content == "Staged addition."));
+        .expect("read staged notes.md patch");
+    assert!(notes_patch.contains("\n+Staged addition.\n"));
 
     // 3) CommitRange
     run_git(repo.path(), &["add", "src/lib.rs", "extra.txt"]);
@@ -819,7 +780,7 @@ fn repository_config_cannot_make_git_run_commands() {
     let git = CliGitProvider::new();
     git.list_diffs(repo.path(), Some(&DiffBasis::WorkingTreeVsIndex))
         .unwrap();
-    git.read_diff(
+    git.read_patch(
         repo.path(),
         &ArtifactTarget::GitDiffEntry {
             new_path: SafeRelativePath::new("a.txt").unwrap(),

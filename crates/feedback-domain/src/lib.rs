@@ -29,7 +29,7 @@ pub use primitives::{
 };
 pub use protocol::{
     blob_path, AnchorDriftStatus, AnchorResolution, ArtifactContent, BlobUploadResponse,
-    CreateFeedbackRequest, DeleteFeedbackRequest, DiffHunk, DiffLine, DiffLineKind, FeedbackDetail,
+    CreateFeedbackRequest, DeleteFeedbackRequest, FeedbackDetail,
     FeedbackSummary, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, ListFeedbackQuery,
     ListFeedbackResponse, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, ShowChangeResponse, StatusCounts, ThreadRef, WorkspaceFileEntry,

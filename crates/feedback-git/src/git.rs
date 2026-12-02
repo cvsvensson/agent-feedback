@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use feedback_domain::{
-    is_binary_extension, ArtifactContent, ArtifactTarget, DiffBasis, DiffChangeKind, DiffHunk,
-    DiffLine, DiffLineKind, GitDiffFileSummary, MediaType, SafeRelativePath, Sha256Hex,
+    is_binary_extension, ArtifactTarget, DiffBasis, DiffChangeKind, GitDiffFileSummary, MediaType,
+    SafeRelativePath,
 };
 
 use crate::error::GitError;
@@ -210,23 +210,22 @@ impl CliGitProvider {
         Ok(summaries)
     }
 
-    /// Reads the structured [`ArtifactContent::Diff`] payload for an [`ArtifactTarget::GitDiffEntry`].
-    pub fn read_diff(
+    /// The unified `git diff` patch for an [`ArtifactTarget::GitDiffEntry`]; empty when the
+    /// entry has no change.
+    pub fn read_patch(
         &self,
         workspace_root: &Path,
         target: &ArtifactTarget,
-    ) -> Result<ArtifactContent, GitError> {
+    ) -> Result<String, GitError> {
         let ArtifactTarget::GitDiffEntry {
             new_path,
             old_path,
-            change_kind,
             basis,
-            media_type,
             ..
         } = target
         else {
             return Err(GitError::InvalidTarget(
-                "read_diff requires ArtifactTarget::GitDiffEntry".to_string(),
+                "read_patch requires ArtifactTarget::GitDiffEntry".to_string(),
             ));
         };
 
@@ -239,19 +238,17 @@ impl CliGitProvider {
             )));
         }
 
-        let mut base_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
-        let mut owned_revs: Vec<String> = Vec::new();
+        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
         let allow_untracked = match basis {
             DiffBasis::WorkingTreeVsIndex => true,
             DiffBasis::WorkingTreeVsHead { head_oid } => {
                 validate_git_rev(head_oid)?;
-                owned_revs.push(head_oid.clone());
+                args.push(head_oid.as_str());
                 true
             }
             DiffBasis::StagedVsHead { head_oid } => {
                 validate_git_rev(head_oid)?;
-                base_args.push("--cached");
-                owned_revs.push(head_oid.clone());
+                args.extend(["--cached", head_oid.as_str()]);
                 false
             }
             DiffBasis::CommitRange {
@@ -259,132 +256,33 @@ impl CliGitProvider {
             } => {
                 validate_git_rev(base_oid)?;
                 validate_git_rev(head_oid)?;
-                owned_revs.push(base_oid.clone());
-                owned_revs.push(head_oid.clone());
+                args.extend([base_oid.as_str(), head_oid.as_str()]);
                 false
             }
         };
 
-        // 1) Fetch raw metadata for blob OIDs and actual change kind.
-        let mut raw_args: Vec<&str> = base_args.clone();
-        raw_args.extend(["--raw", "-z"]);
-        for rev in &owned_revs {
-            raw_args.push(rev);
-        }
         let old_spec = old_path
             .as_ref()
             .filter(|old| *old != new_path)
             .map(literal_pathspec);
         let new_spec = literal_pathspec(new_path);
-        raw_args.push("--");
+        args.push("--");
         if let Some(old) = &old_spec {
-            raw_args.push(old);
+            args.push(old);
         }
-        raw_args.push(&new_spec);
+        args.push(&new_spec);
 
-        let raw_out = self.run_git_checked(workspace_root, &raw_args)?;
-        let raw_entries = parse_raw_z(&raw_out.stdout)?;
-        let matched_raw = raw_entries
-            .into_iter()
-            .find(|entry| entry.new_path == *new_path || entry.old_path.as_ref() == Some(new_path));
+        let out = self.run_git_checked(workspace_root, &args)?;
+        let patch = String::from_utf8_lossy(&out.stdout).into_owned();
 
-        // 2) Fetch unified patch output.
-        let mut patch_args: Vec<&str> = base_args;
-        for rev in &owned_revs {
-            patch_args.push(rev);
-        }
-        patch_args.push("--");
-        if let Some(old) = &old_spec {
-            patch_args.push(old);
-        }
-        patch_args.push(&new_spec);
-
-        let patch_out = self.run_git_checked(workspace_root, &patch_args)?;
-        let mut patch_str = String::from_utf8_lossy(&patch_out.stdout).into_owned();
-
-        // Handle untracked working-tree additions via `git diff --no-index`.
-        if patch_str.is_empty() && matched_raw.is_none() && allow_untracked {
+        if patch.is_empty() && allow_untracked {
             if let Ok(abs_path) = resolve_jailed_path(workspace_root, new_path) {
                 if abs_path.is_file() && self.is_untracked_file(workspace_root, new_path) {
-                    patch_str = self.diff_untracked_file(workspace_root, new_path)?;
+                    return self.diff_untracked_file(workspace_root, new_path);
                 }
             }
         }
-
-        let (hunks, patch_binary) = parse_unified_diff(&patch_str);
-        let new_sha256 = self.compute_new_sha256(
-            workspace_root,
-            basis,
-            matched_raw.as_ref().map(|r| r.change_kind).unwrap_or(*change_kind),
-            new_path,
-        );
-
-        let (resolved_change_kind, resolved_old_path, old_blob_oid, new_blob_oid) =
-            match matched_raw {
-                Some(raw) => (
-                    raw.change_kind,
-                    raw.old_path.or_else(|| old_path.clone()),
-                    raw.old_blob_oid,
-                    raw.new_blob_oid,
-                ),
-                None => (*change_kind, old_path.clone(), None, None),
-            };
-
-        let is_binary = patch_binary
-            || (hunks.is_empty()
-                && patch_str.is_empty()
-                && new_sha256.is_some()
-                && matches!(
-                    media_type,
-                    MediaType::Pdf | MediaType::RasterImage
-                ));
-
-        Ok(ArtifactContent::Diff {
-            new_path: new_path.clone(),
-            old_path: resolved_old_path,
-            change_kind: resolved_change_kind,
-            basis: basis.clone(),
-            media_type: *media_type,
-            is_binary,
-            old_blob_oid,
-            new_blob_oid,
-            new_sha256,
-            hunks,
-            raw_patch: if patch_str.is_empty() {
-                None
-            } else {
-                Some(patch_str)
-            },
-            old_raw_url: None,
-            new_raw_url: None,
-        })
-    }
-
-    fn compute_new_sha256(
-        &self,
-        workspace_root: &Path,
-        basis: &DiffBasis,
-        change_kind: DiffChangeKind,
-        new_path: &SafeRelativePath,
-    ) -> Option<Sha256Hex> {
-        if change_kind == DiffChangeKind::Deleted {
-            return None;
-        }
-        match basis {
-            DiffBasis::WorkingTreeVsIndex | DiffBasis::WorkingTreeVsHead { .. } => {
-                let abs = resolve_jailed_path(workspace_root, new_path).ok()?;
-                let bytes = fs::read(abs).ok()?;
-                Some(Sha256Hex::hash_bytes(&bytes))
-            }
-            DiffBasis::StagedVsHead { .. } => {
-                let bytes = self.show_file_in_index(workspace_root, new_path)?;
-                Some(Sha256Hex::hash_bytes(&bytes))
-            }
-            DiffBasis::CommitRange { head_oid, .. } => {
-                let bytes = self.show_file_at_rev(workspace_root, head_oid, new_path)?;
-                Some(Sha256Hex::hash_bytes(&bytes))
-            }
-        }
+        Ok(patch)
     }
 
     fn list_untracked_files(&self, workspace_root: &Path) -> Result<Vec<SafeRelativePath>, GitError> {
@@ -493,10 +391,36 @@ impl CliGitProvider {
     }
 }
 
-/// Parses unified diff output (`git diff`) into structured [`DiffHunk`]s and a binary flag.
-pub fn parse_unified_diff(patch: &str) -> (Vec<DiffHunk>, bool) {
+/// Line classification inside a parsed unified diff hunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiffLineKind {
+    Context,
+    Added,
+    Deleted,
+    NoNewline,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DiffLine {
+    pub kind: DiffLineKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DiffHunk {
+    pub header: String,
+    pub old_start: u32,
+    pub old_count: u32,
+    pub new_start: u32,
+    pub new_count: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+/// Parses unified diff output (`git diff`) into [`DiffHunk`]s.
+pub(crate) fn parse_unified_diff(patch: &str) -> Vec<DiffHunk> {
     let mut hunks = Vec::new();
-    let mut is_binary = false;
 
     let mut current_hunk: Option<DiffHunk> = None;
     let mut cur_old: u32 = 0;
@@ -584,19 +508,13 @@ pub fn parse_unified_diff(patch: &str) -> (Vec<DiffHunk>, bool) {
                 hunks.push(finished);
             }
         }
-
-        if raw_line.starts_with("Binary files ") && raw_line.ends_with(" differ")
-            || raw_line == "GIT binary patch"
-        {
-            is_binary = true;
-        }
     }
 
     if let Some(hunk) = current_hunk.take() {
         hunks.push(hunk);
     }
 
-    (hunks, is_binary)
+    hunks
 }
 
 fn diff_media_type(path: &SafeRelativePath) -> MediaType {
@@ -631,8 +549,6 @@ fn parse_range_pair(part: &str) -> Option<(u32, u32)> {
 
 #[derive(Debug, Clone)]
 struct RawDiffEntry {
-    old_blob_oid: Option<String>,
-    new_blob_oid: Option<String>,
     change_kind: DiffChangeKind,
     old_path: Option<SafeRelativePath>,
     new_path: SafeRelativePath,
@@ -659,8 +575,6 @@ fn parse_raw_z(stdout: &[u8]) -> Result<Vec<RawDiffEntry>, GitError> {
             i += 1;
             continue;
         }
-        let old_oid = non_zero_oid(parts[2]);
-        let new_oid = non_zero_oid(parts[3]);
         let status = parts[4];
         let status_char = status.chars().next().unwrap_or('M');
 
@@ -680,8 +594,6 @@ fn parse_raw_z(stdout: &[u8]) -> Result<Vec<RawDiffEntry>, GitError> {
                     continue;
                 };
                 entries.push(RawDiffEntry {
-                    old_blob_oid: old_oid,
-                    new_blob_oid: new_oid,
                     change_kind: if status_char == 'R' {
                         DiffChangeKind::Renamed
                     } else {
@@ -707,8 +619,6 @@ fn parse_raw_z(stdout: &[u8]) -> Result<Vec<RawDiffEntry>, GitError> {
                     _ => DiffChangeKind::Modified,
                 };
                 entries.push(RawDiffEntry {
-                    old_blob_oid: old_oid,
-                    new_blob_oid: new_oid,
                     change_kind,
                     old_path: None,
                     new_path: path,
@@ -779,15 +689,6 @@ fn parse_numstat_z(stdout: &[u8]) -> HashMap<NumStatKey, NumStat> {
     }
 
     map
-}
-
-fn non_zero_oid(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.bytes().all(|b| b == b'0') {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
 }
 
 fn validate_git_rev(rev: &str) -> Result<(), GitError> {

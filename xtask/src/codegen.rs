@@ -8,9 +8,8 @@ use clap::Args;
 use feedback_domain::{
     AnchorDriftStatus, AnchorResolution, AnchorSelector, ArtifactAnchor, ArtifactContent,
     ArtifactTarget, AuthorKind, BlobRef, BlobUploadResponse, CommentMessage,
-    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, DiffHunk, DiffLine,
-    DiffLineKind, DiffSide, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
-    Geometry2D, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan,
+    CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis, DiffChangeKind, DiffSide,
+    FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary, Geometry2D, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan,
     ListFeedbackQuery, ListFeedbackResponse, MarkdownBlockKind, MediaType, MessageId, NormRect,
     PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, ShowChangeResponse,
@@ -194,9 +193,6 @@ impl<'a> TsCollector<'a> {
         self.register::<ListFeedbackResponse>()?;
         self.register::<FeedbackDetail>()?;
         self.register::<WorkspaceFileEntry>()?;
-        self.register::<DiffLineKind>()?;
-        self.register::<DiffLine>()?;
-        self.register::<DiffHunk>()?;
         self.register::<GitDiffFileSummary>()?;
         self.register::<ArtifactContent>()?;
         self.register::<HostEvent>()?;

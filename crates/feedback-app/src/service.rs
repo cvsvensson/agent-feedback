@@ -299,7 +299,7 @@ impl FeedbackService {
         Ok(diffs)
     }
 
-    /// Reads an artifact payload (`ArtifactContent::Text`, `Binary`, or `Diff`).
+    /// Reads a workspace file as `ArtifactContent::Text` or `Binary`.
     pub fn read_artifact(&self, target: &ArtifactTarget) -> Result<ArtifactContent, AppError> {
         match target {
             ArtifactTarget::WorkspaceFile {
@@ -349,12 +349,9 @@ impl FeedbackService {
                     }
                 }
             }
-            ArtifactTarget::GitDiffEntry { .. } => self
-                .git_provider
-                .read_diff(&self.canonical_workspace_root, target),
-            ArtifactTarget::ExternalArtifact { .. } => Err(AppError::Unsupported(
-                "ExternalArtifact raw content cannot be read from workspace disk".to_string(),
-            )),
+            ArtifactTarget::GitDiffEntry { .. } | ArtifactTarget::ExternalArtifact { .. } => Err(
+                AppError::Unsupported("only workspace files can be read".to_string()),
+            ),
         }
     }
 

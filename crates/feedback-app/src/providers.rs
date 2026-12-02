@@ -3,13 +3,11 @@
 
 use std::path::Path;
 
-use feedback_domain::{
-    ArtifactAnchor, ArtifactContent, ArtifactTarget, DiffBasis, GitDiffFileSummary, SourceHint,
-};
+use feedback_domain::{ArtifactAnchor, DiffBasis, GitDiffFileSummary, SourceHint};
 
 use crate::error::AppError;
 
-/// Layer 1 provider for local Git diff discovery and diff payload reading.
+/// Layer 1 provider for local Git diff discovery.
 pub trait GitProvider: Send + Sync {
     /// Returns the current `HEAD` commit OID if the workspace is a Git repository.
     fn head_oid(&self, canonical_workspace_root: &Path) -> Option<String> {
@@ -23,13 +21,6 @@ pub trait GitProvider: Send + Sync {
         canonical_workspace_root: &Path,
         basis: Option<&DiffBasis>,
     ) -> Result<Vec<GitDiffFileSummary>, AppError>;
-
-    /// Reads the structured diff payload (`ArtifactContent::Diff`) for a `GitDiffEntry`.
-    fn read_diff(
-        &self,
-        canonical_workspace_root: &Path,
-        target: &ArtifactTarget,
-    ) -> Result<ArtifactContent, AppError>;
 }
 
 /// Source hints (`file:line`) for a rendered anchor, from the resolver pipeline.
@@ -52,14 +43,6 @@ impl GitProvider for feedback_git::CliGitProvider {
         basis: Option<&DiffBasis>,
     ) -> Result<Vec<GitDiffFileSummary>, AppError> {
         Self::list_diffs(self, canonical_workspace_root, basis).map_err(AppError::from)
-    }
-
-    fn read_diff(
-        &self,
-        canonical_workspace_root: &Path,
-        target: &ArtifactTarget,
-    ) -> Result<ArtifactContent, AppError> {
-        Self::read_diff(self, canonical_workspace_root, target).map_err(AppError::from)
     }
 }
 

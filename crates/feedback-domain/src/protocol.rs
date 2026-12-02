@@ -251,38 +251,6 @@ pub struct WorkspaceFileEntry {
     pub total_count: u32,
 }
 
-/// Line classification inside a parsed unified diff hunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum DiffLineKind {
-    Context,
-    Added,
-    Deleted,
-    NoNewline,
-}
-
-/// Single line inside a `DiffHunk`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct DiffLine {
-    pub kind: DiffLineKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_line: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_line: Option<u32>,
-    pub content: String,
-}
-
-/// Parsed unified diff hunk shared by `feedback-git` and `DiffViewer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct DiffHunk {
-    pub header: String,
-    pub old_start: u32,
-    pub old_count: u32,
-    pub new_start: u32,
-    pub new_count: u32,
-    pub lines: Vec<DiffLine>,
-}
-
 /// Changed file entry returned when listing local Git diffs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct GitDiffFileSummary {
@@ -322,29 +290,6 @@ pub enum ArtifactContent {
         size_bytes: u64,
         mime_type: String,
         raw_url: String,
-    },
-    Diff {
-        new_path: SafeRelativePath,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        old_path: Option<SafeRelativePath>,
-        change_kind: DiffChangeKind,
-        basis: DiffBasis,
-        media_type: MediaType,
-        is_binary: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        old_blob_oid: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        new_blob_oid: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        new_sha256: Option<Sha256Hex>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        hunks: Vec<DiffHunk>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        raw_patch: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        old_raw_url: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        new_raw_url: Option<String>,
     },
 }
 

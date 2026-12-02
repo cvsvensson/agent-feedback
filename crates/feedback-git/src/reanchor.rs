@@ -4,9 +4,9 @@ use std::path::Path;
 
 use feedback_domain::{
     extract_text_quote, utf8_byte_to_utf16_col, AnchorDriftStatus, AnchorResolution,
-    AnchorSelector, ArtifactTarget, DiffBasis, DiffChangeKind, DiffHunk, DiffLineKind, DiffSide,
-    FeedbackItem, LineSpan, MarkdownBlockKind, NormRect, PdfPageHighlight, SafeRelativePath,
-    Sha256Hex, SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
+    AnchorSelector, ArtifactTarget, DiffBasis, DiffChangeKind, DiffSide, FeedbackItem, LineSpan,
+    MarkdownBlockKind, NormRect, PdfPageHighlight, SafeRelativePath, Sha256Hex,
+    SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_resolvers::util::{
     common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, tail_chars,
@@ -17,7 +17,7 @@ use feedback_resolvers::{
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::git::{resolve_jailed_path, CliGitProvider};
+use crate::git::{parse_unified_diff, resolve_jailed_path, CliGitProvider, DiffHunk, DiffLineKind};
 
 const MIN_SHIFT_SCORE: f64 = 0.70;
 /// The only occurrence of a quote is taken when the context on one side of it is intact, as
@@ -899,12 +899,8 @@ fn reanchor_git_diff(
     } = selector
     else {
         // Non-DiffRange (e.g. WholeArtifact or SpatialRegion) on a working/staged diff entry.
-        return match git.read_diff(workspace_root, target) {
-            Ok(feedback_domain::ArtifactContent::Diff { hunks, raw_patch, .. })
-                if !hunks.is_empty() || raw_patch.is_some() =>
-            {
-                AnchorResolution::exact(selector.clone())
-            }
+        return match git.read_patch(workspace_root, target) {
+            Ok(patch) if !patch.is_empty() => AnchorResolution::exact(selector.clone()),
             _ => check_committed_or_reverted_whole_entry(workspace_root, new_path, basis, *change_kind, git),
         };
     };
@@ -939,9 +935,8 @@ fn reanchor_git_diff(
     };
 
     let mut active_diff_present = false;
-    if let Ok(feedback_domain::ArtifactContent::Diff { hunks, .. }) =
-        git.read_diff(workspace_root, &active_target)
-    {
+    if let Ok(patch) = git.read_patch(workspace_root, &active_target) {
+        let hunks = parse_unified_diff(&patch);
         if !hunks.is_empty() {
             active_diff_present = true;
             if let Some(res) = match_diff_hunks(
