@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use feedback_domain::{
-    blob_path, extract_text_quote, AnchorSelector, ArtifactAnchor, ArtifactContent,
-    ArtifactTarget, AuthorKind, BlobRef, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
+    blob_path, extract_text_quote, resolve_short_id, AnchorSelector, ArtifactAnchor,
+    ArtifactContent, ArtifactTarget, AuthorKind, BlobRef, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
     DomainError, FeedbackDetail, FeedbackItem, FeedbackStatus, FeedbackSummary,
     GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan, ListFeedbackQuery,
     ListFeedbackResponse, MediaType, ReopenFeedbackRequest, ReplyFeedbackRequest,
@@ -1028,13 +1028,24 @@ impl FeedbackService {
             .collect())
     }
 
-    /// Loads a thread that this caller may see: Incoming threads do not exist for agents.
+    /// Loads a thread that this caller may see: Incoming threads do not exist for agents, so
+    /// they neither match a short id nor make one ambiguous.
     fn get_visible(&self, id_or_prefix: &str) -> Result<StoredThread, AppError> {
-        let stored = self.store.get_by_ref(id_or_prefix)?;
-        if self.hide_incoming && stored.item.incoming {
-            return Err(thread_not_found(stored.item.id).into());
+        if !self.hide_incoming {
+            return Ok(self.store.get_by_ref(id_or_prefix)?);
         }
-        Ok(stored)
+        let mut visible: Vec<StoredThread> = self
+            .store
+            .list()?
+            .into_iter()
+            .filter(|stored| !stored.item.incoming)
+            .collect();
+        let id = resolve_short_id(id_or_prefix.trim(), visible.iter().map(|s| s.item.id))?;
+        let index = visible
+            .iter()
+            .position(|stored| stored.item.id == id)
+            .ok_or_else(|| thread_not_found(id))?;
+        Ok(visible.swap_remove(index))
     }
 
     fn ensure_user_scope(&self, action: &str) -> Result<(), AppError> {

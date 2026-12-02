@@ -1482,6 +1482,32 @@ fn pdf_annotations_stay_hidden_from_agents_until_kept() {
         ThreadOrigin::PdfAnnotation { author: None }
     );
 }
+
+#[test]
+fn for_agents_a_short_id_ignores_incoming_threads() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("notes.md"), "# Notes\n").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let local = svc
+        .create_feedback(notes_thread("notes.md", "Tighten the intro"))
+        .unwrap()
+        .item;
+    let mut twin = local.clone();
+    let mut id = local.id.to_string();
+    let last = if id.ends_with('0') { "1" } else { "0" };
+    id.replace_range(id.len() - 1.., last);
+    twin.id = ThreadId::parse_str(&id).unwrap();
+    twin.origin = ThreadOrigin::PdfAnnotation { author: None };
+    twin.incoming = true;
+    svc.store().create(twin).unwrap();
+
+    let agent = FeedbackService::open(test_config(ws.path()))
+        .unwrap()
+        .for_agents();
+    let short = &local.id.to_string()[..8];
+    assert_eq!(agent.get_feedback(short).unwrap().item.id, local.id);
+}
+
 fn text_comment(svc: &FeedbackService, path: &str, lines: LineSpan) -> feedback_domain::FeedbackDetail {
     svc.create_feedback(CreateFeedbackRequest {
         anchor: ArtifactAnchor {
