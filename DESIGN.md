@@ -16,7 +16,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
   - **Annotations from external PDF readers:** Sticky notes and commented highlights saved into a workspace PDF by another reader (Edge, Acrobat, Preview, Okular) are imported as threads automatically.
 - **Standalone / Other-Editor UX:**
   - Any editor (Neovim, Zed, Helix, Emacs) can spawn `agent-feedback serve --stdio-rpc` over `stdin`/`stdout` with zero VS Code lock-in.
-  - `agent-feedback open <file>` launches a loopback HTTP/WS server serving the exact same chrome-free single-file viewer in any browser.
+  - `agent-feedback open <file>` launches a loopback HTTP/WS server serving the same chrome-free single-file viewer in any browser, for PDFs, images and Markdown. Source files and Git diffs are commented on in an editor: VS Code's native comment threads, or any other editor through the stdio RPC.
 - **Short-lived comments, no traces:** AgentFeedback is for quickly telling the agent simple things, dealing with the comments and being done with them; it is not a replacement for GitHub. It writes nothing into the project: comments live in the user's data directory (§4.1) and are not shared through git.
 - **Explicit Non-Goals (Dropped in v3):**
   - Not a GitHub PR / team project-management clone: no `NeedsClarification`/`Addressed` workflow gates, no `Severity`/`tags`/author-profile forms, no `bulk-resolve`, no 3-pane Browser Studio file tree or right-hand inspector drawer, no `j`/`k`/`a`/`r` triage dashboard, and no standalone `.html` collaborator export/import bundles.
@@ -41,7 +41,8 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 ┌─────────────────────────────┐      ┌────────────────────────────────────┐
 │  VS Code / Antigravity      │      │  Other Editors (Neovim, Zed, etc.) │
 │  - CommentController        │      │  or Standalone Single-File View    │
-│    (text + Git diffs)       │      │  (`agent-feedback open <file>`)    │
+│    (text + Git diffs)       │      │  (`agent-feedback open <file>`,    │
+│                             │      │   PDFs, images & Markdown only)    │
 │  - CustomEditors (PDF/img)  │      └─────────┬──────────────────┬───────┘
 │  - Markdown Preview Webview │                │                  │
 └──────────────┬──────────────┘                │                  │
@@ -97,7 +98,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
    - Loopback-only (`127.0.0.1` / `::1`) `axum` server embedding `feedback-ui` (`embed-ui` feature + `AGENT_FEEDBACK_DEV_UI_DIR` fallback).
    - Enforces random 64-hex-char session bearer token (`#token=<secret>`) plus strict loopback `Host`/`Origin` validation.
    - REST endpoints under `/api`:
-     - `GET /api/info`, `GET /api/files`, `GET /api/artifact`, `GET /api/raw`, `GET /api/diffs`
+     - `GET /api/info`, `GET /api/files`, `GET /api/artifact?path=`, `GET /api/raw`
      - `GET /api/blobs/{sha256}`, `POST /api/blobs` (raw PNG bytes or JSON `{ base64 }`)
      - `GET /api/feedback`, `POST /api/feedback`, `POST /api/feedback/refresh`
      - `GET /api/feedback/{id}`, `DELETE /api/feedback/{id}`
@@ -277,20 +278,19 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 - **Deterministic:** the same action always gives the same result, independent of hidden state or timing.
 
 ### 6.2 `packages/feedback-ui` (Native TypeScript/DOM + `esbuild`)
-- **Single Top Strip:** One solid strip holding viewer controls (PDF page readout, zoom, `Fit`; image zoom/`Fit`; Markdown `Preview`/`Raw`), an `N open` button that steps through open comments, an `N to review` button that steps through comments awaiting review, an `N incoming` button that steps through Incoming comments (§3.5), and a `Resolved (M)` toggle that shows or hides accepted resolved comments. Comments awaiting review are always shown. Items with nothing to show are hidden, and the strip disappears when empty. The standalone browser also shows a file/diff picker here.
-- **Creating Comments:** Right-click opens a small menu: with a text selection it offers `Copy`, `Add Feedback Comment`, and on PDFs `Add Feedback Comment on Region...`; otherwise `Add Feedback Comment` (plus `Add Feedback Comment on Region...` on PDFs and images). `Add Feedback Comment on Whole File` is always last. `Add Feedback Comment on Region...` arms a one-shot crosshair drag; `Shift`+drag draws a region directly. In the code and diff viewers, clicking or dragging over line numbers selects a line range.
-- **Composer:** A textarea with `Cancel`, `Save` (`Ctrl+Enter`) and `Save & Copy` (`Ctrl+Shift+Enter`, saves and copies the agent prompt). Saving closes the composer and `Cancel` discards it; `Escape` closes it only while it is empty, and while it holds text, clicking elsewhere or starting another comment leaves it as it is (in the code and diff views the composer moves to the new lines with its text).
+- **Single Top Strip:** One solid strip holding viewer controls (PDF page readout, zoom, `Fit`; image zoom/`Fit`; Markdown `Preview`/`Raw`), an `N open` button that steps through open comments, an `N to review` button that steps through comments awaiting review, an `N incoming` button that steps through Incoming comments (§3.5), and a `Resolved (M)` toggle that shows or hides accepted resolved comments. Comments awaiting review are always shown. Items with nothing to show are hidden, and the strip disappears when empty. The standalone browser also shows a picker of the files it can show here.
+- **Creating Comments:** Right-click opens a small menu: with a text selection it offers `Copy`, `Add Feedback Comment`, and on PDFs `Add Feedback Comment on Region...`; otherwise `Add Feedback Comment` (plus `Add Feedback Comment on Region...` on PDFs and images). `Add Feedback Comment on Whole File` is always last. `Add Feedback Comment on Region...` arms a one-shot crosshair drag; `Shift`+drag draws a region directly. In the Markdown `Raw` mode, clicking or dragging over line numbers selects a line range.
+- **Composer:** A textarea with `Cancel`, `Save` (`Ctrl+Enter`) and `Save & Copy` (`Ctrl+Shift+Enter`, saves and copies the agent prompt). Saving closes the composer and `Cancel` discards it; `Escape` closes it only while it is empty, and while it holds text, clicking elsewhere or starting another comment leaves it as it is (in the Markdown `Raw` mode the composer moves to the new lines with its text).
 - **Markers:** Regions are drawn as outlined boxes with a `#N` corner tag and PDF text comments as highlights; both are pass-through, so text inside them can still be selected and copied. Markers of comments awaiting review have their own colour and a dashed outline. An Incoming comment has no marker until it is shown (from the sidebar, `N incoming` or stepping), and then a grey dotted one. Clicking a box edge, tag, pin or highlight opens its card.
-- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In code, diff and Markdown views, cards sit inline under their line or block. A card shows a colored status edge, the flat message list, source-hint chips that jump to the traced source line, and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept` and, where the host offers it and the thread has a baseline, `Show Change`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?"), does not attribute its comments to the user (PDF author or `PDF annotation`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
+- **Thread Cards:** On PDFs and images, cards float above or below the anchor and can be dragged by their header or padding; the offset is kept across scroll, zoom and updates. In Markdown, cards sit inline under their block or line. A card shows a colored status edge, the flat message list, source-hint chips naming the traced source line (they jump to it where the host can open source files, as in VS Code), and a `‹ i/n ›` stepper (`Alt+[` / `Alt+]`). Open cards offer `Reply`, `Resolve`, `Copy` and delete; resolved cards offer `Reopen`, `Reopen & Copy` and delete, with an optional note that is attached when reopening, and, while awaiting review, `Accept` and, where the host offers it and the thread has a baseline, `Show Change`. An accepted card stays open until it is closed or the review steps on. An Incoming card says what it is and asks ("Annotation found in paper.pdf by Ana. Keep it as a comment?"), does not attribute its comments to the user (PDF author or `PDF annotation`), and offers only `Keep` and `Delete`; after `Keep` it is an ordinary card with a small `from PDF` tag. A drifted anchor shows its drift status and, for regions, a toggle for the original crop.
 - **Transports (`packages/feedback-protocol`):**
   - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `adoptFeedback`, `dismissFeedback`, `showChange?`, `subscribe`.
   - Implementations: `HttpWsTransport` (`agent-feedback open`), `VsCodeWebviewTransport` (`postMessage` relayed to `--stdio-rpc`; also delegates copy, stepping and source-hint navigation to the extension), and `MockMemoryTransport` (tests).
-- **5 Lazy-Loaded `ViewerPlugin`s (`src/viewers/<kind>/`):**
+- **3 Lazy-Loaded `ViewerPlugin`s (`src/viewers/<kind>/`):**
   - `PdfViewer` (`pdfjs-dist` `<canvas>` + `TextLayer`; fits page width by default, tracks the current page while scrolling; PNG crop capture for regions).
   - `ImageSvgViewer` (`<img>`/`<canvas>` stage with zoom; left-drag pans when zoomed; PNG crop capture).
-  - `MarkdownViewer` (rendered preview with `data-source-line` blocks and a `Raw` mode; math is shown as TeX source).
-  - `CodeViewer` (HTML line table + tokenizer; standalone `open` only).
-  - `DiffViewer` (unified/split hunk tables; standalone `open` only).
+  - `MarkdownViewer` (rendered preview with `data-source-line` blocks and a `Raw` mode, a line table of the source; math is shown as TeX source).
+  - Any other target (a source file, a Git diff) gets a one-line notice in the document area to comment on it in an editor.
 
 ### 6.3 `packages/vscode-extension` (Thin Native IDE UX)
 - Spawns `agent-feedback serve --stdio-rpc` per workspace folder (`StdioRpcClient` with clean `stdin` EOF shutdown and `host.event` subscription).
@@ -349,6 +349,6 @@ AgentFeedback/
 │   └── agent-feedback/             # Layer 4: Unified CLI entrypoint (`clap`) + `init-skill`
 └── packages/
     ├── feedback-protocol/          # Generated TS types + FeedbackTransport & ViewerPlugin contracts
-    ├── feedback-ui/                # Chrome-free single-document canvas & 5 lazy ViewerPlugins (`esbuild`)
+    ├── feedback-ui/                # Chrome-free single-document canvas & 3 lazy ViewerPlugins (`esbuild`)
     └── vscode-extension/           # Thin VS Code adapter (CommentController + CustomEditors + stdio-rpc)
 ```

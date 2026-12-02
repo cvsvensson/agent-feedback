@@ -10,7 +10,7 @@ These rules apply to all agents modifying `AgentFeedback`:
 
 2. **Frontend Framework Independence & Bundle Budget:**
    - `packages/feedback-protocol`: Framework-free TypeScript only.
-   - `packages/feedback-ui/src/core/`: Zero-dependency TypeScript for single-document state, sync, diff hunk parsing, and selection math. Zero UI-framework imports.
+   - `packages/feedback-ui/src/core/`: Zero-dependency TypeScript for single-document state, sync, and selection math. Zero UI-framework imports.
    - `packages/feedback-ui/src/ui/`: Chrome-free single-document canvas and inline/popover thread cards using native TypeScript/DOM (`HTMLElement` + `--af-*` custom properties, Grid/Flexbox). No 3-pane file tree, no inspector drawer, no triage dashboard.
    - `packages/feedback-ui/src/viewers/<kind>/`: Single-purpose lazy-loaded (`import()`) adapter modules isolating `pdfjs-dist` and optional parsers so initial bundle stays `< 80 KB` gzipped. Built with `esbuild`, tested with `node:test`.
    - Do not introduce React, Monaco, CodeMirror, MUI, Tailwind CSS, Zustand, Mermaid, or heavy diff widget dependencies.

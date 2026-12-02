@@ -10,7 +10,7 @@
 
 ## 2. Framework Independence & Frontend Leanness
 - **`packages/feedback-protocol`:** 100% framework-free TypeScript (generated domain types, `FeedbackTransport`, and framework-agnostic `ViewerPlugin` / DOM adapter contracts).
-- **`packages/feedback-ui/src/core/`:** All state management, server sync, spatial/line selection math, diff hunk parsing, and overlay geometry **must** live in plain, zero-dependency TypeScript with zero UI-framework imports.
+- **`packages/feedback-ui/src/core/`:** All state management, server sync, spatial/line selection math, and overlay geometry **must** live in plain, zero-dependency TypeScript with zero UI-framework imports.
 - **`packages/feedback-ui/src/ui/`:** Chrome-free single-document rendering canvas and lightweight comment popover cards written in native TypeScript/DOM (`HTMLElement` + `--af-*` custom properties, Grid/Flexbox—no 3-pane file tree, no right-hand drawer, no PR triage dashboard, no CSS framework lock-in).
 - **Native Primitives First:** Prefer HTML tables, DOM Selection API, `<img>`, `<svg>`, and `<canvas>` over heavy widget frameworks. Built with `esbuild` and tested with `node:test`. Never add React, Monaco, CodeMirror, MUI, Tailwind, Mermaid, or heavy diff widget packages.
 - **Lazy-Loaded Viewer Adapters (`src/viewers/<kind>/`):** Isolate unavoidable third-party parsers (`pdfjs-dist`, math/markdown renderers, syntax highlight grammars) behind dynamic `import()` adapter modules so initial viewer load stays `< 80 KB` gzipped and any parser can be swapped in one folder.

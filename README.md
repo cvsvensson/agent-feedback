@@ -68,7 +68,7 @@ agent-feedback init-skill --target generic       # SKILL.md
 
 ## 3. Standalone Viewer, Other Editors & CLI
 
-- **Browser single-file viewer** *(no IDE extension required)*:
+- **Browser single-file viewer** for PDFs, images and Markdown *(no IDE extension required; source files and Git diffs are commented on in an editor)*:
   ```bash
   agent-feedback open path/to/file.pdf
   ```
