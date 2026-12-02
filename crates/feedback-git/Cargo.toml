@@ -8,7 +8,6 @@ license.workspace = true
 feedback-domain.workspace = true
 feedback-resolvers.workspace = true
 lopdf.workspace = true
-pulldown-cmark.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true

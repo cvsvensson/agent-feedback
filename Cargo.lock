@@ -802,7 +802,6 @@ dependencies = [
  "feedback-resolvers",
  "lopdf",
  "pretty_assertions",
- "pulldown-cmark",
  "regex",
  "tempfile",
  "thiserror",
