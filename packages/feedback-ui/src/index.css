@@ -1652,6 +1652,23 @@ body,
   display: contents;
 }
 
+.af-pdf-text-layer br::selection {
+  background: transparent;
+}
+
+.af-pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+
+.af-pdf-text-layer.selecting .endOfContent {
+  top: 0;
+}
+
 .af-region-mode .af-pdf-text-layer {
   pointer-events: none;
 }

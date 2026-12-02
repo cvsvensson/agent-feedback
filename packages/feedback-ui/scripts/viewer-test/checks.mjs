@@ -679,6 +679,17 @@ export const checks = [
     same(await rightClickMenu(ctx, p.x, p.y), [MENU_ADD, MENU_REGION, MENU_WHOLE], "menu entries");
     await ctx.page.key("Escape", "Escape", 27);
   }),
+  doc("sample.pdf", "a drag released just past the end of a line selects that line only", "DESIGN §6.1 Ordinary input", async (ctx) => {
+    const line = await ctx.page.eval(() => {
+      const span = [...document.querySelectorAll(".af-pdf-text-layer span")].find((s) => s.textContent.startsWith("AgentFeedback anchors"));
+      return { ...__t.rect(span), text: span.textContent };
+    });
+    const y = line.top + line.height / 2;
+    await ctx.page.drag(line.left + 1, y, line.right + 8, y);
+    const selected = await ctx.page.eval(() => window.getSelection().toString());
+    await ctx.page.eval(() => window.getSelection().removeAllRanges());
+    same(selected.trim(), line.text.trim(), "selected text");
+  }),
   doc("sample.pdf", "selecting text by dragging creates nothing and shows no popup", "DESIGN §6.1 Ordinary input", async (ctx) => {
     const before = await threads(ctx, "sample.pdf");
     const line = await ctx.page.eval(() =>

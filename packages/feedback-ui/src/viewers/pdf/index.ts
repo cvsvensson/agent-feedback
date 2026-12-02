@@ -28,6 +28,7 @@ import {
   MARKER_SELECTOR,
   regionDraft,
 } from "../region-comments.js";
+import { createTextLayerSelection } from "./text-selection.js";
 
 type PdfJsModule = typeof import("pdfjs-dist");
 type PdfDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
@@ -231,6 +232,9 @@ export const pdfViewerFactory: ViewerFactory = {
     const scrollHost = el("div", { className: "af-pdf-scroll" });
     const pagesHost = el("div", { className: "af-pdf-pages" });
     const popoverHost = el("div", { className: "af-popover-host" });
+    const textSelection = createTextLayerSelection(() =>
+      [...pages.values()].map((p) => p.textLayerEl)
+    );
     const regions = createRegionComments({
       root,
       popoverHost,
@@ -730,6 +734,7 @@ export const pdfViewerFactory: ViewerFactory = {
             viewport: vp,
           });
           await tl.render();
+          textSelection.attach(pageRec.textLayerEl);
         } catch {
           // Graceful fallback if TextLayer DOM measurement APIs are unavailable.
         }
@@ -1181,6 +1186,7 @@ export const pdfViewerFactory: ViewerFactory = {
         loadSeq += 1;
         renderSeq += 1;
         regions.destroy();
+        textSelection.destroy();
         cancelActiveRenderTasks();
         if (pdfDoc) {
           void pdfDoc.destroy();
