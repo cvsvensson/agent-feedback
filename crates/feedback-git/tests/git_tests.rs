@@ -324,6 +324,44 @@ fn reanchor_markdown_block_shifts_ordinal_and_source_lines() {
 }
 
 #[test]
+fn reanchor_markdown_block_with_a_quote_of_some_words_in_the_block() {
+    let dir = TempDir::new().unwrap();
+    let file_path = dir.path().join("doc.md");
+    let md_v1 = "## Usage\n\nRun the suite before opening a PR.\n\nRerun the suite if a test fails.\n";
+    fs::write(&file_path, md_v1).unwrap();
+
+    let selector = |ordinal, lines| AnchorSelector::MarkdownBlock {
+        heading_path: vec!["Usage".into()],
+        block_kind: MarkdownBlockKind::Paragraph,
+        block_ordinal: ordinal,
+        quote: TextQuote {
+            exact: "the suite".into(),
+            prefix: "Rerun ".into(),
+            suffix: " if a test fails.".into(),
+        },
+        source_lines: Some(lines),
+    };
+    let item = make_item(
+        ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("doc.md").unwrap(),
+            media_type: MediaType::Markdown,
+            sha256: Some(Sha256Hex::hash_bytes(md_v1.as_bytes())),
+            git_head_oid: None,
+        },
+        selector(2, LineSpan::new(5, 5)),
+    );
+
+    let res = reanchor_item(dir.path(), &item, None);
+    assert_eq!(res.status, AnchorDriftStatus::Exact);
+    assert_eq!(res.resolved_selector, Some(selector(2, LineSpan::new(5, 5))));
+
+    fs::write(&file_path, format!("Intro.\n\n{md_v1}")).unwrap();
+    let res = reanchor_item(dir.path(), &item, None);
+    assert_eq!(res.status, AnchorDriftStatus::Shifted);
+    assert_eq!(res.resolved_selector, Some(selector(3, LineSpan::new(7, 7))));
+}
+
+#[test]
 fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
     let repo = init_test_repo();
     let git = CliGitProvider::new();

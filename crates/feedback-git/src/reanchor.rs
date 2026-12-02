@@ -679,6 +679,27 @@ fn find_quote_spans(text: &str, quote: &str, whole_lines: bool) -> Vec<LineSpan>
         .collect()
 }
 
+/// How well `quote`'s prefix and suffix match the text around its best occurrence in `block`
+/// (whitespace-normalized, as `norm_quote`), for a quote of some words inside a block.
+fn in_block_context_score(block: &str, norm_quote: &str, quote: &TextQuote) -> f64 {
+    let prefix = normalize_ws_and_crlf(&quote.prefix);
+    let suffix = normalize_ws_and_crlf(&quote.suffix);
+    let share = |common: usize, of: &str| match of.chars().count() {
+        0 => 1.0,
+        n => common as f64 / n as f64,
+    };
+    block
+        .match_indices(norm_quote)
+        .map(|(at, _)| {
+            let before = block[..at].trim_end();
+            let after = block[at + norm_quote.len()..].trim_start();
+            (share(common_suffix_chars(&prefix, before), &prefix)
+                + share(common_prefix_chars(&suffix, after), &suffix))
+                / 2.0
+        })
+        .fold(0.0, f64::max)
+}
+
 // ============================================================================
 // MarkdownBlock re-anchoring (parsed blocks + bookend fallback)
 // ============================================================================
@@ -735,7 +756,8 @@ fn reanchor_markdown_block(
             score += 0.35;
         }
 
-        if block_plain_norm == norm_quote || block_raw_norm == norm_quote {
+        let whole_block = block_plain_norm == norm_quote || block_raw_norm == norm_quote;
+        if whole_block {
             score += 0.20;
         } else {
             score += 0.10;
@@ -753,6 +775,13 @@ fn reanchor_markdown_block(
         };
         let context_score = if quote.prefix.is_empty() && quote.suffix.is_empty() {
             proximity
+        } else if !whole_block {
+            let block_norm = if block_plain_norm.contains(&norm_quote) {
+                &block_plain_norm
+            } else {
+                &block_raw_norm
+            };
+            in_block_context_score(block_norm, &norm_quote, quote)
         } else {
             score_match_context(
                 text,
