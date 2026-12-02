@@ -379,6 +379,17 @@ async function zoomControls(ctx, surface) {
   }
 }
 
+/** Zooms in until `surface` is wider than the pane, runs `check`, and fits again. */
+async function zoomedWiderReaches(ctx, surface, check) {
+  let now = await zoomState(ctx, surface);
+  for (let i = 0; i < 5 && now.width <= VIEWPORT.width; i++) {
+    now = await resized(ctx, surface, now.width, () => stripControl(ctx, "Zoom in"));
+  }
+  expect(now.width > VIEWPORT.width, `zoomed in, the document is ${Math.round(now.width)} px wide`);
+  await check();
+  await resized(ctx, surface, now.width, () => stripControl(ctx, "Fit"));
+}
+
 function boxUnmoved(before, after, when) {
   expect(
     before.every((v, i) => Math.abs(v - after[i]) < 0.003),
@@ -630,6 +641,22 @@ export const checks = [
   doc("sample.pdf", "Zoom in, Zoom out and Fit resize the page as the readout says; the region box stays on its place", "DESIGN §6.2 Single Top Strip", async (ctx) => {
     await zoomControls(ctx, PDF_PAGE);
   }),
+  doc("sample.pdf", "a page zoomed wider than the pane scrolls to both of its edges", "DESIGN §6.2 Single Top Strip", async (ctx) => {
+    await zoomedWiderReaches(ctx, PDF_PAGE, async () => {
+      const edges = await ctx.page.eval((sel) => {
+        const scroller = document.querySelector(".af-pdf-scroll");
+        const page = () => document.querySelector(sel).getBoundingClientRect();
+        const view = scroller.getBoundingClientRect();
+        scroller.scrollLeft = 0;
+        const left = page().left - view.left;
+        scroller.scrollLeft = scroller.scrollWidth;
+        const right = view.left + scroller.clientWidth - page().right;
+        scroller.scrollLeft = 0;
+        return { left, right };
+      }, PDF_PAGE);
+      expect(edges.left >= 0 && edges.right >= 0, `at the scroll limits the page's edges are ${Math.round(edges.left)} and ${Math.round(edges.right)} px inside the pane`);
+    });
+  }),
   doc("sample.pdf", "a dragged card keeps its place next to its marker when the page zooms and scrolls", "DESIGN §6.2 Thread Cards", async (ctx) => {
     await clickAt(ctx, ".af-spatial-tag");
     await cardText(ctx);
@@ -775,6 +802,24 @@ export const checks = [
     expect(wheeled.percent > fit.percent, `after Ctrl+wheel up the readout says ${wheeled.percent}%, fitted ${fit.percent}%`);
     boxUnmoved(fit.box, wheeled.box, "after Ctrl+wheel");
     await resized(ctx, IMAGE, wheeled.width, () => stripControl(ctx, "Fit"));
+  }),
+  doc("sample.png", "an image zoomed wider than the pane pans to all of its edges", "DESIGN §6.2 ImageSvgViewer", async (ctx) => {
+    await zoomedWiderReaches(ctx, IMAGE, async () => {
+      const edges = async (d) => {
+        for (let i = 0; i < 4; i++) {
+          const p = await docPoint(ctx, ".af-image-stage", 0.5, 0.3);
+          await ctx.page.drag(p.x, p.y, p.x + d, p.y + d);
+        }
+        return ctx.page.eval(() => {
+          const img = __t.rect(document.querySelector(".af-image-el"));
+          const stage = __t.rect(document.querySelector(".af-image-stage"));
+          return [img.left - stage.left, img.top - stage.top, stage.right - img.right, stage.bottom - img.bottom];
+        });
+      };
+      const [left, top] = await edges(200);
+      const [, , right, bottom] = await edges(-200);
+      expect([left, top, right, bottom].every((v) => v >= -1), `at the pan limits the image's edges are ${[left, top, right, bottom].map(Math.round)} px inside the pane (left, top, right, bottom)`);
+    });
   }),
   doc("sample.png", "a card dragged right after it opens moves by the drag, although it is redrawn meanwhile", "DESIGN §6.2 Thread Cards", async (ctx) => {
     await clickLeftmostOpenTag(ctx);
