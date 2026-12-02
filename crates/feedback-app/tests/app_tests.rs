@@ -1354,6 +1354,31 @@ fn edited_pdf_annotation_updates_its_thread_and_needs_adopting_again() {
 }
 
 #[test]
+fn keeping_a_group_with_a_changed_thread_keeps_none() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("sample.pdf"), notes_pdf(&[("a", "First"), ("b", "Second")]))
+        .unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let listed = svc.list_feedback(&with_incoming()).unwrap();
+    let stale = Some(listed.items[0].etag.clone());
+    let mut req = thread_refs(&[listed.items[1].id, listed.items[0].id]);
+    req.threads[0].expected_etag = Some(listed.items[1].etag.clone());
+    req.threads[1].expected_etag = stale.clone();
+    svc.reply_feedback(
+        &listed.items[0].id.to_string(),
+        ReplyFeedbackRequest {
+            body: "Changed".to_string(),
+            author: AuthorKind::User,
+            expected_etag: stale,
+        },
+    )
+    .unwrap();
+
+    assert!(matches!(svc.adopt_feedback(&req), Err(AppError::EtagConflict { .. })));
+    assert_eq!(svc.list_feedback(&with_incoming()).unwrap().counts.incoming, 2);
+}
+
+#[test]
 fn imported_annotation_text_is_bounded() {
     let ws = TempDir::new().unwrap();
     let huge = "x".repeat(1 << 20);

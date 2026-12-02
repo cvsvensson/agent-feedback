@@ -806,9 +806,19 @@ impl FeedbackService {
         req: &IncomingDecisionRequest,
     ) -> Result<Vec<FeedbackDetail>, AppError> {
         self.ensure_user_scope("keep")?;
-        let mut adopted = Vec::with_capacity(req.threads.len());
+        // A thread that changed since it was shown fails the request before any is kept.
+        let mut ids = Vec::with_capacity(req.threads.len());
         for thread in &req.threads {
-            let id = self.get_visible(&thread.id)?.item.id;
+            let stored = self.get_visible(&thread.id)?;
+            if thread.expected_etag.as_ref().is_some_and(|etag| *etag != stored.etag) {
+                return Err(AppError::EtagConflict {
+                    detail: Box::new(self.build_detail(stored.item, stored.etag)),
+                });
+            }
+            ids.push(stored.item.id);
+        }
+        let mut adopted = Vec::with_capacity(ids.len());
+        for (id, thread) in ids.into_iter().zip(&req.threads) {
             let saved = self.mutate_and_map(id, thread.expected_etag.as_ref(), |item| {
                 item.incoming = false;
                 Ok(())
