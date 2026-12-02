@@ -370,3 +370,35 @@ test("a kept thread from a PDF annotation is labelled as such in the prompt", ()
     )
   );
 });
+
+test("a diff thread on a commit range names the range", () => {
+  const detail: FeedbackDetail = {
+    etag: "a".repeat(64),
+    resolution: null,
+    item: {
+      schema_version: 1,
+      id: "77777777-0000-4000-8000-000000000007",
+      status: "open",
+      anchor: {
+        target: {
+          kind: "git_diff_entry",
+          new_path: "a.py",
+          change_kind: "modified",
+          media_type: "text",
+          basis: { kind: "commit_range", base_oid: "1".repeat(40), head_oid: "2".repeat(40) },
+        },
+        selector: {
+          kind: "diff_range",
+          side: "old",
+          old_lines: { start_line: 3, end_line: 3 },
+          quote: { exact: "x = 1", prefix: "", suffix: "" },
+        },
+      },
+      created_at: "2026-12-01T08:00:00Z",
+      updated_at: "2026-12-01T08:00:00Z",
+      comments: [{ id: "c1", author: "user", body: "Why?", created_at: "2026-12-01T08:00:00Z" }],
+    },
+  };
+  const prompt = formatThreadPromptForAgent(detail, { workspaceName: "Demo" });
+  assert.ok(prompt.includes("- [77777777] `a.py:3` (git diff `111111111111..222222222222`, old side)"));
+});
