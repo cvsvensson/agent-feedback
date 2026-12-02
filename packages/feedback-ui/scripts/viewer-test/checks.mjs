@@ -1079,6 +1079,39 @@ export const checks = [
       () => menuAt(ctx, ".af-md-block[data-source-line='17'] .af-md-block-body", 0.1, 0.5, MENU_ADD),
       () => menuAt(ctx, ".af-md-block[data-source-line='3'] .af-md-block-body", 0.1, 0.5, MENU_ADD));
   }),
+  doc("sample.md", "a comment on words selected in a paragraph quotes those words, in the paragraph's context", "DESIGN §3.3 MarkdownBlock; §6.2 Creating Comments", async (ctx) => {
+    await open(ctx, "sample.md");
+    const before = await threads(ctx, "sample.md");
+    const words = "immutable anchors";
+    const r = await ctx.page.eval((w) => {
+      const text = document.querySelector(".af-md-block[data-source-line='3'] .af-md-p").firstChild;
+      const range = document.createRange();
+      range.setStart(text, text.textContent.indexOf(w));
+      range.setEnd(text, text.textContent.indexOf(w) + w.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return __t.rect(range);
+    }, words);
+    same(await rightClickMenu(ctx, r.left + r.width / 2, r.top + r.height / 2), ["Copy", MENU_ADD, MENU_WHOLE], "menu entries with a selection");
+    await chooseMenu(ctx, MENU_ADD);
+    const header = await ctx.page.eval(() => document.querySelector(".af-inline-composer-header")?.textContent);
+    expect(header?.includes(words), `composer header "${header}"`);
+    await typeAndSave(ctx, "Viewer test: comment on selected words.");
+    const sel = (await newThread(ctx, before, "sample.md")).item.anchor.selector;
+    same(
+      [sel.kind, sel.source_lines, sel.quote],
+      [
+        "markdown_block",
+        { start_line: 3, end_line: 3 },
+        {
+          exact: words,
+          prefix: "AgentFeedback coordinates human and AI agent review rounds through ",
+          suffix: " and ephemeral live re-anchoring.",
+        },
+      ],
+      "anchor"
+    );
+  }),
   doc("sample.md", "Raw shows the source and Preview brings the rendered blocks back", "checklist: sample.md; DESIGN §6.2 Single Top Strip", async (ctx) => {
     await clickButton(ctx, ".af-top-strip-left", "Raw");
     await ctx.page.waitFor("the raw source", () => __t.shown(".af-md-raw-host")[0]?.textContent.includes("# Architecture"));

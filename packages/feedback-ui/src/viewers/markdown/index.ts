@@ -1,6 +1,7 @@
 import type {
   FeedbackDetail,
   LineSpan,
+  TextQuote,
   ThreadId,
 } from "@agent-feedback/protocol";
 import type {
@@ -17,6 +18,7 @@ import {
   type ParsedMarkdownDoc,
 } from "../../core/markdown.js";
 import {
+  DEFAULT_QUOTE_CONTEXT_CHARS,
   extractSelectorLineSpan,
   extractTextQuote,
   formatLineSpan,
@@ -143,6 +145,31 @@ function buildQuoteForSelection(
   };
 }
 
+/** The selected words with the rendered text before and after them in `body`; null when the selection leaves `body`. */
+function quoteWithinBlock(body: Element, range: Range, raw: string): TextQuote | null {
+  if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) {
+    return null;
+  }
+  const textOfBody = (clip: (r: Range) => void): string => {
+    const r = document.createRange();
+    r.selectNodeContents(body);
+    clip(r);
+    return r.toString();
+  };
+  const exact = raw.trim();
+  const lead = raw.slice(0, raw.indexOf(exact));
+  const trail = raw.slice(lead.length + exact.length);
+  return {
+    exact,
+    prefix: (
+      textOfBody((r) => r.setEnd(range.startContainer, range.startOffset)) + lead
+    ).slice(-DEFAULT_QUOTE_CONTEXT_CHARS),
+    suffix: (
+      trail + textOfBody((r) => r.setStart(range.endContainer, range.endOffset))
+    ).slice(0, DEFAULT_QUOTE_CONTEXT_CHARS),
+  };
+}
+
 export const markdownViewerFactory: ViewerFactory = {
   mount(container: HTMLElement, initialProps: ViewerProps): ViewerInstance {
     let props = initialProps;
@@ -157,6 +184,7 @@ export const markdownViewerFactory: ViewerFactory = {
     let activeDraft: DraftAnchorInput | null = null;
     let activeDraftTargetOrdinal: number | "whole" | null = null;
     let draftBody = "";
+    let draftWords = "";
 
     const expandedThreadIds = new Set<ThreadId>();
     const replyDrafts = new Map<ThreadId, string>();
@@ -309,6 +337,7 @@ export const markdownViewerFactory: ViewerFactory = {
 
       activeDraft = draft;
       activeDraftTargetOrdinal = block.blockOrdinal;
+      draftWords = customQuote?.exact ?? "";
       props.callbacks.onStartDraftAnchor(draft);
       renderPreviewBlocks();
     }
@@ -325,6 +354,7 @@ export const markdownViewerFactory: ViewerFactory = {
       endBlock: ParsedMarkdownBlock;
       selectedText: string;
       rawSelected: string;
+      blockQuote: TextQuote | null;
     } | null {
       if (typeof window === "undefined") return null;
       const sel = window.getSelection();
@@ -333,10 +363,8 @@ export const markdownViewerFactory: ViewerFactory = {
       const selectedText = rawSelected.trim();
       if (!selectedText) return null;
 
-      if (sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        if (!stage.contains(range.commonAncestorContainer)) return null;
-      }
+      const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      if (range && !stage.contains(range.commonAncestorContainer)) return null;
 
       const anchorBlockEl = (
         sel.anchorNode instanceof HTMLElement
@@ -364,7 +392,13 @@ export const markdownViewerFactory: ViewerFactory = {
       const endBlock = parsedDoc.blocks.find((b) => b.blockOrdinal === endOrd);
       if (!startBlock || !endBlock) return null;
 
-      return { startBlock, endBlock, selectedText, rawSelected };
+      const body =
+        anchorBlockEl === focusBlockEl
+          ? anchorBlockEl.querySelector(":scope > .af-md-block-body")
+          : null;
+      const blockQuote =
+        body && range ? quoteWithinBlock(body, range, rawSelected) : null;
+      return { startBlock, endBlock, selectedText, rawSelected, blockQuote };
     }
 
     function resolveThreadBlockOrdinal(detail: FeedbackDetail): number | "whole" {
@@ -723,7 +757,7 @@ export const markdownViewerFactory: ViewerFactory = {
       if (activeDraftTargetOrdinal === block.blockOrdinal && activeDraft) {
         inlineSlot.appendChild(
           renderCommentComposer({
-            anchorLabel: `${block.blockKind} · ${lineBadgeText}`,
+            anchorLabel: `${block.blockKind} · ${lineBadgeText}${draftWords ? ` · “${draftWords}”` : ""}`,
             draft: activeDraft,
             initialBody: draftBody,
             onBodyChange: (b) => {
@@ -762,6 +796,10 @@ export const markdownViewerFactory: ViewerFactory = {
                 {
                   label: "Add Feedback Comment",
                   onSelect: () => {
+                    if (selSnap.blockQuote) {
+                      startBlockDraft(selSnap.startBlock, selSnap.blockQuote);
+                      return;
+                    }
                     const info = getMarkdownContent(props);
                     const quote = buildQuoteForSelection(
                       info.text,
