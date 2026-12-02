@@ -635,3 +635,33 @@ fn incoming_threads_are_listed_on_request_and_kept_by_pdf() {
     assert_eq!(listed.items.len(), 1);
     assert!(!listed.items[0].incoming);
 }
+
+#[test]
+fn thread_commands_do_not_reach_incoming_threads() {
+    let ws = setup_workspace();
+    fs::copy(fixture_path("sample.pdf"), ws.path().join("paper.pdf")).unwrap();
+    let created: FeedbackDetail = parse_stdout_json(
+        &cli(ws.path())
+            .args(["create", "--file", "paper.pdf", "--message", "Annotation", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let incoming = DiskFeedbackStore::new(store_layout(ws.path()).root())
+        .mutate_thread(created.item.id, None, &mut |item| {
+            item.origin = ThreadOrigin::PdfAnnotation { author: None };
+            item.incoming = true;
+            Ok(())
+        })
+        .unwrap();
+    let id = created.item.id.to_string();
+
+    cli(ws.path()).args(["get", &id]).assert().code(3);
+    cli(ws.path())
+        .args(["resolve", &id, "--as", "agent", "--expected-etag", created.etag.as_str()])
+        .assert()
+        .code(3);
+    let after = DiskFeedbackStore::new(store_layout(ws.path()).root())
+        .get(created.item.id)
+        .unwrap();
+    assert_eq!(after.etag, incoming.etag);
+}

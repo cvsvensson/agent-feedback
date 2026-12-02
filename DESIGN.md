@@ -217,7 +217,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 ### 3.5 Provenance & Incoming
 - **Trust boundary:** only the user's own input carries the user's authority. The store lies outside the workspace, so every thread in it was written by this installation, by the user or by an agent through it. Workspace content reaches the store only as imported PDF annotations, which another person may have written.
 - **`ThreadOrigin`:** `local` (created here by the user or an agent) or `pdf_annotation { author? }` (imported; `author` is the annotation's `/T`), stored with the thread.
-- **Incoming:** an imported annotation is Incoming until the user keeps it; an annotation that changes in the PDF rewrites the imported comments and makes its thread Incoming again. Incoming is not a status. Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`. The user keeps (`feedback.adopt`) or deletes (`feedback.dismiss`) them over stdio RPC, HTTP or CLI. A deleted imported thread leaves a marker in the store, so it does not come back on the next scan.
+- **Incoming:** an imported annotation is Incoming until the user keeps it; an annotation that changes in the PDF rewrites the imported comments and makes its thread Incoming again. Incoming is not a status. Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`, and its `get`, `reply`, `resolve`, `reopen` and `delete`, which agents run too, do not find them. The user keeps (`feedback.adopt`) or deletes (`feedback.dismiss`) them over stdio RPC, HTTP or CLI. A deleted imported thread leaves a marker in the store, so it does not come back on the next scan.
 
 ---
 

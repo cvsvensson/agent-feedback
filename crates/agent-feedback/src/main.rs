@@ -138,8 +138,10 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
             let service = open_service(cli.workspace.as_deref())?;
             run_list(&service, args, json)
         }
+        // Agents run the thread commands too, so like MCP they do not see Incoming threads;
+        // `list --incoming`, `adopt` and `dismiss` serve the user.
         Command::Get(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(cli.workspace.as_deref())?.for_agents();
             run_get(&service, args, json)
         }
         Command::Create(args) => {
@@ -147,19 +149,19 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
             run_create(&service, args, json, quiet)
         }
         Command::Reply(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(cli.workspace.as_deref())?.for_agents();
             run_reply(&service, args, json, quiet)
         }
         Command::Resolve(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(cli.workspace.as_deref())?.for_agents();
             run_resolve(&service, args, json, quiet)
         }
         Command::Reopen(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(cli.workspace.as_deref())?.for_agents();
             run_reopen(&service, args, json, quiet)
         }
         Command::Delete(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(cli.workspace.as_deref())?.for_agents();
             run_delete(&service, args, json, quiet)
         }
         Command::Adopt(args) => {
