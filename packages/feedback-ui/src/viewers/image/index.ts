@@ -368,7 +368,7 @@ export const imageViewerFactory: ViewerFactory = {
       clearChildren(overlaySvg);
       clearChildren(tagsLayer);
 
-      regions.drawMarkers(overlaySvg, tagsLayer, null, 0);
+      regions.drawMarkers(overlaySvg, tagsLayer, null);
     }
 
     function geometryToViewportBox(geom: Geometry2D): PopoverAnchorCoords {

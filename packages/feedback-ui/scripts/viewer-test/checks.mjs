@@ -539,18 +539,28 @@ async function menuAt(ctx, surface, fx, fy, label) {
   await chooseMenu(ctx, label);
 }
 
-/** Opens the card of the region whose top-left corner is at (fx, fy) of the document by its tag. */
-async function openRegionCard(ctx, surface, fx, fy) {
+/** A region's tag sits within this many px of the region's top-left corner. */
+const TAG_REACH = 30;
+
+/** The tag nearest the point (fx, fy) of the document: its rectangle, text, and distance in px. */
+async function nearestTag(ctx, surface, fx, fy) {
   const p = await docPoint(ctx, surface, fx, fy);
-  const tag = await ctx.page.eval(
+  return ctx.page.eval(
     (x, y) => {
-      const near = __t.shown(".af-spatial-tag").map((t) => ({ t, r: t.getBoundingClientRect() }));
-      near.sort((a, b) => Math.hypot(a.r.left - x, a.r.top - y) - Math.hypot(b.r.left - x, b.r.top - y));
-      return near[0] && __t.rect(near[0].t);
+      const near = __t.shown(".af-spatial-tag").map((t) => {
+        const r = t.getBoundingClientRect();
+        return { rect: __t.rect(t), text: t.textContent, distance: Math.hypot(r.left - x, r.top - y) };
+      });
+      return near.sort((a, b) => a.distance - b.distance)[0] ?? null;
     },
     p.x,
     p.y
   );
+}
+
+/** Opens the card of the region whose top-left corner is at (fx, fy) of the document by its tag. */
+async function openRegionCard(ctx, surface, fx, fy) {
+  const tag = (await nearestTag(ctx, surface, fx, fy))?.rect;
   expect(tag, "no region tag");
   await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
   await cardText(ctx);
@@ -850,6 +860,39 @@ export const checks = [
     await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
     const sel = (await newThread(ctx, before, "sample.pdf")).item.anchor.selector;
     expect(sel.snapshot?.sha256 && sel.context_snapshot?.sha256, "the region was saved without its crops");
+  }),
+  doc("sample.pdf", "a region keeps its #N when an earlier one is resolved and hidden, and its card shows the same #N", "DESIGN §6.2 Markers, Thread Cards", async (ctx) => {
+    const first = { x: 0.55, y: 0.3, w: 0.3, h: 0.06 };
+    const second = { x: 0.55, y: 0.74, w: 0.3, h: 0.06 };
+    const body = "Viewer test: the second numbered region.";
+    for (const [r, text] of [[first, "Viewer test: the first numbered region."], [second, body]]) {
+      await shiftDragRegion(ctx, PDF_PAGE, r);
+      await ctx.page.type(text);
+      await ctx.page.key("Enter", "Enter", 13, CTRL);
+      await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
+    }
+    const all = (await threads(ctx, "sample.pdf")).sort(
+      (a, b) => a.item.created_at.localeCompare(b.item.created_at) || a.item.id.localeCompare(b.item.id)
+    );
+    const want = `#${all.findIndex((d) => d.item.comments[0].body === body) + 1}`;
+    const tagOn = async (r) => {
+      for (let i = 0; i < 80; i++) {
+        const tag = await nearestTag(ctx, PDF_PAGE, r.x, r.y);
+        if (tag && tag.distance < TAG_REACH) return tag.text;
+        await sleep(100);
+      }
+      return null;
+    };
+    same(await tagOn(second), want, "the second region's tag before resolving the first");
+    await openRegionCard(ctx, PDF_PAGE, first.x, first.y);
+    await resolveOnCard(ctx, "sample.pdf", "Viewer test: resolved to hide it.", ["7 open", "Resolved (2)"]);
+    await closeCard(ctx);
+    expect((await nearestTag(ctx, PDF_PAGE, first.x, first.y)).distance >= TAG_REACH, "the resolved region's tag is still shown");
+    same(await tagOn(second), want, "the second region's tag after resolving the first");
+    await openRegionCard(ctx, PDF_PAGE, second.x, second.y);
+    same(await ctx.page.eval(() => __t.card().querySelector(".af-thread-number")?.textContent), want, "the card's number");
+    await shot(ctx, "sample-pdf-numbered-card");
+    await closeCard(ctx);
   }),
 
   // ------------------------------------------------------------------ sample.png

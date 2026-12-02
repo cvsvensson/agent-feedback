@@ -704,6 +704,12 @@ button.af-source-hint-chip:hover {
   cursor: default;
 }
 
+.af-thread-number {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--af-text-muted);
+}
+
 .af-stepper-count {
   font-size: 11px;
   color: var(--af-text-muted);

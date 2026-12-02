@@ -245,6 +245,9 @@ export function mountApp(
     getThreadReviewPosition(threadId) {
       return store.getReviewPosition(threadId);
     },
+    threadNumber(threadId) {
+      return store.getThreadNumber(threadId);
+    },
     onNavigateSourceHint: transport.openSourceHint
       ? (hint) => transport.openSourceHint!(hint)
       : undefined,

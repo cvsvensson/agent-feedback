@@ -28,6 +28,22 @@ export interface DocumentServerInfo {
   capabilities?: TransportCapabilities;
 }
 
+type ThreadOrder = { item: Pick<FeedbackDetail["item"], "id" | "created_at"> };
+
+function compareByCreation(a: ThreadOrder, b: ThreadOrder): number {
+  return a.item.created_at.localeCompare(b.item.created_at) || a.item.id.localeCompare(b.item.id);
+}
+
+/**
+ * The `#N` of thread `id`: its position among all of a file's `threads` by creation time (ties
+ * by id), whatever their status, so it changes only when an earlier thread is deleted.
+ */
+export function threadNumber(threads: readonly ThreadOrder[], id: ThreadId): number | null {
+  const self = threads.find((d) => d.item.id === id);
+  if (!self) return null;
+  return 1 + threads.filter((d) => compareByCreation(d, self) < 0).length;
+}
+
 export interface DocumentUiEffect {
   kind: "scroll_to_thread";
   threadId?: ThreadId;
@@ -334,11 +350,11 @@ export class DocumentViewerStore {
         matches.push(detail);
       }
     }
-    matches.sort((a, b) => {
-      const timeCmp = a.item.created_at.localeCompare(b.item.created_at);
-      return timeCmp !== 0 ? timeCmp : a.item.id.localeCompare(b.item.id);
-    });
-    return matches;
+    return matches.sort(compareByCreation);
+  }
+
+  getThreadNumber(id: ThreadId): number | null {
+    return threadNumber(this.getAllTargetThreads(), id);
   }
 
   /** Threads with markers in the document; an Incoming thread is shown only while selected. */

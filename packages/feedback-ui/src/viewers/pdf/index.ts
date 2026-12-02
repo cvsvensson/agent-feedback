@@ -775,8 +775,6 @@ export const pdfViewerFactory: ViewerFactory = {
     }
 
     function renderAllOverlays(): void {
-      let regionTagNum = 0;
-
       for (const pageRec of pages.values()) {
         clearChildren(pageRec.textHighlightSvg);
         clearChildren(pageRec.overlaySvg);
@@ -828,12 +826,7 @@ export const pdfViewerFactory: ViewerFactory = {
           }
         }
 
-        regionTagNum = regions.drawMarkers(
-          pageRec.overlaySvg,
-          pageRec.tagsLayer,
-          pageRec.pageNum,
-          regionTagNum
-        );
+        regions.drawMarkers(pageRec.overlaySvg, pageRec.tagsLayer, pageRec.pageNum);
       }
     }
 

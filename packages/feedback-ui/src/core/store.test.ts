@@ -8,6 +8,7 @@ import {
   type DocumentUiEffect,
   DocumentViewerStore,
   getTargetPath,
+  threadNumber,
 } from "./store.js";
 import { MockMemoryTransport } from "../transports/mock-memory.js";
 
@@ -384,4 +385,17 @@ test("an Incoming thread is counted apart, shown only while selected, and become
   assert.equal(store.getSnapshot().selectedThreadId, foreign.item.id);
   assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, incoming: 0, total: 2 });
   store.dispose();
+});
+
+test("threadNumber counts every thread of the file created before it, ties by id", () => {
+  const t = (id: string, created_at: string) => ({ item: { id, created_at } });
+  const threads = [
+    t("c", "2026-01-02T00:00:00Z"),
+    t("b", "2026-01-01T00:00:00Z"),
+    t("a", "2026-01-02T00:00:00Z"),
+  ];
+  assert.deepEqual(
+    ["a", "b", "c", "x"].map((id) => threadNumber(threads, id)),
+    [2, 1, 3, null]
+  );
 });

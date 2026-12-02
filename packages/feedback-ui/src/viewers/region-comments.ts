@@ -16,6 +16,7 @@ import {
   pointFromClientCoords,
   rectFromDragPoints,
 } from "../core/spatial.js";
+import { threadNumber } from "../core/store.js";
 import { clearChildren, el, focusNoScroll, svgEl } from "../ui/dom.js";
 import { markerSlug } from "../ui/format.js";
 import {
@@ -301,11 +302,8 @@ export function createRegionComments(host: RegionCommentsHost) {
       host.redrawMarkers();
       return true;
     },
-    /**
-     * Draws the saved and draft regions on `page` (`null`: anywhere) and the region being
-     * drawn; numbers the boxes' tags from `tagNum` and returns the next number.
-     */
-    drawMarkers(svg: SVGSVGElement, tags: HTMLElement, page: number | null, tagNum: number): number {
+    /** Draws the saved and draft regions on `page` (`null`: anywhere) and the region being drawn. */
+    drawMarkers(svg: SVGSVGElement, tags: HTMLElement, page: number | null): void {
       const props = host.props();
       const onPage = (sel: AnchorSelector): sel is SpatialSelector =>
         sel.kind === "spatial_region" && (page === null || sel.page === page);
@@ -319,7 +317,9 @@ export function createRegionComments(host: RegionCommentsHost) {
           select(detail.item.id);
         };
         if (geom.kind === "rect") {
-          tagNum += 1;
+          const number =
+            props.callbacks.threadNumber?.(detail.item.id) ??
+            threadNumber(props.threads, detail.item.id);
           const box = { x: geom.x, y: geom.y, width: geom.w, height: geom.h };
           svg.appendChild(svgEl("rect", { ...box, className: "af-spatial-box-hit", onClick }));
           svg.appendChild(svgEl("rect", { ...box, className: `af-spatial-box ${cls}`, onClick }));
@@ -328,7 +328,7 @@ export function createRegionComments(host: RegionCommentsHost) {
             {
               type: "button",
               className: `af-spatial-tag ${cls}`,
-              title: `Open comment #${tagNum}`,
+              title: `Open comment #${number}`,
               style: {
                 left: `${(geom.x * 100).toFixed(4)}%`,
                 top: `${(geom.y * 100).toFixed(4)}%`,
@@ -336,7 +336,7 @@ export function createRegionComments(host: RegionCommentsHost) {
               onMouseDown: (e: Event) => e.stopPropagation(),
               onClick,
             },
-            `#${tagNum}`
+            `#${number}`
           );
           if (geom.y < 0.05) tag.classList.add("is-inside-top");
           tags.appendChild(tag);
@@ -379,7 +379,6 @@ export function createRegionComments(host: RegionCommentsHost) {
           svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, className: "af-spatial-marquee" })
         );
       }
-      return tagNum;
     },
     /**
      * Opens the right-click menu; `addComment` comments where it was opened, and selected

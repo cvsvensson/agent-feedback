@@ -16,6 +16,13 @@ import {
   renderSourceHintChip,
 } from "../ui/format.js";
 
+declare module "@agent-feedback/protocol" {
+  interface ViewerCallbacks {
+    /** The `#N` shown on a thread's marker and card (`threadNumber` in `core/store`). */
+    threadNumber?(threadId: ThreadId): number | null;
+  }
+}
+
 export function highestPriorityStatus(
   threads: readonly FeedbackDetail[]
 ): FeedbackStatus | null {
@@ -284,6 +291,9 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       : null;
 
   const reviewPos = callbacks.getThreadReviewPosition?.(item.id) ?? null;
+  const number = callbacks.threadNumber?.(item.id) ?? null;
+  const numberEl =
+    number === null ? null : el("span", { className: "af-thread-number af-mono" }, `#${number}`);
 
   const handleStep = (direction: "prev" | "next") => {
     void callbacks.onStepThread?.(direction, item.id);
@@ -360,6 +370,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           "div",
           { className: "af-drag-title-group" },
           el("span", { className: "af-drag-grip", "aria-hidden": "true" }, "::"),
+          numberEl,
           stepperEl,
           originTagEl,
           ...driftBadges
@@ -398,6 +409,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             { className: "af-chevron-toggle" },
             createIcon(expanded ? "chevronDown" : "chevronRight", 13)
           ),
+          numberEl,
           stepperEl,
           originTagEl,
           ...driftBadges,
