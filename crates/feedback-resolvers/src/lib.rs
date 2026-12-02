@@ -23,7 +23,7 @@ pub use markdown_resolver::{
 };
 pub use pdf_annots::{
     extract_pdf_annotations, extract_pdf_annotations_from_bytes, locate_pdf_quote,
-    ExtractedPdfAnnotation,
+    visit_pdf_page_texts, ExtractedPdfAnnotation,
     PdfAnnotationSubtype, MAX_ANNOTATIONS_PER_PDF, MAX_PDF_BYTES,
 };
 pub use pipeline::{ResolverPipeline, SourceResolver};

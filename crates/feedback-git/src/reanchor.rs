@@ -8,9 +8,11 @@ use feedback_domain::{
     FeedbackItem, LineSpan, MarkdownBlockKind, NormRect, PdfPageHighlight, SafeRelativePath,
     Sha256Hex, SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
-use feedback_resolvers::{locate_pdf_quote, parse_markdown_blocks, ParsedMarkdownBlock};
 use feedback_resolvers::util::{
     common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, tail_chars,
+};
+use feedback_resolvers::{
+    locate_pdf_quote, parse_markdown_blocks, visit_pdf_page_texts, ParsedMarkdownBlock,
 };
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
@@ -1337,28 +1339,8 @@ fn compute_side_span<I: Iterator<Item = u32>>(iter: I) -> Option<LineSpan> {
 }
 
 // ============================================================================
-// PdfText & SpatialRegion re-anchoring (`lopdf` + NFKC/dehyphenation)
+// PdfText & SpatialRegion re-anchoring (page text + NFKC/dehyphenation)
 // ============================================================================
-
-fn extract_pdf_pages_normalized(bytes: &[u8]) -> Result<Vec<(u32, String)>, String> {
-    let doc = lopdf::Document::load_mem(bytes).map_err(|err| err.to_string())?;
-    let pages = doc.get_pages();
-    let mut extracted = Vec::with_capacity(pages.len());
-
-    for page_num in pages.keys().copied() {
-        let chunks = doc.extract_text_chunks(&[page_num]);
-        let mut raw_page = String::new();
-        for chunk in chunks.into_iter().flatten() {
-            raw_page.push_str(&chunk);
-            if !raw_page.ends_with('\n') {
-                raw_page.push('\n');
-            }
-        }
-        extracted.push((page_num, normalize_pdf_text(&raw_page)));
-    }
-
-    Ok(extracted)
-}
 
 fn reanchor_pdf_text(
     bytes: &[u8],
@@ -1366,12 +1348,6 @@ fn reanchor_pdf_text(
     quote: &TextQuote,
     outline_path: &[String],
 ) -> AnchorResolution {
-    let pages = match extract_pdf_pages_normalized(bytes) {
-        Ok(pages) if !pages.is_empty() => pages,
-        Ok(_) => return detached("PDF document contains no pages"),
-        Err(err) => return detached(format!("failed to parse PDF for re-anchoring: {err}")),
-    };
-
     let norm_exact = normalize_pdf_text(&quote.exact);
     if norm_exact.is_empty() {
         return detached("PdfText selector has empty normalized quote");
@@ -1381,28 +1357,34 @@ fn reanchor_pdf_text(
     let norm_prefix = normalize_pdf_text(&quote.prefix);
     let norm_suffix = normalize_pdf_text(&quote.suffix);
 
+    let mut has_pages = false;
     let mut matches: Vec<(f64, u32)> = Vec::new();
-    for (page_num, page_text) in &pages {
+    let visited = visit_pdf_page_texts(bytes, |page_num, raw_text| {
+        has_pages = true;
+        let page_text = normalize_pdf_text(raw_text);
         let mut search_from = 0;
         while let Some(rel) = page_text[search_from..].find(&norm_exact) {
             let start = search_from + rel;
             let end = start + norm_exact.len();
             let score = score_pdf_occurrence(
-                page_text,
+                &page_text,
                 start,
                 end,
-                *page_num,
+                page_num,
                 orig_page,
                 &norm_prefix,
                 &norm_suffix,
             );
-            matches.push((score, *page_num));
-            let step = page_text[start..]
-                .chars()
-                .next()
-                .map_or(1, char::len_utf8);
+            matches.push((score, page_num));
+            let step = page_text[start..].chars().next().map_or(1, char::len_utf8);
             search_from = start + step;
         }
+    });
+    if let Err(err) = visited {
+        return detached(format!("failed to parse PDF for re-anchoring: {err}"));
+    }
+    if !has_pages {
+        return detached("PDF document contains no pages");
     }
 
     if matches.is_empty() {
@@ -1538,13 +1520,15 @@ fn reanchor_spatial_workspace(
     if let (Some(orig_page), Some(nearby)) = (page, nearby_text) {
         let norm_nearby = normalize_pdf_text(nearby);
         if !norm_nearby.is_empty() {
-            if let Ok(pages) = extract_pdf_pages_normalized(bytes) {
-                let mut found_pages: Vec<u32> = pages
-                    .iter()
-                    .filter_map(|(p, txt)| txt.contains(&norm_nearby).then_some(*p))
-                    .collect();
-                found_pages.sort_by_key(|p| p.abs_diff(orig_page));
-                if let Some(&new_page) = found_pages.first() {
+            let mut nearest: Option<u32> = None;
+            let visited = visit_pdf_page_texts(bytes, |p, raw_text| {
+                let closer = nearest.is_none_or(|n| p.abs_diff(orig_page) < n.abs_diff(orig_page));
+                if closer && normalize_pdf_text(raw_text).contains(&norm_nearby) {
+                    nearest = Some(p);
+                }
+            });
+            if visited.is_ok() {
+                if let Some(new_page) = nearest {
                     if new_page != orig_page {
                         return AnchorResolution {
                             status: AnchorDriftStatus::Shifted,

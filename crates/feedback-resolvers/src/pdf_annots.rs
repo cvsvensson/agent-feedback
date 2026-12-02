@@ -10,8 +10,8 @@ use feedback_domain::{
 };
 use lopdf::content::Content;
 use lopdf::{
-    decode_text_string, DecompressError, Dictionary, Document, Encoding, Object, ObjectId,
-    StringFormat,
+    decode_text_string, DecompressError, Dictionary, Document, Encoding, LoadOptions, Object,
+    ObjectId, StringFormat,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -30,12 +30,20 @@ const MAX_AUTHOR_CHARS: usize = 200;
 /// Bytes read from one annotation text entry. Every annotation can reference the same large
 /// string or stream, so without this bound one PDF could expand to gigabytes of comments.
 const MAX_TEXT_ENTRY_BYTES: usize = 16 * 1024;
-/// Bytes one PDF may decompress for page text (content streams and font CMaps), summed over
-/// all pages. A text page decompresses to tens of kilobytes, so this covers hundreds of
-/// annotated pages; past it, annotations are imported without quotes and nearby text.
-const MAX_PAGE_TEXT_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+/// Bytes one PDF may decompress for page text (content streams and font CMaps, each CMap
+/// counted with its [`CmapSize::expansion`]), summed over all pages. A text page decompresses
+/// to tens of kilobytes, so this covers the text of documents of hundreds of pages; past it,
+/// pages are read without text.
+const MAX_PAGE_TEXT_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 /// Memory one page's text index may hold; a real page holds a few kilobytes of text.
 const MAX_PAGE_TEXT_BYTES: usize = 1024 * 1024;
+/// Sum of the [`CmapSize::expansion`]s of one page's fonts. lopdf spends up to a few hundred
+/// bytes per unit; a font's CMap usually expands to a few hundred units. Fonts past it are not
+/// read.
+const MAX_PAGE_CMAP_EXPANSION: usize = 1 << 16;
+/// Bytes any one object stream or cross-reference stream may decompress to while a PDF loads;
+/// real ones hold kilobytes to a few megabytes. lopdf bounds each stream, not their sum.
+const MAX_LOAD_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 /// Largest PDF whose annotations are imported.
 pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
@@ -255,11 +263,21 @@ pub fn extract_pdf_annotations_from_bytes(
     .unwrap_or_else(|_| Err(parse_error("the PDF parser panicked".to_string())))
 }
 
+fn load_pdf(bytes: &[u8]) -> lopdf::Result<Document> {
+    Document::load_mem_with_options(
+        bytes,
+        LoadOptions {
+            max_decompressed_size: Some(MAX_LOAD_STREAM_BYTES),
+            ..LoadOptions::default()
+        },
+    )
+}
+
 fn extract_annotations(
     pdf_rel_path: &SafeRelativePath,
     bytes: &[u8],
 ) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
-    let doc = Document::load_mem(bytes).map_err(|err| ResolverError::Parse {
+    let doc = load_pdf(bytes).map_err(|err| ResolverError::Parse {
         path: pdf_rel_path.to_string(),
         message: format!("failed to parse PDF: {err}"),
     })?;
@@ -1114,30 +1132,175 @@ fn build_page_text_index(doc: &Document, page_id: ObjectId, budget: &mut usize) 
     PageTextIndex { full_text, runs }
 }
 
-/// The font's encoding, charging its `/ToUnicode` CMap to `budget`.
-fn font_encoding<'a>(
+struct FontText<'a> {
+    encoding: Encoding<'a>,
+    /// Most UTF-16 units the encoding decodes one byte of a string to.
+    units_per_byte: usize,
+}
+
+/// The font's encoding, charging its `/ToUnicode` CMap and the CMap's [`CmapSize::expansion`]
+/// to `budget`, and the expansion to `cmap_allowance`. `None` when the font's text is not read.
+fn font_text<'a>(
     doc: &'a Document,
     font: &'a Dictionary,
     budget: &mut usize,
-) -> Option<Encoding<'a>> {
+    cmap_allowance: &mut usize,
+) -> Option<FontText<'a>> {
     // lopdf does not report how much it decompressed, so the CMap is decoded once to measure it
     // and lopdf is held to exactly that size.
-    let cmap_len = match font
+    let mut cmap_len = 0;
+    let mut units_per_byte = 1;
+    if let Ok(stream) = font
         .get_deref(b"ToUnicode", doc)
         .and_then(Object::as_stream)
     {
-        Ok(stream) => match stream.get_plain_content_with_limit(*budget) {
-            Ok(cmap) => cmap.len(),
+        match stream.get_plain_content_with_limit(*budget) {
+            Ok(cmap) => {
+                let size = cmap_size(&cmap)?;
+                let charge = cmap.len().saturating_add(size.expansion);
+                if size.expansion > *cmap_allowance || charge > *budget {
+                    return None;
+                }
+                *cmap_allowance -= size.expansion;
+                *budget -= charge;
+                cmap_len = cmap.len();
+                units_per_byte = size.max_units;
+            }
             Err(lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) => {
                 *budget = 0;
                 return None;
             }
-            Err(_) => 0,
-        },
-        Err(_) => 0,
+            Err(_) => {}
+        }
+    }
+    let encoding = font.get_font_encoding_with_limit(doc, cmap_len).ok()?;
+    Some(FontText {
+        encoding,
+        units_per_byte,
+    })
+}
+
+struct CmapSize {
+    /// UTF-16 units in the map lopdf builds from the CMap: one entry per code of each mapping,
+    /// holding its whole destination.
+    expansion: usize,
+    /// Most UTF-16 units one code maps to.
+    max_units: usize,
+}
+
+/// The size of a ToUnicode CMap's `bfchar` and `bfrange` mappings once lopdf parses them.
+/// `None` when a mapping section does not read as such mappings.
+fn cmap_size(cmap: &[u8]) -> Option<CmapSize> {
+    let mut size = CmapSize {
+        expansion: 0,
+        max_units: 1,
     };
-    *budget -= cmap_len;
-    font.get_font_encoding_with_limit(doc, cmap_len).ok()
+    for (begin, is_range) in [(&b"beginbfchar"[..], false), (&b"beginbfrange"[..], true)] {
+        let mut from = 0;
+        while let Some(at) = find_bytes(&cmap[from..], begin) {
+            from += at + begin.len();
+            let mut tokens = CmapTokens {
+                rest: &cmap[from..],
+                last_units: 0,
+            };
+            loop {
+                let lo = match tokens.next()? {
+                    CmapToken::Code(code) => code?,
+                    CmapToken::End => break,
+                    _ => return None,
+                };
+                let hi = match is_range {
+                    true => match tokens.next()? {
+                        CmapToken::Code(code) => code?,
+                        _ => return None,
+                    },
+                    false => lo,
+                };
+                let width = usize::try_from(hi.checked_sub(lo)? + 1).ok()?;
+                let mut units = 0usize;
+                let mut add_dst = |dst_units: usize| {
+                    size.max_units = size.max_units.max(dst_units);
+                    units = units.saturating_add(dst_units);
+                };
+                match tokens.next()? {
+                    CmapToken::Code(_) => add_dst(tokens.last_units),
+                    CmapToken::Open if is_range => loop {
+                        match tokens.next()? {
+                            CmapToken::Code(_) => add_dst(tokens.last_units),
+                            CmapToken::Close => break,
+                            _ => return None,
+                        }
+                    },
+                    _ => return None,
+                }
+                size.expansion = size.expansion.saturating_add(width.saturating_mul(units));
+            }
+            // A tag in a comment of the section just read starts no section.
+            from = cmap.len() - tokens.rest.len();
+        }
+    }
+    Some(size)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+enum CmapToken {
+    /// A hex string, with its value when it has at most eight digits.
+    Code(Option<u64>),
+    Open,
+    Close,
+    /// Any word, such as the `endbfchar` that closes a section.
+    End,
+}
+
+struct CmapTokens<'a> {
+    rest: &'a [u8],
+    /// UTF-16 units in the last hex string read.
+    last_units: usize,
+}
+
+impl CmapTokens<'_> {
+    fn next(&mut self) -> Option<CmapToken> {
+        self.skip_space_and_comments();
+        let token = match *self.rest.first()? {
+            b'<' => {
+                // lopdf allows comments, which may hold `>`, between the units of a destination.
+                self.rest = &self.rest[1..];
+                let (mut digits, mut value) = (0usize, 0u64);
+                loop {
+                    self.skip_space_and_comments();
+                    let (&b, rest) = self.rest.split_first()?;
+                    self.rest = rest;
+                    if b == b'>' {
+                        break;
+                    }
+                    let digit = char::from(b).to_digit(16)?;
+                    digits += 1;
+                    value = value.wrapping_mul(16) + u64::from(digit);
+                }
+                self.last_units = digits.div_ceil(4).max(1);
+                return Some(CmapToken::Code((digits <= 8).then_some(value)));
+            }
+            b'[' => CmapToken::Open,
+            b']' => CmapToken::Close,
+            _ => CmapToken::End,
+        };
+        self.rest = &self.rest[1..];
+        Some(token)
+    }
+
+    fn skip_space_and_comments(&mut self) {
+        loop {
+            self.rest = self.rest.trim_ascii_start();
+            let Some(comment) = self.rest.strip_prefix(b"%") else {
+                return;
+            };
+            let eol = comment.iter().position(|&b| b == b'\n' || b == b'\r');
+            self.rest = &comment[eol.unwrap_or(comment.len())..];
+        }
+    }
 }
 
 fn extract_raw_text_runs(
@@ -1148,9 +1311,12 @@ fn extract_raw_text_runs(
     let Ok(fonts) = doc.get_page_fonts(page_id) else {
         return Vec::new();
     };
-    let encodings: BTreeMap<Vec<u8>, Encoding<'_>> = fonts
+    let mut cmap_allowance = MAX_PAGE_CMAP_EXPANSION;
+    let fonts: BTreeMap<Vec<u8>, FontText<'_>> = fonts
         .into_iter()
-        .filter_map(|(name, font)| font_encoding(doc, font, budget).map(|enc| (name, enc)))
+        .filter_map(|(name, font)| {
+            font_text(doc, font, budget, &mut cmap_allowance).map(|text| (name, text))
+        })
         .collect();
 
     // A failed decompression has spent the rest of the budget.
@@ -1168,7 +1334,7 @@ fn extract_raw_text_runs(
     let mut lm = IDENTITY_MATRIX;
     let mut leading = 0.0f64;
     let mut font_size = 12.0f64;
-    let mut current_encoding: Option<&Encoding<'_>> = None;
+    let mut current_font: Option<&FontText<'_>> = None;
 
     // Decoded one operation at a time: a whole decoded stream takes up to hundreds of times its
     // size in memory.
@@ -1202,7 +1368,7 @@ fn extract_raw_text_runs(
             }
             "Tf" => {
                 if let Some(Ok(font_name)) = op.operands.first().map(Object::as_name) {
-                    current_encoding = encodings.get(font_name);
+                    current_font = fonts.get(font_name);
                 }
                 if let Some(sz) = op.operands.get(1).and_then(op_as_f64) {
                     if sz.abs() > 0.0 {
@@ -1249,7 +1415,7 @@ fn extract_raw_text_runs(
                     lm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -leading], lm);
                     tm = lm;
                 }
-                let Some(encoding) = current_encoding else {
+                let Some(font) = current_font else {
                     continue;
                 };
                 let slice = if op.operator == "\"" {
@@ -1259,7 +1425,9 @@ fn extract_raw_text_runs(
                 };
 
                 let mut text = String::new();
-                collect_op_text(&mut text, encoding, slice);
+                if !collect_op_text(&mut text, font, slice, MAX_PAGE_TEXT_BYTES - held_bytes) {
+                    return Vec::new();
+                }
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -1328,14 +1496,30 @@ fn parse_op_matrix(operands: &[Object]) -> Option<[f64; 6]> {
     ])
 }
 
-fn collect_op_text(out: &mut String, encoding: &Encoding<'_>, operands: &[Object]) {
+/// Appends the text `operands` show to `out`; `false` when it could exceed `max_len` bytes.
+fn collect_op_text(
+    out: &mut String,
+    font: &FontText<'_>,
+    operands: &[Object],
+    max_len: usize,
+) -> bool {
     for operand in operands {
         match operand {
             Object::String(bytes, _) => {
-                let _ = encoding.write_to_string(bytes, out);
+                // A UTF-16 unit takes at most three bytes in UTF-8.
+                let most = bytes
+                    .len()
+                    .saturating_mul(font.units_per_byte)
+                    .saturating_mul(3);
+                if out.len().saturating_add(most) > max_len {
+                    return false;
+                }
+                let _ = font.encoding.write_to_string(bytes, out);
             }
             Object::Array(arr) => {
-                collect_op_text(out, encoding, arr);
+                if !collect_op_text(out, font, arr, max_len) {
+                    return false;
+                }
                 if !out.ends_with(' ') && !out.is_empty() {
                     out.push(' ');
                 }
@@ -1349,6 +1533,7 @@ fn collect_op_text(out: &mut String, encoding: &Encoding<'_>, operands: &[Object
             _ => {}
         }
     }
+    true
 }
 
 fn extract_quote_for_boxes(page_text: &PageTextIndex, pdf_boxes: &[PdfBox]) -> Option<TextQuote> {
@@ -1522,8 +1707,32 @@ pub fn locate_pdf_quote(
     catch_unwind(AssertUnwindSafe(|| locate_quote(pdf, page, quote, near_y))).ok()?
 }
 
+/// Calls `visit` with each page's number and text, in page order. A page's text is its text
+/// runs in content-stream order, one per line, read within the same bounds as the annotation
+/// scan; past them, pages have no text. Fails for PDFs over [`MAX_PDF_BYTES`], encrypted PDFs
+/// and parser errors and panics.
+pub fn visit_pdf_page_texts(pdf: &[u8], mut visit: impl FnMut(u32, &str)) -> Result<(), String> {
+    if pdf.len() as u64 > MAX_PDF_BYTES {
+        return Err(format!("PDF is larger than {MAX_PDF_BYTES} bytes"));
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let doc = load_pdf(pdf).map_err(|err| err.to_string())?;
+        if doc.is_encrypted() {
+            return Err("the PDF is encrypted".to_string());
+        }
+        let mut budget = MAX_PAGE_TEXT_DECOMPRESSED_BYTES;
+        for (page, page_id) in doc.get_pages() {
+            let runs = extract_raw_text_runs(&doc, page_id, &mut budget);
+            let lines: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+            visit(page, &lines.join("\n"));
+        }
+        Ok(())
+    }))
+    .unwrap_or_else(|_| Err("the PDF parser panicked".to_string()))
+}
+
 fn locate_quote(pdf: &[u8], page: u32, quote: &TextQuote, near_y: f64) -> Option<PdfPageHighlight> {
-    let doc = Document::load_mem(pdf).ok()?;
+    let doc = load_pdf(pdf).ok()?;
     if doc.is_encrypted() {
         return None;
     }
