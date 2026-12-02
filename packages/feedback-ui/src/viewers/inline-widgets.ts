@@ -16,13 +16,6 @@ import {
   renderSourceHintChip,
 } from "../ui/format.js";
 
-declare module "@agent-feedback/protocol" {
-  interface ViewerCallbacks {
-    /** The `#N` shown on a thread's marker and card (`threadNumber` in `core/store`). */
-    threadNumber?(threadId: ThreadId): number | null;
-  }
-}
-
 export function highestPriorityStatus(
   threads: readonly FeedbackDetail[]
 ): FeedbackStatus | null {

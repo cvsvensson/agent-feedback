@@ -42,6 +42,8 @@ export interface ViewerCallbacks {
   onShowChange?(threadId: ThreadId): void;
   onStepThread?(direction: StepDirection, currentThreadId: ThreadId): Promise<void> | void;
   getThreadReviewPosition?(threadId: ThreadId): { index: number; total: number } | null;
+  /** The `#N` shown on a thread's marker and card. */
+  threadNumber?(threadId: ThreadId): number | null;
   onNavigateSourceHint?(hint: SourceHint): void;
   resolveBlobUrl(sha256: Sha256Hex): string;
   readBlobBytes?(sha256: Sha256Hex): Promise<Uint8Array>;
