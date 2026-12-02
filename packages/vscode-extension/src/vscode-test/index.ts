@@ -117,6 +117,46 @@ function activeTabInput(): unknown {
   return vscode.window.tabGroups.activeTabGroup.activeTab?.input;
 }
 
+function isActiveCustomEditor(viewType: string, file: string): boolean {
+  const input = activeTabInput();
+  return (
+    input instanceof vscode.TabInputCustom &&
+    input.viewType === viewType &&
+    input.uri.fsPath === fileUri(file).fsPath
+  );
+}
+
+const VIEWER_FOR: Record<string, string> = {
+  ".pdf": "agentFeedback.pdfViewer",
+  ".png": "agentFeedback.imageViewer",
+};
+
+/** The file a thread is on, or null for a comment on a diff. */
+function targetFile(snap: SidebarSnapshot): string | null {
+  const target = snap.node.kind === "thread" ? snap.node.detail.item.anchor.target : null;
+  return target?.kind === "workspace_file" ? target.path : null;
+}
+
+/**
+ * Messages the extension posts to any webview. Webviews are sandboxed from the extension host,
+ * so what the extension sends them is what these checks can observe.
+ */
+const toWebviews: { type?: string; [key: string]: unknown }[] = [];
+
+function recordMessagesToWebviews(): void {
+  const probe = vscode.window.createWebviewPanel("agentFeedbackTest.probe", "probe", {
+    viewColumn: vscode.ViewColumn.Active,
+    preserveFocus: true,
+  });
+  const webviewClass = Object.getPrototypeOf(probe.webview) as vscode.Webview;
+  probe.dispose();
+  const original = webviewClass.postMessage;
+  webviewClass.postMessage = function (this: vscode.Webview, message: unknown) {
+    toWebviews.push(message as (typeof toWebviews)[number]);
+    return original.call(this, message);
+  };
+}
+
 const checks: Check[] = [
   {
     name: "sidebar and status bar after opening",
@@ -169,14 +209,7 @@ const checks: Check[] = [
         ["sample.png", "agentFeedback.imageViewer"],
       ] as const) {
         await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri(file));
-        await waitFor(`the ${viewType} tab for ${file}`, () => {
-          const input = activeTabInput();
-          return (
-            input instanceof vscode.TabInputCustom &&
-            input.viewType === viewType &&
-            input.uri.fsPath === fileUri(file).fsPath
-          );
-        });
+        await waitFor(`the ${viewType} tab for ${file}`, () => isActiveCustomEditor(viewType, file));
       }
       await vscode.window.showTextDocument(fileUri("sample.md"));
       await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri("sample.md"));
@@ -191,15 +224,41 @@ const checks: Check[] = [
     },
   },
   {
+    name: "a PDF viewer loads its comments and the file through the extension",
+    checklist: "sample.pdf: Open in AgentFeedback shows the PDF with its 2 open comments",
+    async run() {
+      await closeAllEditors();
+      toWebviews.length = 0;
+      await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri("sample.pdf"));
+      await waitFor("the comments on sample.pdf sent to its viewer", () =>
+        toWebviews.some((m) => {
+          const items = m.type === "rpc.response" && (m.result as { items?: { target_path: string }[] })?.items;
+          return Array.isArray(items) && items.filter((i) => i.target_path === "sample.pdf").length === 2;
+        })
+      );
+      await waitFor("the bytes of sample.pdf sent to its viewer", () =>
+        toWebviews.some((m) => {
+          const base64 = m.type === "rpc.response" && (m.result as { base64?: string })?.base64;
+          return typeof base64 === "string" && Buffer.from(base64, "base64").subarray(0, 5).toString() === "%PDF-";
+        })
+      );
+      await closeAllEditors();
+    },
+  },
+  {
     name: "stepping next/previous",
     checklist:
-      "Stepping: Alt+] opens the first open comment (sample.py 21–23) with 1/8; Alt+] and Alt+[ move through the 8 open comments in the order they were written",
+      "Stepping: Alt+] opens the first open comment (sample.py 21–23) with 1/8; Alt+] and Alt+[ move through the 8 open comments in the order they were written, opening the PDF and image viewers on their comments",
     async run(api) {
       await closeAllEditors();
-      const order = idsIn(api, "open");
+      const open = sections(api).get("open")!.threads;
+      const order = open.map(threadId);
       assert.equal(order.length, 8);
-      assert.ok(String(sections(api).get("open")!.threads[0]!.item.label).startsWith("sample.py:21"));
-      const expectAt = async (i: number) => {
+      assert.ok(String(open[0]!.item.label).startsWith("sample.py:21"));
+      const viewers = new Set<string>();
+      const step = async (command: string, i: number) => {
+        toWebviews.length = 0;
+        await vscode.commands.executeCommand(command);
         await waitFor(`step ${i + 1}/8`, () => api.activeThreadId() === order[i]);
         const native = api.editorThreads().find((t) => t.id === order[i]);
         if (native) {
@@ -208,15 +267,28 @@ const checks: Check[] = [
             native.thread.label
           );
         }
+        const file = targetFile(open[i]!);
+        const viewType = file && VIEWER_FOR[path.extname(file)];
+        if (file && viewType) {
+          viewers.add(viewType);
+          await waitFor(`the ${viewType} tab for ${file}`, () => isActiveCustomEditor(viewType, file));
+          await waitFor(`the viewer told to show ${i + 1}/8`, () =>
+            toWebviews.some(
+              (m) =>
+                m.type === "webview.selectThread" &&
+                m.threadId === order[i] &&
+                m.reviewIndex === i + 1 &&
+                m.reviewTotal === 8
+            )
+          );
+        }
       };
       for (let i = 0; i < 8; i++) {
-        await vscode.commands.executeCommand("agentFeedback.nextThread");
-        await expectAt(i);
+        await step("agentFeedback.nextThread", i);
       }
-      await vscode.commands.executeCommand("agentFeedback.nextThread");
-      await expectAt(0);
-      await vscode.commands.executeCommand("agentFeedback.prevThread");
-      await expectAt(7);
+      await step("agentFeedback.nextThread", 0);
+      await step("agentFeedback.prevThread", 7);
+      assert.deepEqual([...viewers].sort(), Object.values(VIEWER_FOR).sort(), "viewers stepped through");
       await closeAllEditors();
     },
   },
@@ -431,6 +503,7 @@ export async function run(): Promise<void> {
   assert.ok(ext, `extension ${EXTENSION_ID} not loaded`);
   const api = await ext.activate();
   assert.ok(api, "the extension did not return its test surface in test mode");
+  recordMessagesToWebviews();
 
   const results: CheckResult[] = [];
   for (const check of checks) {
