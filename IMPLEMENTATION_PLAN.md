@@ -10,14 +10,17 @@ The owner uses the latest `.vsix` in their real workflow; its status bar tooltip
 `cargo run -p xtask -- demo` resets `dist/demo-workspace/`, a folder with comments in every state and a checklist for testing a build by hand.
 
 ## Phase 2 — Open Review Items
-- Review the Incoming code (keep, delete, agent-facing filtering) for defects; a deep security review of the whole project waits until the tool is shared with others.
+- A deep security review of the whole project waits until the tool is shared with others.
+- The CLI cannot tell the user from an agent: an agent with a shell can run `list --incoming` and `adopt`, or start `serve`, and so keep an imported annotation (owner's decision: Keep only from the IDE or browser, or a confirmation an agent cannot answer).
+- An agent's `delete` without an etag, racing with a scan that turns the thread Incoming, still deletes it.
+- Loading a PDF bounds each compressed stream but not their total; a total needs support in `lopdf`.
 - Clean/smudge filters set in a repository's own Git config can still run during `git status`.
 
 ## Phase 3 — Tests That Check What the Agent Receives
 - **Golden corpus (done):** `crates/agent-feedback/tests/agent_view.rs` and `packages/feedback-protocol/src/prompt.golden.test.ts` compare what MCP, the CLI and the copied prompt give for every demo thread (plus a Typst PDF comment) with `fixtures/golden/` (`AGENT_FEEDBACK_BLESS=1` rewrites them); `edit_scenarios.rs` checks where comments go after scripted edits. Not covered: PDF region crops (no pure-Rust renderer) and Quarto.
-- **Agent round trip:** a fresh agent receives only the prompt and must identify the passage and the request; compare with ground truth.
+- **Agent round trip (run by hand):** a fresh agent receives only `fixtures/golden/prompts.txt` and the demo workspace and must identify the passage and the request; a second agent compares with ground truth. Not automated.
 - **Viewer (done):** `npm run test:viewer -w @agent-feedback/ui` (`packages/feedback-ui/scripts/test-viewer.mjs`) loads the real viewer bundle from `agent-feedback serve --http` in a headless Edge/Chrome/Chromium at 600×900 against a fresh demo workspace and checks, through the DevTools protocol with real mouse and keyboard input, what is drawn and clickable: CSP, strip counts, marker positions, cards, the right-click menu, the composer and its shortcuts, region drags and crops, zoom, dragged cards following their marker, Reply, Resolve, Incoming, stepping and Copy, on both PDFs and images where both have the behaviour. It saves a screenshot per document in `packages/feedback-ui/dist/viewer-test/`. It drives the standalone transport only. `npm run test:vscode` sees the VS Code webviews only from the extension side (webview content is out of its reach): it checks that a viewer's comments and file and the selection when stepping reach the webview. Not covered: anything clicked or drawn inside a VS Code webview (its card stepper, Show Change and Copy on cards, theme colours).
-- **Usability runs:** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1.
+- **Usability runs (run by hand):** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1. Open from the last run, for the owner to decide: region `#N` tags renumber when other comments are resolved and differ from the card stepper's count; a Markdown comment on a selection anchors the whole block; Markdown cards insert rows, stay open when stepping and ignore Escape, unlike PDF and image cards; delete has no confirmation or undo; a dragged card keeps its offset in screen pixels, so it covers its region again after zooming; the PDF region composer appears late and drops keystrokes typed meanwhile.
 
 ## Phase 4 — Other Operating Systems
 Run the gates and build the `.vsix` on Windows, macOS and Linux in CI. Needs a hosted repository (owner's decision).
