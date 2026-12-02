@@ -1354,6 +1354,16 @@ fn edited_pdf_annotation_updates_its_thread_and_needs_adopting_again() {
 }
 
 #[test]
+fn imported_annotation_text_is_bounded() {
+    let ws = TempDir::new().unwrap();
+    let huge = "x".repeat(1 << 20);
+    fs::write(ws.path().join("sample.pdf"), notes_pdf(&[("a", &huge)])).unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let listed = svc.list_feedback(&with_incoming()).unwrap();
+    assert!(listed.items[0].first_comment.len() < huge.len());
+}
+
+#[test]
 fn an_annotation_that_cannot_be_imported_does_not_fail_listing() {
     let ws = TempDir::new().unwrap();
     let pdf = notes_pdf(&[("a", "First"), ("b", "Second")]);

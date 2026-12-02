@@ -27,6 +27,9 @@ const MAX_GRAPHICS_STACK_DEPTH: usize = 64;
 const MAX_NEARBY_TEXT_CHARS: usize = 160;
 const MAX_REPLY_DEPTH: usize = 32;
 const MAX_AUTHOR_CHARS: usize = 200;
+/// Bytes read from one annotation text entry. Every annotation can reference the same large
+/// string or stream, so without this bound one PDF could expand to gigabytes of comments.
+const MAX_TEXT_ENTRY_BYTES: usize = 16 * 1024;
 
 /// Largest PDF whose annotations are imported.
 pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
@@ -646,17 +649,26 @@ fn decode_pdf_text_object(doc: &Document, obj: &Object) -> Option<String> {
     let bytes: &[u8] = match resolved {
         Object::String(b, _) => b.as_slice(),
         Object::Stream(stream) => {
-            owned_bytes = match stream.decompressed_content_with_limit(DEFAULT_MAX_DECOMPRESSED_SIZE)
-            {
-                Ok(data) => data,
-                Err(_) => stream.content.clone(),
-            };
+            owned_bytes = stream
+                .decompressed_content_with_limit(MAX_TEXT_ENTRY_BYTES)
+                .ok()?;
             &owned_bytes
         }
         _ => return None,
     };
 
-    decode_pdf_text_bytes(bytes)
+    decode_pdf_text_bytes(bounded_text_bytes(bytes))
+}
+
+/// At most [`MAX_TEXT_ENTRY_BYTES`] of `bytes`, without cutting a UTF-8 character in two.
+fn bounded_text_bytes(bytes: &[u8]) -> &[u8] {
+    let Some(head) = bytes.get(..MAX_TEXT_ENTRY_BYTES) else {
+        return bytes;
+    };
+    match std::str::from_utf8(head) {
+        Err(err) if err.error_len().is_none() => &head[..err.valid_up_to()],
+        _ => head,
+    }
 }
 
 fn decode_pdf_text_bytes(bytes: &[u8]) -> Option<String> {
