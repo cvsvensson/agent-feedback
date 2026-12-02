@@ -11,6 +11,7 @@ import type {
 import {
   clampGeometry2D,
   geometryAnchorPoint,
+  geometryScreenBox,
   pointFromClientCoords,
 } from "../../core/spatial.js";
 import { clearChildren, el, svgEl } from "../../ui/dom.js";
@@ -373,25 +374,12 @@ export const imageViewerFactory: ViewerFactory = {
 
     function geometryToViewportBox(geom: Geometry2D): PopoverAnchorCoords {
       const rect = frame.getBoundingClientRect();
-      const fw = rect.width || natW * zoom;
-      const fh = rect.height || natH * zoom;
-      const baseLeft = rect.left || panX;
-      const baseTop = rect.top || panY;
-      if (geom.kind === "rect") {
-        return {
-          left: baseLeft + geom.x * fw,
-          top: baseTop + geom.y * fh,
-          width: geom.w * fw,
-          height: geom.h * fh,
-        };
-      }
-      const pt = geometryAnchorPoint(geom);
-      return {
-        left: baseLeft + pt.x * fw,
-        top: baseTop + pt.y * fh,
-        width: 14,
-        height: 14,
-      };
+      return geometryScreenBox(geom, {
+        left: rect.left || panX,
+        top: rect.top || panY,
+        width: rect.width || natW * zoom,
+        height: rect.height || natH * zoom,
+      });
     }
 
     function centerOnThread(id: ThreadId): void {

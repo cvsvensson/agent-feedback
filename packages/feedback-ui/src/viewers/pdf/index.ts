@@ -15,7 +15,7 @@ import {
   clamp01,
   clampGeometry2D,
   clampNormRect,
-  geometryAnchorPoint,
+  geometryScreenBox,
   pointFromClientCoords,
 } from "../../core/spatial.js";
 import { createIcon } from "../../icons.js";
@@ -840,24 +840,12 @@ export const pdfViewerFactory: ViewerFactory = {
       const pageRec = pages.get(pageNum);
       if (!pageRec) return { left: 24, top: 44, width: 0, height: 0 };
       const rect = pageRec.wrapper.getBoundingClientRect();
-      const pw = rect.width || pageRec.wrapper.offsetWidth || pageRec.widthPx || 600;
-      const ph = rect.height || pageRec.wrapper.offsetHeight || pageRec.heightPx || 800;
-
-      if (geom.kind === "rect") {
-        return {
-          left: rect.left + geom.x * pw,
-          top: rect.top + geom.y * ph,
-          width: geom.w * pw,
-          height: geom.h * ph,
-        };
-      }
-      const pt = geometryAnchorPoint(geom);
-      return {
-        left: rect.left + pt.x * pw,
-        top: rect.top + pt.y * ph,
-        width: 14,
-        height: 14,
-      };
+      return geometryScreenBox(geom, {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width || pageRec.wrapper.offsetWidth || pageRec.widthPx || 600,
+        height: rect.height || pageRec.wrapper.offsetHeight || pageRec.heightPx || 800,
+      });
     }
 
     function scrollPageToThread(id: ThreadId): void {

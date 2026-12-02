@@ -153,6 +153,31 @@ export function geometryAnchorPoint(geometry: Geometry2D): {
 }
 
 /**
+ * Maps a region in `[0, 1]` coordinates of `box` to a box in the same units as `box`; a point
+ * becomes a 14-unit square at its location.
+ */
+export function geometryScreenBox(
+  geometry: Geometry2D,
+  box: { left: number; top: number; width: number; height: number }
+): { left: number; top: number; width: number; height: number } {
+  if (geometry.kind === "rect") {
+    return {
+      left: box.left + geometry.x * box.width,
+      top: box.top + geometry.y * box.height,
+      width: geometry.w * box.width,
+      height: geometry.h * box.height,
+    };
+  }
+  const pt = geometryAnchorPoint(geometry);
+  return {
+    left: box.left + pt.x * box.width,
+    top: box.top + pt.y * box.height,
+    width: 14,
+    height: 14,
+  };
+}
+
+/**
  * Computes source pixel crop bounds (`sx, sy, sw, sh`) with ~6% context margin
  * and output dimensions (`outWidth, outHeight`) capped at `<= 1568px` longest edge.
  */
