@@ -52,8 +52,6 @@ export interface RegionCommentsHost {
   regionDrawn(page: number | null, geometry: Geometry2D): void;
 }
 
-export type RegionComments = ReturnType<typeof createRegionComments>;
-
 /**
  * Region commenting shared by the PDF and image viewers: the right-click menu, region drags
  * (armed from the menu, or with Shift), and the floating composer and thread card, whose
@@ -86,6 +84,10 @@ export function createRegionComments(host: RegionCommentsHost) {
 
   const dragKey = (): string | null =>
     draft ? "draft" : host.props().selectedThreadId;
+  const dragOffset = (): PopoverDragOffset | null => {
+    const key = dragKey();
+    return key ? dragOffsets.get(key) ?? null : null;
+  };
 
   function anchor(): PopoverAnchorCoords {
     if (draft) return clickAnchor ?? draftAnchor?.() ?? CORNER;
@@ -96,17 +98,11 @@ export function createRegionComments(host: RegionCommentsHost) {
   function reposition(): void {
     const card = popoverHost.querySelector(".af-popover-card") as HTMLElement | null;
     if (!card) return;
-    const key = dragKey();
-    placement = positionFloatingPopover(card, anchor(), {
-      dragOffset: key ? dragOffsets.get(key) ?? null : null,
-    }).placement;
+    placement = positionFloatingPopover(card, anchor(), { dragOffset: dragOffset() }).placement;
   }
 
   const detachCardDrag = attachCardDragBehavior(popoverHost, {
-    getDragOffset: () => {
-      const key = dragKey();
-      return key ? dragOffsets.get(key) ?? null : null;
-    },
+    getDragOffset: dragOffset,
     getCurrentPlacement: () => placement,
     onDragOffsetChange: (offset) => {
       const key = dragKey();
