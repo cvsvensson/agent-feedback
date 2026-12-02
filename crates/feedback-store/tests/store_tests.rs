@@ -412,7 +412,7 @@ fn rewriting_a_thread_keeps_fields_unknown_to_this_version() {
 }
 
 #[test]
-fn deleting_an_imported_thread_marks_its_id_deleted() {
+fn a_deleted_imported_thread_cannot_come_back() {
     let dir = TempDir::new().unwrap();
     let store = DiskFeedbackStore::new(dir.path());
     let mut item = sample_item(None, "Imported");
@@ -422,4 +422,5 @@ fn deleting_an_imported_thread_marks_its_id_deleted() {
 
     store.delete(created.item.id, None).unwrap();
     assert!(store.is_deleted(created.item.id));
+    assert!(store.create(created.item).is_err());
 }

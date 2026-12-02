@@ -241,9 +241,10 @@ impl PdfSyncContext {
                 item.validate()?;
                 match self.store.create(item) {
                     Ok(saved) => (saved, "created"),
-                    // A concurrent sync persisted this deterministic thread first.
+                    // A concurrent sync persisted this deterministic thread first, or the
+                    // user deleted it meanwhile.
                     Err(StoreError::Domain(DomainError::Validation(_)))
-                        if self.store.get(id).is_ok() =>
+                        if self.store.get(id).is_ok() || self.store.is_deleted(id) =>
                     {
                         return Ok(false)
                     }

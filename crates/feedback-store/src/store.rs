@@ -266,6 +266,15 @@ impl FeedbackStore for DiskFeedbackStore {
                 )
                 .into());
             }
+            // Checked under the lock that `delete` takes, so a scan racing a delete cannot
+            // bring the thread back.
+            if !item.origin.is_local() && self.is_deleted(id) {
+                return Err(DomainError::validation_field(
+                    "id",
+                    format!("thread `{id}` was deleted"),
+                )
+                .into());
+            }
             self.write_thread_atomic(&item)
         })
     }
