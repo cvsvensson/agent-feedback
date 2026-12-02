@@ -21,22 +21,17 @@ import {
   rectFromDragPoints,
 } from "../../core/spatial.js";
 import { createIcon } from "../../icons.js";
-import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
+import { clearChildren, el, svgEl } from "../../ui/dom.js";
 import { markerSlug } from "../../ui/format.js";
 import {
-  attachCardDragBehavior,
   copyTextToClipboard,
   openContextMenu,
   type PopoverAnchorCoords,
-  type PopoverDragOffset,
-  positionFloatingPopover,
 } from "../../ui/popover.js";
 import {
   getEffectiveSelector,
-  renderCommentComposer,
-  renderThreadCard,
 } from "../inline-widgets.js";
-import { regionDraft } from "../region-comments.js";
+import { createRegionComments, regionDraft } from "../region-comments.js";
 
 type PdfJsModule = typeof import("pdfjs-dist");
 type PdfDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
@@ -234,17 +229,7 @@ export const pdfViewerFactory: ViewerFactory = {
     let drawStartNorm = { x: 0, y: 0 };
     let drawCurrentNorm = { x: 0, y: 0 };
 
-    let activeDraft: DraftAnchorInput | null = null;
-    let activeDraftPageNum = 1;
-    let activeDraftGeometry: Geometry2D | null = null;
-    let activeDraftClickCoords: PopoverAnchorCoords | null = null;
-    let draftBody = "";
     let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
-
-    const replyDrafts = new Map<ThreadId, string>();
-    const dragOffsets = new Map<string, PopoverDragOffset>();
-    let currentPlacement: "above" | "below" = "below";
-    let detachCardDrag: (() => void) | null = null;
     let hoveredTextThreadId: ThreadId | null = null;
 
     const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
@@ -257,6 +242,31 @@ export const pdfViewerFactory: ViewerFactory = {
     const scrollHost = el("div", { className: "af-pdf-scroll" });
     const pagesHost = el("div", { className: "af-pdf-pages" });
     const popoverHost = el("div", { className: "af-popover-host" });
+    const regions = createRegionComments({
+      popoverHost,
+      props: () => props,
+      threadAnchor: (detail) => {
+        const sel = getEffectiveSelector(detail);
+        if (sel.kind === "spatial_region" && sel.page) {
+          return pageAnchorToViewportCoords(sel.page, sel.geometry);
+        }
+        const seg = sel.kind === "pdf_text" ? sel.segments[0] : undefined;
+        return seg?.rects[0]
+          ? pageAnchorToViewportCoords(seg.page, { kind: "rect", ...seg.rects[0] })
+          : null;
+      },
+      anchorLabel: (detail) => {
+        const sel = getEffectiveSelector(detail);
+        const page =
+          sel.kind === "spatial_region"
+            ? sel.page
+            : sel.kind === "pdf_text"
+              ? sel.segments[0]?.page
+              : null;
+        return page ? `p.${page}` : undefined;
+      },
+      redrawMarkers: () => renderAllOverlays(),
+    });
 
     const pageStatusEl = el(
       "span",
@@ -690,7 +700,7 @@ export const pdfViewerFactory: ViewerFactory = {
       });
       updateCurrentPageIndicator();
       renderAllOverlays();
-      renderPopover();
+      regions.render();
 
       if (pendingScrollThreadId) {
         const targetId = pendingScrollThreadId;
@@ -818,8 +828,7 @@ export const pdfViewerFactory: ViewerFactory = {
                         return;
                       }
                       e.stopPropagation();
-                      activeDraft = null;
-                      props.callbacks.onSelectThread(detail.item.id);
+                      regions.select(detail.item.id);
                     },
                   })
                 );
@@ -832,8 +841,7 @@ export const pdfViewerFactory: ViewerFactory = {
             const geom = clampGeometry2D(sel.geometry);
             const selectThread = (e: Event) => {
               e.stopPropagation();
-              activeDraft = null;
-              props.callbacks.onSelectThread(detail.item.id);
+              regions.select(detail.item.id);
             };
 
             if (geom.kind === "rect") {
@@ -903,9 +911,10 @@ export const pdfViewerFactory: ViewerFactory = {
           }
         }
 
-        if (activeDraft) {
-          if (activeDraft.selector.kind === "pdf_text") {
-            for (const seg of activeDraft.selector.segments) {
+        const draft = regions.draft;
+        if (draft) {
+          if (draft.selector.kind === "pdf_text") {
+            for (const seg of draft.selector.segments) {
               if (seg.page !== pageRec.pageNum) continue;
               for (const r of seg.rects) {
                 pageRec.textHighlightSvg.appendChild(
@@ -920,10 +929,10 @@ export const pdfViewerFactory: ViewerFactory = {
               }
             }
           } else if (
-            activeDraft.selector.kind === "spatial_region" &&
-            activeDraft.selector.page === pageRec.pageNum
+            draft.selector.kind === "spatial_region" &&
+            draft.selector.page === pageRec.pageNum
           ) {
-            const geom = clampGeometry2D(activeDraft.selector.geometry);
+            const geom = clampGeometry2D(draft.selector.geometry);
             if (geom.kind === "rect") {
               pageRec.overlaySvg.appendChild(
                 svgEl("rect", {
@@ -994,63 +1003,6 @@ export const pdfViewerFactory: ViewerFactory = {
       };
     }
 
-    function activeDragKey(): string | null {
-      if (activeDraft) return "draft";
-      if (props.selectedThreadId) return props.selectedThreadId;
-      return null;
-    }
-
-    function currentPopoverAnchor(): PopoverAnchorCoords {
-      if (activeDraft) {
-        if (activeDraft.selector.kind === "whole_artifact") {
-          return { left: 24, top: 44, width: 0, height: 0 };
-        }
-        if (activeDraftGeometry) {
-          return (
-            activeDraftClickCoords ??
-            pageAnchorToViewportCoords(activeDraftPageNum, activeDraftGeometry)
-          );
-        }
-      }
-      if (props.selectedThreadId) {
-        const detail = props.threads.find(
-          (t) => t.item.id === props.selectedThreadId
-        );
-        if (detail) {
-          const sel = getEffectiveSelector(detail);
-          if (sel.kind === "spatial_region" && sel.page) {
-            return pageAnchorToViewportCoords(sel.page, sel.geometry);
-          }
-          if (sel.kind === "pdf_text" && sel.segments[0]) {
-            const firstSeg = sel.segments[0];
-            const firstRect = firstSeg.rects[0];
-            if (firstRect) {
-              return pageAnchorToViewportCoords(firstSeg.page, {
-                kind: "rect",
-                ...firstRect,
-              });
-            }
-          }
-          if (sel.kind === "whole_artifact") {
-            return { left: 24, top: 44, width: 0, height: 0 };
-          }
-        }
-      }
-      return { left: 24, top: 44, width: 0, height: 0 };
-    }
-
-    function repositionPopover(): void {
-      const card = popoverHost.querySelector(
-        ".af-popover-card"
-      ) as HTMLElement | null;
-      if (!card) return;
-      const key = activeDragKey();
-      const pos = positionFloatingPopover(card, currentPopoverAnchor(), {
-        dragOffset: key ? dragOffsets.get(key) ?? null : null,
-      });
-      currentPlacement = pos.placement;
-    }
-
     function scrollPageToThread(id: ThreadId): void {
       const detail = props.threads.find((t) => t.item.id === id);
       if (!detail) return;
@@ -1087,114 +1039,7 @@ export const pdfViewerFactory: ViewerFactory = {
         viewportHeight: vpH,
       });
       updateCurrentPageIndicator();
-      repositionPopover();
-    }
-
-    function bindCardDrag(card: HTMLElement, dragKey: string): void {
-      detachCardDrag?.();
-      detachCardDrag = attachCardDragBehavior(card, {
-        getDragOffset: () => dragOffsets.get(dragKey) ?? null,
-        getCurrentPlacement: () => currentPlacement,
-        onDragOffsetChange: (offset) => {
-          dragOffsets.set(dragKey, offset);
-          repositionPopover();
-        },
-      });
-    }
-
-    function clearDraftState(): void {
-      activeDraft = null;
-      activeDraftGeometry = null;
-      activeDraftClickCoords = null;
-      draftBody = "";
-      dragOffsets.delete("draft");
-      renderAllOverlays();
-      renderPopover();
-    }
-
-    function renderPopover(): void {
-      const activeEl =
-        typeof document !== "undefined" ? document.activeElement : null;
-      const hadDraftFocus = Boolean(
-        activeEl &&
-          activeEl.classList.contains("af-inline-textarea") &&
-          popoverHost.contains(activeEl)
-      );
-      const replyThreadId =
-        activeEl &&
-        activeEl.classList.contains("af-inline-reply-input") &&
-        popoverHost.contains(activeEl)
-          ? (activeEl.closest("[data-thread-id]") as HTMLElement | null)?.dataset
-              .threadId ?? null
-          : null;
-
-      detachCardDrag?.();
-      detachCardDrag = null;
-      clearChildren(popoverHost);
-
-      if (
-        activeDraft &&
-        (activeDraftGeometry || activeDraft.selector.kind === "whole_artifact")
-      ) {
-        const card = renderCommentComposer({
-          draft: activeDraft,
-          initialBody: draftBody,
-          onBodyChange: (b) => {
-            draftBody = b;
-          },
-          onSubmitted: clearDraftState,
-          onCancel: clearDraftState,
-          callbacks: props.callbacks,
-          floating: true,
-        });
-        popoverHost.appendChild(card);
-        repositionPopover();
-        bindCardDrag(card, "draft");
-        if (hadDraftFocus) {
-          focusNoScroll(
-            card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null
-          );
-        }
-        return;
-      }
-
-      if (props.selectedThreadId) {
-        const detail = props.threads.find(
-          (t) => t.item.id === props.selectedThreadId
-        );
-        if (detail) {
-          const anchorSel = getEffectiveSelector(detail);
-          const anchorLbl =
-            anchorSel.kind === "spatial_region" && anchorSel.page
-              ? `p.${anchorSel.page}`
-              : anchorSel.kind === "pdf_text" && anchorSel.segments[0]
-                ? `p.${anchorSel.segments[0].page}`
-                : undefined;
-
-          const card = renderThreadCard({
-            detail,
-            anchorLabel: anchorLbl,
-            expanded: true,
-            selected: true,
-            readonly: props.readonly,
-            floating: true,
-            initialReplyText: replyDrafts.get(detail.item.id) ?? "",
-            onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
-            onClosePopover: () => props.callbacks.onSelectThread(null),
-            callbacks: props.callbacks,
-          });
-          popoverHost.appendChild(card);
-          repositionPopover();
-          bindCardDrag(card, detail.item.id);
-          if (replyThreadId === detail.item.id) {
-            focusNoScroll(
-              card.querySelector(
-                ".af-inline-reply-input"
-              ) as HTMLTextAreaElement | null
-            );
-          }
-        }
-      }
+      regions.reposition();
     }
 
     async function createSpatialDraft(
@@ -1219,32 +1064,7 @@ export const pdfViewerFactory: ViewerFactory = {
         pageRec.canvas.width,
         pageRec.canvas.height
       );
-      activeDraft = draft;
-      activeDraftPageNum = pageNum;
-      activeDraftGeometry = clamped;
-      activeDraftClickCoords = clickCoords ?? null;
-      draftBody = "";
-      dragOffsets.delete("draft");
-      props.callbacks.onStartDraftAnchor(draft);
-      renderAllOverlays();
-      renderPopover();
-    }
-
-    function startWholeFileDraft(): void {
-      if (props.readonly) return;
-      const draft: DraftAnchorInput = {
-        target: props.target,
-        selector: { kind: "whole_artifact" },
-      };
-      activeDraft = draft;
-      activeDraftPageNum = 1;
-      activeDraftGeometry = null;
-      activeDraftClickCoords = { left: 24, top: 44, width: 0, height: 0 };
-      draftBody = "";
-      dragOffsets.delete("draft");
-      props.callbacks.onStartDraftAnchor(draft);
-      renderAllOverlays();
-      renderPopover();
+      regions.openDraft(draft, () => pageAnchorToViewportCoords(pageNum, clamped), clickCoords);
     }
 
     function extractPdfTextSelectionDraft(): {
@@ -1377,52 +1197,6 @@ export const pdfViewerFactory: ViewerFactory = {
       };
     }
 
-    function openPdfTextDraft(
-      extracted: {
-        draft: DraftAnchorInput;
-        pageNum: number;
-        anchorGeom: Geometry2D;
-      },
-      clickCoords?: PopoverAnchorCoords
-    ): void {
-      activeDraft = extracted.draft;
-      activeDraftPageNum = extracted.pageNum;
-      activeDraftGeometry = extracted.anchorGeom;
-      activeDraftClickCoords = clickCoords ?? null;
-      draftBody = "";
-      dragOffsets.delete("draft");
-      props.callbacks.onStartDraftAnchor(extracted.draft);
-      renderAllOverlays();
-      renderPopover();
-    }
-
-    function tryClickAwayClose(): void {
-      if (activeDraft !== null) {
-        const liveTa = popoverHost.querySelector(
-          ".af-inline-textarea"
-        ) as HTMLTextAreaElement | null;
-        const currentText = liveTa ? liveTa.value : draftBody;
-        if (currentText.trim().length > 0) {
-          return;
-        }
-        clearDraftState();
-        props.callbacks.onSelectThread(null);
-        return;
-      }
-      if (props.selectedThreadId) {
-        const liveReply = popoverHost.querySelector(
-          ".af-inline-reply-input"
-        ) as HTMLTextAreaElement | null;
-        const currentReply = liveReply
-          ? liveReply.value
-          : replyDrafts.get(props.selectedThreadId) ?? "";
-        if (currentReply.trim().length > 0) {
-          return;
-        }
-        props.callbacks.onSelectThread(null);
-      }
-    }
-
     function onPageMouseDown(pageNum: number, e: MouseEvent): void {
       if (e.button !== 0 || props.readonly) return;
       const targetEl = e.target as HTMLElement | null;
@@ -1483,11 +1257,10 @@ export const pdfViewerFactory: ViewerFactory = {
       const hitId = hitTestPdfTextThread(pageNum, e.clientX, e.clientY);
       if (hitId) {
         e.stopPropagation();
-        activeDraft = null;
-        props.callbacks.onSelectThread(hitId);
+        regions.select(hitId);
         return;
       }
-      tryClickAwayClose();
+      regions.clickAway();
     }
 
     function onPageContextMenu(pageNum: number, e: MouseEvent): void {
@@ -1537,7 +1310,11 @@ export const pdfViewerFactory: ViewerFactory = {
             label: "Add Feedback Comment",
             onSelect: () => {
               if (textSel) {
-                openPdfTextDraft(textSel, clickCoords);
+                regions.openDraft(
+                  textSel.draft,
+                  () => pageAnchorToViewportCoords(textSel.pageNum, textSel.anchorGeom),
+                  clickCoords
+                );
               } else {
                 void createSpatialDraft(
                   pageNum,
@@ -1556,7 +1333,7 @@ export const pdfViewerFactory: ViewerFactory = {
           {
             label: "Add Feedback Comment on Whole File",
             onSelect: () => {
-              startWholeFileDraft();
+              regions.startWholeFileDraft();
             },
           },
         ]);
@@ -1582,7 +1359,7 @@ export const pdfViewerFactory: ViewerFactory = {
         {
           label: "Add Feedback Comment on Whole File",
           onSelect: () => {
-            startWholeFileDraft();
+            regions.startWholeFileDraft();
           },
         },
       ]);
@@ -1592,7 +1369,7 @@ export const pdfViewerFactory: ViewerFactory = {
       if (e.target === scrollHost || e.target === pagesHost) {
         const sel = typeof window !== "undefined" ? window.getSelection() : null;
         if (sel && sel.isCollapsed === false) return;
-        tryClickAwayClose();
+        regions.clickAway();
       }
     };
 
@@ -1658,15 +1435,14 @@ export const pdfViewerFactory: ViewerFactory = {
     };
 
     const onScrollReposition = () => {
-      activeDraftClickCoords = null;
       updateCurrentPageIndicator();
-      repositionPopover();
+      regions.documentMoved();
     };
     const onResizeReposition = () => {
       if (fitWidthMode && pdfDoc) {
         fitToWidth();
       } else {
-        repositionPopover();
+        regions.reposition();
       }
     };
 
@@ -1679,7 +1455,7 @@ export const pdfViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onResizeReposition);
     }
 
-    root.addEventListener("af-clear-inline-draft", clearDraftState);
+    root.addEventListener("af-clear-inline-draft", regions.clearDraft);
 
     renderHeaderControls();
     syncControls();
@@ -1699,11 +1475,7 @@ export const pdfViewerFactory: ViewerFactory = {
           nextProps.content.kind === "binary" ? nextProps.content.sha256 : "";
 
         if (nextPath !== loadedPath || (nextSha && nextSha !== loadedSha)) {
-          activeDraft = null;
-          activeDraftGeometry = null;
-          activeDraftClickCoords = null;
-          draftBody = "";
-          dragOffsets.clear();
+          regions.reset();
           disarmOneShotRegion();
           pendingScrollThreadId = nextProps.selectedThreadId;
           void loadPdfDocument();
@@ -1711,7 +1483,7 @@ export const pdfViewerFactory: ViewerFactory = {
           renderHeaderControls();
           syncControls();
           renderAllOverlays();
-          renderPopover();
+          regions.render();
         }
       },
 
@@ -1723,13 +1495,13 @@ export const pdfViewerFactory: ViewerFactory = {
         pendingScrollThreadId = null;
         scrollPageToThread(id);
         renderAllOverlays();
-        renderPopover();
+        regions.render();
       },
 
       destroy(): void {
         loadSeq += 1;
         renderSeq += 1;
-        detachCardDrag?.();
+        regions.destroy();
         cancelActiveRenderTasks();
         if (pdfDoc) {
           void pdfDoc.destroy();
@@ -1743,7 +1515,7 @@ export const pdfViewerFactory: ViewerFactory = {
           window.removeEventListener("keydown", onWindowKeyDown);
           window.removeEventListener("resize", onResizeReposition);
         }
-        root.removeEventListener("af-clear-inline-draft", clearDraftState);
+        root.removeEventListener("af-clear-inline-draft", regions.clearDraft);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);
         }

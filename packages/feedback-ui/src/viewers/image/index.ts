@@ -4,7 +4,6 @@ import type {
   ViewportInfo,
 } from "@agent-feedback/protocol";
 import type {
-  DraftAnchorInput,
   ViewerFactory,
   ViewerInstance,
   ViewerProps,
@@ -16,21 +15,11 @@ import {
   pointFromClientCoords,
   rectFromDragPoints,
 } from "../../core/spatial.js";
-import { clearChildren, el, focusNoScroll, svgEl } from "../../ui/dom.js";
+import { clearChildren, el, svgEl } from "../../ui/dom.js";
 import { markerSlug } from "../../ui/format.js";
-import {
-  attachCardDragBehavior,
-  openContextMenu,
-  type PopoverAnchorCoords,
-  type PopoverDragOffset,
-  positionFloatingPopover,
-} from "../../ui/popover.js";
-import {
-  getEffectiveSelector,
-  renderCommentComposer,
-  renderThreadCard,
-} from "../inline-widgets.js";
-import { regionDraft } from "../region-comments.js";
+import { openContextMenu, type PopoverAnchorCoords } from "../../ui/popover.js";
+import { getEffectiveSelector } from "../inline-widgets.js";
+import { createRegionComments, regionDraft } from "../region-comments.js";
 
 export function clampImagePanToViewport(
   panX: number,
@@ -106,15 +95,7 @@ export const imageViewerFactory: ViewerFactory = {
     let drawStartNorm = { x: 0, y: 0 };
     let drawCurrentNorm = { x: 0, y: 0 };
 
-    let activeDraft: DraftAnchorInput | null = null;
-    let activeDraftClickCoords: PopoverAnchorCoords | null = null;
-    let draftBody = "";
     let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
-    const replyDrafts = new Map<ThreadId, string>();
-
-    const dragOffsets = new Map<string, PopoverDragOffset>();
-    let currentPlacement: "above" | "below" = "below";
-    let detachCardDrag: (() => void) | null = null;
 
     const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
     const standaloneTopStrip = externalHeaderHost
@@ -140,6 +121,17 @@ export const imageViewerFactory: ViewerFactory = {
     const tagsLayer = el("div", { className: "af-spatial-tags-layer" });
 
     const popoverHost = el("div", { className: "af-popover-host" });
+    const regions = createRegionComments({
+      popoverHost,
+      props: () => props,
+      threadAnchor: (detail) => {
+        const sel = getEffectiveSelector(detail);
+        return sel.kind === "spatial_region"
+          ? geometryToViewportBox(sel.geometry)
+          : null;
+      },
+      redrawMarkers: () => renderOverlay(),
+    });
 
     const zoomToggleBtn = el(
       "button",
@@ -268,8 +260,7 @@ export const imageViewerFactory: ViewerFactory = {
       transformLayer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
       stage.classList.toggle("af-image-can-pan", clamped.canPan);
       syncZoomReadout();
-      activeDraftClickCoords = null;
-      repositionPopover();
+      regions.documentMoved();
     }
 
     function fitToStage(): void {
@@ -379,7 +370,7 @@ export const imageViewerFactory: ViewerFactory = {
               centerOnThread(targetId);
             }
             renderOverlay();
-            renderPopover();
+            regions.render();
           };
           imgEl.src = srcUrl;
         }
@@ -403,8 +394,7 @@ export const imageViewerFactory: ViewerFactory = {
 
         const selectThread = (e: Event) => {
           e.stopPropagation();
-          activeDraft = null;
-          props.callbacks.onSelectThread(detail.item.id);
+          regions.select(detail.item.id);
         };
 
         if (geom.kind === "rect") {
@@ -471,8 +461,9 @@ export const imageViewerFactory: ViewerFactory = {
         }
       }
 
-      if (activeDraft && activeDraft.selector.kind === "spatial_region") {
-        const geom = clampGeometry2D(activeDraft.selector.geometry);
+      const draft = regions.draft;
+      if (draft && draft.selector.kind === "spatial_region") {
+        const geom = clampGeometry2D(draft.selector.geometry);
         if (geom.kind === "rect") {
           overlaySvg.appendChild(
             svgEl("rect", {
@@ -537,51 +528,6 @@ export const imageViewerFactory: ViewerFactory = {
       };
     }
 
-    function activeDragKey(): string | null {
-      if (activeDraft) return "draft";
-      if (props.selectedThreadId) return props.selectedThreadId;
-      return null;
-    }
-
-    function currentPopoverAnchor(): PopoverAnchorCoords {
-      if (activeDraft) {
-        if (activeDraft.selector.kind === "spatial_region") {
-          return (
-            activeDraftClickCoords ??
-            geometryToViewportBox(activeDraft.selector.geometry)
-          );
-        }
-        return { left: 24, top: 44, width: 0, height: 0 };
-      }
-      if (props.selectedThreadId) {
-        const detail = props.threads.find(
-          (t) => t.item.id === props.selectedThreadId
-        );
-        if (detail) {
-          const sel = getEffectiveSelector(detail);
-          if (sel.kind === "spatial_region") {
-            return geometryToViewportBox(sel.geometry);
-          }
-          if (sel.kind === "whole_artifact") {
-            return { left: 24, top: 44, width: 0, height: 0 };
-          }
-        }
-      }
-      return { left: 24, top: 44, width: 0, height: 0 };
-    }
-
-    function repositionPopover(): void {
-      const card = popoverHost.querySelector(
-        ".af-popover-card"
-      ) as HTMLElement | null;
-      if (!card) return;
-      const key = activeDragKey();
-      const pos = positionFloatingPopover(card, currentPopoverAnchor(), {
-        dragOffset: key ? dragOffsets.get(key) ?? null : null,
-      });
-      currentPlacement = pos.placement;
-    }
-
     function centerOnThread(id: ThreadId): void {
       const detail = props.threads.find((t) => t.item.id === id);
       if (!detail) return;
@@ -593,100 +539,6 @@ export const imageViewerFactory: ViewerFactory = {
         panX = sw / 2 - pt.x * natW * zoom;
         panY = sh / 2 - pt.y * natH * zoom;
         applyTransform();
-      }
-    }
-
-    function bindCardDrag(card: HTMLElement, dragKey: string): void {
-      detachCardDrag?.();
-      detachCardDrag = attachCardDragBehavior(card, {
-        getDragOffset: () => dragOffsets.get(dragKey) ?? null,
-        getCurrentPlacement: () => currentPlacement,
-        onDragOffsetChange: (offset) => {
-          dragOffsets.set(dragKey, offset);
-          repositionPopover();
-        },
-      });
-    }
-
-    function clearDraftState(): void {
-      activeDraft = null;
-      activeDraftClickCoords = null;
-      draftBody = "";
-      dragOffsets.delete("draft");
-      renderOverlay();
-      renderPopover();
-    }
-
-    function renderPopover(): void {
-      const activeEl =
-        typeof document !== "undefined" ? document.activeElement : null;
-      const hadDraftFocus = Boolean(
-        activeEl &&
-          activeEl.classList.contains("af-inline-textarea") &&
-          popoverHost.contains(activeEl)
-      );
-      const replyThreadId =
-        activeEl &&
-        activeEl.classList.contains("af-inline-reply-input") &&
-        popoverHost.contains(activeEl)
-          ? (activeEl.closest("[data-thread-id]") as HTMLElement | null)?.dataset
-              .threadId ?? null
-          : null;
-
-      detachCardDrag?.();
-      detachCardDrag = null;
-      clearChildren(popoverHost);
-
-      if (activeDraft) {
-        const card = renderCommentComposer({
-          draft: activeDraft,
-          initialBody: draftBody,
-          onBodyChange: (b) => {
-            draftBody = b;
-          },
-          onSubmitted: clearDraftState,
-          onCancel: clearDraftState,
-          callbacks: props.callbacks,
-          floating: true,
-        });
-        popoverHost.appendChild(card);
-        repositionPopover();
-        bindCardDrag(card, "draft");
-        if (hadDraftFocus) {
-          focusNoScroll(
-            card.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null
-          );
-        }
-        return;
-      }
-
-      if (props.selectedThreadId) {
-        const detail = props.threads.find(
-          (t) => t.item.id === props.selectedThreadId
-        );
-        if (detail) {
-          const card = renderThreadCard({
-            detail,
-            expanded: true,
-            selected: true,
-            readonly: props.readonly,
-            floating: true,
-            initialReplyText: replyDrafts.get(detail.item.id) ?? "",
-            onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
-            onClosePopover: () => props.callbacks.onSelectThread(null),
-            callbacks: props.callbacks,
-          });
-          popoverHost.appendChild(card);
-          repositionPopover();
-          bindCardDrag(card, detail.item.id);
-          if (replyThreadId === detail.item.id) {
-            focusNoScroll(
-              card.querySelector(
-                ".af-inline-reply-input"
-              ) as HTMLTextAreaElement | null
-            );
-          }
-        }
       }
     }
 
@@ -703,55 +555,7 @@ export const imageViewerFactory: ViewerFactory = {
         natW,
         natH
       );
-      activeDraft = draft;
-      activeDraftClickCoords = clickCoords ?? null;
-      draftBody = "";
-      dragOffsets.delete("draft");
-      props.callbacks.onStartDraftAnchor(draft);
-      renderOverlay();
-      renderPopover();
-    }
-
-    function startWholeFileDraft(): void {
-      if (props.readonly) return;
-      const draft: DraftAnchorInput = {
-        target: props.target,
-        selector: { kind: "whole_artifact" },
-      };
-      activeDraft = draft;
-      activeDraftClickCoords = { left: 24, top: 44, width: 0, height: 0 };
-      draftBody = "";
-      dragOffsets.delete("draft");
-      props.callbacks.onStartDraftAnchor(draft);
-      renderOverlay();
-      renderPopover();
-    }
-
-    function tryClickAwayClose(): void {
-      if (activeDraft !== null) {
-        const liveTa = popoverHost.querySelector(
-          ".af-inline-textarea"
-        ) as HTMLTextAreaElement | null;
-        const currentText = liveTa ? liveTa.value : draftBody;
-        if (currentText.trim().length > 0) {
-          return;
-        }
-        clearDraftState();
-        props.callbacks.onSelectThread(null);
-        return;
-      }
-      if (props.selectedThreadId) {
-        const liveReply = popoverHost.querySelector(
-          ".af-inline-reply-input"
-        ) as HTMLTextAreaElement | null;
-        const currentReply = liveReply
-          ? liveReply.value
-          : replyDrafts.get(props.selectedThreadId) ?? "";
-        if (currentReply.trim().length > 0) {
-          return;
-        }
-        props.callbacks.onSelectThread(null);
-      }
+      regions.openDraft(draft, () => geometryToViewportBox(clamped), clickCoords);
     }
 
     const onFrameMouseDown = (e: MouseEvent) => {
@@ -851,7 +655,7 @@ export const imageViewerFactory: ViewerFactory = {
         {
           label: "Add Feedback Comment on Whole File",
           onSelect: () => {
-            startWholeFileDraft();
+            regions.startWholeFileDraft();
           },
         },
       ]);
@@ -899,7 +703,7 @@ export const imageViewerFactory: ViewerFactory = {
       if (isPanning) {
         isPanning = false;
         if (!panMoved) {
-          tryClickAwayClose();
+          regions.clickAway();
         }
         return;
       }
@@ -969,12 +773,12 @@ export const imageViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onWindowResize);
     }
 
-    root.addEventListener("af-clear-inline-draft", clearDraftState);
+    root.addEventListener("af-clear-inline-draft", regions.clearDraft);
 
     renderHeaderControls();
     void loadImageArtifact();
     renderOverlay();
-    renderPopover();
+    regions.render();
 
     return {
       update(nextProps: ViewerProps): void {
@@ -988,29 +792,26 @@ export const imageViewerFactory: ViewerFactory = {
               : nextProps.target.display_name;
 
         if (nextPath !== loadedTargetPath) {
-          activeDraft = null;
-          activeDraftClickCoords = null;
-          draftBody = "";
-          dragOffsets.clear();
+          regions.reset();
           disarmOneShotRegion();
           pendingScrollThreadId = nextProps.selectedThreadId;
           void loadImageArtifact();
         }
         renderHeaderControls();
         renderOverlay();
-        renderPopover();
+        regions.render();
       },
 
       scrollToThread(id: ThreadId): void {
         pendingScrollThreadId = id;
         centerOnThread(id);
         renderOverlay();
-        renderPopover();
+        regions.render();
       },
 
       destroy(): void {
         loadSeq += 1;
-        detachCardDrag?.();
+        regions.destroy();
         revokeObjectUrl();
         frame.removeEventListener("mousedown", onFrameMouseDown);
         stage.removeEventListener("mousedown", onStageMouseDown);
@@ -1023,7 +824,7 @@ export const imageViewerFactory: ViewerFactory = {
           window.removeEventListener("keyup", onWindowKeyUp);
           window.removeEventListener("resize", onWindowResize);
         }
-        root.removeEventListener("af-clear-inline-draft", clearDraftState);
+        root.removeEventListener("af-clear-inline-draft", regions.clearDraft);
         if (externalHeaderHost) {
           clearChildren(externalHeaderHost);
         }
