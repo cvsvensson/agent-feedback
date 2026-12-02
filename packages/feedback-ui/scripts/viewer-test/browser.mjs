@@ -323,6 +323,10 @@ export class Page {
     await this.mouse("mouseReleased", x1, y1, { modifiers });
   }
 
+  async wheel(x, y, deltaY, { modifiers = 0 } = {}) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY, modifiers });
+  }
+
   async type(text) {
     await this.send("Input.insertText", { text });
   }

@@ -46,6 +46,7 @@ window.__t = {
 const MENU_ADD = "Add Feedback Comment";
 const MENU_REGION = "Add Feedback Comment on Region...";
 const MENU_WHOLE = "Add Feedback Comment on Whole File";
+const CTRL = 2;
 const SHIFT = 8;
 
 class CheckError extends Error {}
@@ -256,6 +257,8 @@ async function regionComment(ctx, file, surface, want, draw, body) {
 
 const PDF_PAGE = ".af-pdf-page[data-page='1']";
 const IMAGE = ".af-image-el";
+const PDF_SHORTCUT_REGION = { x: 0.1, y: 0.62, w: 0.2, h: 0.06 };
+const IMAGE_SHORTCUT_REGION = { x: 0.55, y: 0.1, w: 0.2, h: 0.12 };
 
 /** Rectangles of the "1 Introduction" text in the text layer and of the comment's highlight. */
 async function introAndHighlight(ctx) {
@@ -314,6 +317,222 @@ async function openCardByMarker(ctx, markerSelector, docSelector, message) {
   same(await layout(ctx, docSelector), before, "layout after opening the card");
 }
 
+/** Clicks a top-strip control by its accessible name or text (Zoom in, Zoom out, Fit). */
+async function stripControl(ctx, label) {
+  const r = await ctx.page.eval(
+    (l) =>
+      __t.rect(
+        __t.shown(".af-top-strip button").find(
+          (b) => b.getAttribute("aria-label") === l || b.textContent.trim() === l
+        )
+      ),
+    label
+  );
+  expect(r, `no "${label}" control in the top strip`);
+  const p = center(r);
+  await ctx.page.click(p.x, p.y);
+}
+
+/** The document's size, its zoom readout, and the first region box as fractions of the document. */
+async function zoomState(ctx, surface) {
+  return ctx.page.eval((s) => {
+    const d = __t.rect(document.querySelector(s));
+    const b = __t.rect(__t.shown(".af-spatial-box")[0]);
+    return {
+      width: d.width,
+      percent: parseFloat(__t.shown(".af-strip-zoom")[0].textContent),
+      box: [(b.left - d.left) / d.width, (b.top - d.top) / d.height, b.width / d.width, b.height / d.height],
+    };
+  }, surface);
+}
+
+/** Runs `act` and waits until the document's width is no longer `width` and has come to rest. */
+async function resized(ctx, surface, width, act) {
+  await act();
+  await ctx.page.waitFor(
+    "the document to change size",
+    (s, w) => Math.abs(document.querySelector(s).getBoundingClientRect().width - w) > 1,
+    surface,
+    width
+  );
+  await steady(ctx, "the document", () => zoomState(ctx, surface));
+  return zoomState(ctx, surface);
+}
+
+/**
+ * Zoom in, Fit, Zoom out, Fit: the document grows and shrinks as the readout says, Fit restores
+ * the fitted size, and the region box keeps its place on the document.
+ */
+async function zoomControls(ctx, surface) {
+  const fit = await zoomState(ctx, surface);
+  let now = fit;
+  for (const [control, bigger] of [["Zoom in", true], ["Fit", null], ["Zoom out", false], ["Fit", null]]) {
+    now = await resized(ctx, surface, now.width, () => stripControl(ctx, control));
+    if (bigger === null) {
+      expect(Math.abs(now.width - fit.width) <= 1, `after Fit the width is ${now.width.toFixed(1)}, fitted ${fit.width.toFixed(1)}`);
+    } else {
+      expect(now.width > fit.width === bigger, `after ${control} the width is ${now.width.toFixed(1)}, fitted ${fit.width.toFixed(1)}`);
+    }
+    const ratio = now.width / fit.width / (now.percent / fit.percent);
+    expect(Math.abs(ratio - 1) < 0.02, `after ${control} the readout says ${now.percent}% (fitted ${fit.percent}%) but the width is ${now.width.toFixed(1)} (fitted ${fit.width.toFixed(1)})`);
+    boxUnmoved(fit.box, now.box, `after ${control}`);
+  }
+}
+
+function boxUnmoved(before, after, when) {
+  expect(
+    before.every((v, i) => Math.abs(v - after[i]) < 0.003),
+    `${when} the region box is at ${after.map((v) => v.toFixed(3))} of the document, before at ${before.map((v) => v.toFixed(3))}`
+  );
+}
+
+/** Where the open card sits relative to its selected marker (left edges; card top to marker bottom). */
+async function cardFromMarker(ctx) {
+  const o = await ctx.page.eval(() => {
+    const card = __t.rect(__t.card());
+    const marker = __t.rect(__t.shown(".af-spatial-box.is-selected")[0]);
+    return card && marker && { dx: card.left - marker.left, dy: card.top - marker.bottom };
+  });
+  expect(o, "no open card with a selected marker");
+  return o;
+}
+
+/** Waits until `probe()` has returned the same value for 300 ms. */
+async function steady(ctx, what, probe) {
+  let last;
+  let since = Date.now();
+  const deadline = since + 8000;
+  while (Date.now() < deadline) {
+    const now = JSON.stringify(await probe());
+    if (now !== last) {
+      last = now;
+      since = Date.now();
+    } else if (Date.now() - since >= 300) {
+      return;
+    }
+    await sleep(50);
+  }
+  throw new CheckError(`${what} did not come to rest`);
+}
+
+/**
+ * Waits until the open card and its marker stay put: opening a card also loads the comment and
+ * brings it into view, and the card is drawn again when that arrives.
+ */
+async function cardSettled(ctx) {
+  await cardText(ctx);
+  await steady(ctx, "the card", () =>
+    ctx.page.eval(() => {
+      const card = __t.card();
+      if (card) card.__seen ??= Math.random();
+      return [card?.__seen, __t.rect(card), __t.rect(__t.shown(".af-spatial-box.is-selected")[0])];
+    })
+  );
+}
+
+/** Drags the open card by its grip and checks that it moved by the drag. */
+async function dragCard(ctx, dx, dy) {
+  const before = await rectOf(ctx, ".af-popover-card");
+  const grip = center(await rectOf(ctx, ".af-popover-card .af-drag-grip"));
+  await ctx.page.drag(grip.x, grip.y, grip.x + dx, grip.y + dy);
+  const after = await rectOf(ctx, ".af-popover-card");
+  same(
+    [Math.round(after.left - before.left), Math.round(after.top - before.top)],
+    [dx, dy],
+    "card movement for the drag"
+  );
+}
+
+/** Runs `act`, which moves the document, and checks the card keeps `offset` from its marker. */
+async function cardFollows(ctx, offset, what, act) {
+  const marker = await rectOf(ctx, ".af-spatial-box.is-selected");
+  await act();
+  await ctx.page.waitFor(
+    `the marker to move (${what})`,
+    (m) => {
+      const r = __t.shown(".af-spatial-box.is-selected")[0]?.getBoundingClientRect();
+      return r && (Math.abs(r.left - m.left) > 1 || Math.abs(r.top - m.top) > 1);
+    },
+    marker
+  );
+  await steady(ctx, "the card", () => cardFromMarker(ctx));
+  const now = await cardFromMarker(ctx);
+  expect(
+    Math.abs(now.dx - offset.dx) <= 1 && Math.abs(now.dy - offset.dy) <= 1,
+    `after ${what} the card is ${JSON.stringify(now)} from its marker, after the drag ${JSON.stringify(offset)}`
+  );
+}
+
+/** Draws a region with Shift+drag and waits for its composer. */
+async function shiftDragRegion(ctx, surface, r) {
+  const a = await docPoint(ctx, surface, r.x, r.y);
+  const b = await docPoint(ctx, surface, r.x + r.w, r.y + r.h);
+  await ctx.page.drag(a.x, a.y, b.x, b.y, { modifiers: SHIFT });
+  await ctx.page.waitFor("the composer", () =>
+    document.activeElement?.classList.contains("af-inline-textarea")
+  );
+}
+
+/** Saves a region comment with a composer shortcut and returns the created thread. */
+async function regionByShortcut(ctx, file, surface, r, body, modifiers) {
+  const before = await threads(ctx, file);
+  await shiftDragRegion(ctx, surface, r);
+  await ctx.page.type(body);
+  await ctx.page.key("Enter", "Enter", 13, modifiers);
+  await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
+  const created = await newThread(ctx, before, file);
+  same(created.item.comments.map((c) => c.body), [body], "messages of the new comment");
+  same(created.item.anchor.selector.kind, "spatial_region", "anchor kind");
+  return created;
+}
+
+async function escapeCancels(ctx, file, surface, r) {
+  const before = await threads(ctx, file);
+  await shiftDragRegion(ctx, surface, r);
+  await ctx.page.type("never saved");
+  await ctx.page.key("Escape", "Escape", 27);
+  await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
+  await nothingAppeared(ctx, file, before);
+}
+
+/** Opens the card of the region whose top-left corner is at (fx, fy) of the document by its tag. */
+async function openRegionCard(ctx, surface, fx, fy) {
+  const p = await docPoint(ctx, surface, fx, fy);
+  const tag = await ctx.page.eval(
+    (x, y) => {
+      const near = __t.shown(".af-spatial-tag").map((t) => ({ t, r: t.getBoundingClientRect() }));
+      near.sort((a, b) => Math.hypot(a.r.left - x, a.r.top - y) - Math.hypot(b.r.left - x, b.r.top - y));
+      return near[0] && __t.rect(near[0].t);
+    },
+    p.x,
+    p.y
+  );
+  expect(tag, "no region tag");
+  await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
+  await cardSettled(ctx);
+}
+
+async function replyOnCard(ctx, file, body) {
+  const id = await ctx.page.eval(() => __t.card().dataset.threadId);
+  await clickAt(ctx, ".af-popover-card .af-inline-reply-input");
+  await ctx.page.type(body);
+  await clickButton(ctx, ".af-popover-card", "Reply");
+  await ctx.page.waitFor("the reply in the card", (b) => __t.card()?.textContent.includes(b), body);
+  const detail = (await threads(ctx, file)).find((d) => d.item.id === id);
+  same([detail.item.status, detail.item.comments.at(-1).body], ["open", body], "status and last message");
+  same(await ctx.page.eval(() => __t.card()?.querySelector(".af-inline-reply-input")?.value), "", "reply box after Reply");
+}
+
+async function resolveOnCard(ctx, file, note, strip) {
+  const id = await ctx.page.eval(() => __t.card().dataset.threadId);
+  await clickAt(ctx, ".af-popover-card .af-inline-reply-input");
+  await ctx.page.type(note);
+  await clickButton(ctx, ".af-popover-card", "Resolve");
+  await stripIs(ctx, strip);
+  const detail = (await threads(ctx, file)).find((d) => d.item.id === id);
+  same([detail.item.status, detail.item.comments.at(-1).body], ["resolved", note], "status and last message");
+}
+
 // ---------------------------------------------------------------------------------------------
 
 const doc = (file, name, ref, run, extra = {}) => ({ name: `${file}: ${name}`, ref, run, ...extra });
@@ -355,6 +574,13 @@ export const checks = [
   doc("sample.pdf", 'the text highlight sits on "1 Introduction"', "checklist: sample.pdf", async (ctx) => {
     await open(ctx, "sample.pdf");
     await expectHighlightOnIntro(ctx);
+  }),
+  doc("sample.pdf", "only the PDF scrolls, not the page around it", "DESIGN §6.1 Target setup", async (ctx) => {
+    const page = await ctx.page.eval(() => {
+      const d = document.documentElement;
+      return { overflowX: d.scrollWidth - innerWidth, overflowY: d.scrollHeight - innerHeight };
+    });
+    same(page, { overflowX: 0, overflowY: 0 }, "page overflow (px)");
   }),
   doc("sample.pdf", "the region box is where the comment put it", "checklist: sample.pdf", async (ctx) => {
     const page = await rectOf(ctx, PDF_PAGE);
@@ -407,6 +633,26 @@ export const checks = [
     seen.push(await current());
     same(seen, ["1/2 highlight", "2/2 region", "1/2 highlight", "2/2 region"], "cards stepped through (› › Alt+[)");
     await closeCard(ctx);
+  }),
+  doc("sample.pdf", "Zoom in, Zoom out and Fit resize the page as the readout says; the region box stays on its place", "DESIGN §6.2 Single Top Strip", async (ctx) => {
+    await zoomControls(ctx, PDF_PAGE);
+  }),
+  doc("sample.pdf", "a dragged card keeps its place next to its marker when the page zooms and scrolls", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await clickAt(ctx, ".af-spatial-tag");
+    await cardSettled(ctx);
+    await dragCard(ctx, -40, -20);
+    const offset = await cardFromMarker(ctx);
+    await cardFollows(ctx, offset, "Zoom in", () => stripControl(ctx, "Zoom in"));
+    await cardFollows(ctx, offset, "scrolling", async () => {
+      const p = await docPoint(ctx, PDF_PAGE, 0.5, 0.1);
+      await ctx.page.wheel(p.x, p.y, 100);
+    });
+    await cardFollows(ctx, offset, "Fit", () => stripControl(ctx, "Fit"));
+  }),
+  doc("sample.pdf", "Reply on a card adds the note to the comment, which stays open", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await replyOnCard(ctx, "sample.pdf", "Viewer test: a reply on the PDF card.");
+    await stripIs(ctx, ["2 open"]);
+    await open(ctx, "sample.pdf");
   }),
   doc("sample.pdf", "right-click offers exactly the documented entries", "DESIGN §6.2 Creating Comments", async (ctx) => {
     const p = await docPoint(ctx, PDF_PAGE, 0.5, 0.97);
@@ -481,6 +727,16 @@ export const checks = [
     await open(ctx, "sample.pdf");
     await regionComment(ctx, "sample.pdf", PDF_PAGE, { x: 0.55, y: 0.86, w: 0.3, h: 0.06 }, (a, b) => ctx.page.drag(a.x, a.y, b.x, b.y, { modifiers: SHIFT }), "Viewer test: region via Shift+drag.");
   }),
+  doc("sample.pdf", "Ctrl+Enter in the composer saves the region comment and closes it", "DESIGN §6.2 Composer", async (ctx) => {
+    await regionByShortcut(ctx, "sample.pdf", PDF_PAGE, PDF_SHORTCUT_REGION, "Viewer test: saved with Ctrl+Enter.", CTRL);
+  }),
+  doc("sample.pdf", "Escape in the composer cancels the region comment and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
+    await escapeCancels(ctx, "sample.pdf", PDF_PAGE, { x: 0.6, y: 0.62, w: 0.2, h: 0.05 });
+  }),
+  doc("sample.pdf", "Resolve with a note on a card resolves the comment with that note", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await openRegionCard(ctx, PDF_PAGE, PDF_SHORTCUT_REGION.x, PDF_SHORTCUT_REGION.y);
+    await resolveOnCard(ctx, "sample.pdf", "Viewer test: resolved from the PDF card.", ["5 open", "Resolved (1)"]);
+  }),
 
   // ------------------------------------------------------------------ sample.png
   doc("sample.png", "open and to-review markers are present and look different", "checklist: sample.png; DESIGN §6.2 Markers", async (ctx) => {
@@ -519,6 +775,40 @@ export const checks = [
     same(axis.item.comments.at(-1).body, "Viewer test: the labels are still missing.", "last message");
     await closeCard(ctx);
   }),
+  doc("sample.png", "Zoom in, Zoom out, Fit and Ctrl+wheel resize the image as the readout says; the region box stays on its place", "DESIGN §6.2 Single Top Strip, ImageSvgViewer", async (ctx) => {
+    await zoomControls(ctx, IMAGE);
+    const fit = await zoomState(ctx, IMAGE);
+    const p = await docPoint(ctx, IMAGE, 0.5, 0.5);
+    const wheeled = await resized(ctx, IMAGE, fit.width, () => ctx.page.wheel(p.x, p.y, -100, { modifiers: CTRL }));
+    expect(wheeled.width > fit.width, `after Ctrl+wheel up the width is ${wheeled.width.toFixed(1)}, fitted ${fit.width.toFixed(1)}`);
+    expect(wheeled.percent > fit.percent, `after Ctrl+wheel up the readout says ${wheeled.percent}%, fitted ${fit.percent}%`);
+    boxUnmoved(fit.box, wheeled.box, "after Ctrl+wheel");
+    await resized(ctx, IMAGE, wheeled.width, () => stripControl(ctx, "Fit"));
+  }),
+  doc("sample.png", "a dragged card keeps its place next to its marker when the image zooms and pans", "DESIGN §6.2 Thread Cards, ImageSvgViewer", async (ctx) => {
+    // The y-axis comment's box, at the image's left edge, leaves the card room below it at every step.
+    const tag = await ctx.page.eval(() =>
+      __t.rect(__t.shown(".af-spatial-tag.af-spatial-open").sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0])
+    );
+    await ctx.page.click(tag.left + tag.width / 2, tag.top + tag.height / 2);
+    await cardSettled(ctx);
+    await dragCard(ctx, 40, -20);
+    const offset = await cardFromMarker(ctx);
+    await cardFollows(ctx, offset, "Ctrl+wheel zoom", async () => {
+      const m = center(await rectOf(ctx, ".af-spatial-box.is-selected"));
+      await ctx.page.wheel(m.x, m.y, -100, { modifiers: CTRL });
+    });
+    await cardFollows(ctx, offset, "panning", async () => {
+      const a = await docPoint(ctx, IMAGE, 0.5, 0.05);
+      await ctx.page.drag(a.x, a.y, a.x - 60, a.y);
+    });
+    await cardFollows(ctx, offset, "Fit", () => stripControl(ctx, "Fit"));
+  }),
+  doc("sample.png", "Reply on a card adds the note to the comment, which stays open", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await replyOnCard(ctx, "sample.png", "Viewer test: a reply on the image card.");
+    await stripIs(ctx, ["2 open"]);
+    await closeCard(ctx);
+  }),
   doc("sample.png", "right-click offers the documented entries; Region... then a drag opens a composer", "checklist: sample.png; DESIGN §6.2 Creating Comments", async (ctx) => {
     const p = await docPoint(ctx, IMAGE, 0.5, 0.5);
     const menu = await rightClickMenu(ctx, p.x, p.y);
@@ -535,6 +825,21 @@ export const checks = [
   }),
   doc("sample.png", "Shift+drag creates a region comment with a crop", "DESIGN §6.2 Creating Comments", async (ctx) => {
     await regionComment(ctx, "sample.png", IMAGE, { x: 0.2, y: 0.86, w: 0.25, h: 0.08 }, (a, b) => ctx.page.drag(a.x, a.y, b.x, b.y, { modifiers: SHIFT }), "Viewer test: image region.");
+  }),
+  doc("sample.png", "Ctrl+Shift+Enter in the composer saves the region comment and copies the prompt for it", "DESIGN §6.2 Composer", async (ctx) => {
+    await ctx.page.eval(() => (window.__copied = []));
+    const body = "Viewer test: saved with Ctrl+Shift+Enter.";
+    const created = await regionByShortcut(ctx, "sample.png", IMAGE, IMAGE_SHORTCUT_REGION, body, CTRL | SHIFT);
+    const copied = await ctx.page.waitFor("a clipboard write", () => window.__copied[0]);
+    expect(copied.startsWith("Address this feedback comment in workspace"), `copied "${copied.slice(0, 80)}"`);
+    expect(copied.includes(body) && copied.includes(created.item.id.slice(0, 8)), "the prompt is not for the new comment");
+  }),
+  doc("sample.png", "Escape in the composer cancels the region comment and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
+    await escapeCancels(ctx, "sample.png", IMAGE, { x: 0.05, y: 0.4, w: 0.15, h: 0.1 });
+  }),
+  doc("sample.png", "Resolve with a note on a card resolves the comment with that note", "DESIGN §6.2 Thread Cards", async (ctx) => {
+    await openRegionCard(ctx, IMAGE, IMAGE_SHORTCUT_REGION.x, IMAGE_SHORTCUT_REGION.y);
+    await resolveOnCard(ctx, "sample.png", "Viewer test: resolved from the image card.", ["3 open", "Resolved (1)"]);
   }),
 
   // ------------------------------------------------------------------ reviewed.pdf (Incoming)
