@@ -11,7 +11,6 @@ The owner uses the latest `.vsix` in their real workflow; its status bar tooltip
 
 ## Phase 2 — Open Review Items
 - A deep security review of the whole project waits until the tool is shared with others.
-- The CLI cannot tell the user from an agent: an agent with a shell can run `list --incoming` and `adopt`, or start `serve`, and so keep an imported annotation (owner's decision: Keep only from the IDE or browser, or a confirmation an agent cannot answer).
 - An agent's `delete` without an etag, racing with a scan that turns the thread Incoming, still deletes it.
 - Loading a PDF bounds each compressed stream but not their total; a total needs support in `lopdf`.
 - Clean/smudge filters set in a repository's own Git config can still run during `git status`.

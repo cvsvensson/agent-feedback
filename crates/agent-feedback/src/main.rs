@@ -13,15 +13,15 @@ use std::sync::Arc;
 use clap::Parser;
 use feedback_app::{url_encode, FeedbackService, ServiceConfig};
 use feedback_domain::{
-    DeleteFeedbackRequest, FeedbackStatus, IncomingDecisionRequest, ListFeedbackQuery,
-    ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex, ThreadRef,
+    DeleteFeedbackRequest, FeedbackStatus, ListFeedbackQuery, ReopenFeedbackRequest,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, Sha256Hex,
 };
 use feedback_server::{run_stdio_rpc, FeedbackServer, ServerConfig, StdioRpcConfig};
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
 
 use crate::cli::{
-    Cli, Command, CreateArgs, DecideArgs, DeleteArgs, GetArgs, ListArgs, OpenArgs, RefreshArgs,
+    Cli, Command, CreateArgs, DeleteArgs, GetArgs, ListArgs, OpenArgs, RefreshArgs,
     ReopenArgs, ReplyArgs, ResolveArgs, ServeArgs,
 };
 use crate::error::{print_error, print_usage_error, CliError};
@@ -120,75 +120,32 @@ fn init_tracing(cli: &Cli) -> Result<(), CliError> {
 }
 
 fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
+    let workspace = cli.workspace.as_deref();
+    // `open` and `serve` back a viewer or an editor, which show Incoming threads to the user.
+    // Agents run every other command, so those see what MCP shows.
+    let agent_service = || Ok::<_, CliError>(open_service(workspace)?.for_agents());
     match cli.command {
-        Command::Mcp(args) => skill::run_mcp(cli.workspace.as_deref(), &args),
-        Command::InitSkill(args) => {
-            skill::run_init_skill(cli.workspace.as_deref(), &args, json, quiet)
-        }
-        Command::Open(args) => run_open(cli.workspace.as_deref(), args, json, quiet),
+        Command::Mcp(args) => skill::run_mcp(workspace, &args),
+        Command::InitSkill(args) => skill::run_init_skill(workspace, &args, json, quiet),
+        Command::Open(args) => run_open(workspace, args, json, quiet),
         Command::Serve(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
+            let service = open_service(workspace)?;
             if args.stdio_rpc {
                 run_stdio_rpc_cli(service)
             } else {
                 run_serve(service, args, json, quiet)
             }
         }
-        Command::List(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            run_list(&service, args, json)
-        }
-        // Agents run the thread commands too, so like MCP they do not see Incoming threads;
-        // `list --incoming`, `adopt` and `dismiss` serve the user.
-        Command::Get(args) => {
-            let service = open_service(cli.workspace.as_deref())?.for_agents();
-            run_get(&service, args, json)
-        }
-        Command::Create(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            run_create(&service, args, json, quiet)
-        }
-        Command::Reply(args) => {
-            let service = open_service(cli.workspace.as_deref())?.for_agents();
-            run_reply(&service, args, json, quiet)
-        }
-        Command::Resolve(args) => {
-            let service = open_service(cli.workspace.as_deref())?.for_agents();
-            run_resolve(&service, args, json, quiet)
-        }
-        Command::Reopen(args) => {
-            let service = open_service(cli.workspace.as_deref())?.for_agents();
-            run_reopen(&service, args, json, quiet)
-        }
-        Command::Delete(args) => {
-            let service = open_service(cli.workspace.as_deref())?.for_agents();
-            run_delete(&service, args, json, quiet)
-        }
-        Command::Adopt(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            let details = service.adopt_feedback(&decision_request(&service, args)?)?;
-            output::print_adopted(&details, json, quiet)
-        }
-        Command::Dismiss(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            let dismissed = service.dismiss_feedback(&decision_request(&service, args)?)?;
-            output::print_dismissed(dismissed, json, quiet)
-        }
-        Command::Refresh(args) => {
-            let service = open_service(cli.workspace.as_deref())?;
-            run_refresh(&service, args, json, quiet)
-        }
-        Command::Gc => {
-            let service = open_service(cli.workspace.as_deref())?;
-            let removed = service.gc_blobs()?;
-            output::print_gc(removed, json, quiet)
-        }
-
-        Command::Doctor => {
-            let service = open_service(cli.workspace.as_deref())?;
-            let report = service.doctor()?;
-            output::print_doctor(&report, json)
-        }
+        Command::List(args) => run_list(&agent_service()?, args, json),
+        Command::Get(args) => run_get(&agent_service()?, args, json),
+        Command::Create(args) => run_create(&agent_service()?, args, json, quiet),
+        Command::Reply(args) => run_reply(&agent_service()?, args, json, quiet),
+        Command::Resolve(args) => run_resolve(&agent_service()?, args, json, quiet),
+        Command::Reopen(args) => run_reopen(&agent_service()?, args, json, quiet),
+        Command::Delete(args) => run_delete(&agent_service()?, args, json, quiet),
+        Command::Refresh(args) => run_refresh(&agent_service()?, args, json, quiet),
+        Command::Gc => output::print_gc(agent_service()?.gc_blobs()?, json, quiet),
+        Command::Doctor => output::print_doctor(&agent_service()?.doctor()?, json),
     }
 }
 
@@ -368,7 +325,7 @@ fn run_list(service: &FeedbackService, args: ListArgs, json: bool) -> Result<(),
         search: args.search,
         limit: args.limit,
         offset: args.offset,
-        include_incoming: args.incoming,
+        ..ListFeedbackQuery::default()
     };
 
     let resp = service.list_feedback(&query)?;
@@ -468,48 +425,6 @@ fn run_refresh(
         .transpose()?;
     service.refresh_feedback(args.id.as_deref(), path.as_deref())?;
     output::print_refresh(args.id.as_deref(), path.as_deref(), json, quiet)
-}
-
-/// The threads named by id, or every Incoming thread from the PDF named by `--from`, pinned to
-/// their listed content.
-fn decision_request(
-    service: &FeedbackService,
-    args: DecideArgs,
-) -> Result<IncomingDecisionRequest, CliError> {
-    let Some(source) = args.from else {
-        let threads = args
-            .ids
-            .into_iter()
-            .map(|id| ThreadRef {
-                id,
-                expected_etag: None,
-            })
-            .collect();
-        return Ok(IncomingDecisionRequest { threads });
-    };
-    let pdf_path = normalize_filter_path(&source)?;
-    let listed = service.list_feedback(&ListFeedbackQuery {
-        path: Some(pdf_path.clone()),
-        include_incoming: true,
-        limit: Some(u32::MAX),
-        ..ListFeedbackQuery::default()
-    })?;
-    let threads = listed
-        .items
-        .into_iter()
-        .filter(|item| {
-            item.incoming
-                && item
-                    .target_path
-                    .as_ref()
-                    .is_some_and(|p| p.as_str() == pdf_path)
-        })
-        .map(|item| ThreadRef {
-            id: item.id.to_string(),
-            expected_etag: Some(item.etag),
-        })
-        .collect();
-    Ok(IncomingDecisionRequest { threads })
 }
 
 fn parse_optional_etag(raw: Option<&str>) -> Result<Option<Sha256Hex>, CliError> {

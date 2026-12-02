@@ -241,19 +241,9 @@ fn agent_facing_output_matches_the_golden_corpus() {
     let mcp_list = mcp.call("list_feedback", all);
     assert_eq!(mcp_list.len(), 1);
     assert_no_incoming(&seeded, "MCP list_feedback", &mcp_list[0]);
-    // The CLI also serves the user, so only its counts mention Incoming threads.
-    let mut cli_list: Value = serde_json::from_str(&cli(
-        &seeded,
-        &["list", "--status", "open,resolved", "--json"],
-    ))
-    .unwrap();
-    let mut mcp_list_value: Value = serde_json::from_str(&mcp_list[0]).unwrap();
-    assert_eq!(cli_list["counts"]["incoming"], json!(2));
-    assert_eq!(mcp_list_value["counts"]["incoming"], json!(0));
-    cli_list["counts"]["incoming"] = json!(0);
-    mcp_list_value["counts"]["incoming"] = json!(0);
     assert_eq!(
-        cli_list, mcp_list_value,
+        pretty(&cli(&seeded, &["list", "--status", "open,resolved", "--json"])),
+        pretty(&mcp_list[0]),
         "CLI list --json and MCP list_feedback differ"
     );
     assert_golden("list-mcp.json", &seeded.normalize(&pretty(&mcp_list[0])));

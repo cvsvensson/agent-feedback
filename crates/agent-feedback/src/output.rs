@@ -89,11 +89,10 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
     }
 
     println!(
-        "Threads: {} total (open: {}, resolved: {}, incoming: {}) — showing {} of {}",
+        "Threads: {} total (open: {}, resolved: {}) — showing {} of {}",
         resp.counts.total,
         resp.counts.open,
         resp.counts.resolved,
-        resp.counts.incoming,
         resp.items.len(),
         resp.total_matched
     );
@@ -109,7 +108,7 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
         println!(
             "[{}] [{status:<8}] [{}] {} ({} comment{}) — {}",
             item.short_id,
-            origin_label(&item.origin, item.incoming),
+            origin_label(&item.origin),
             escape_controls(&item.target_summary),
             item.comment_count,
             if item.comment_count == 1 { "" } else { "s" },
@@ -140,7 +139,7 @@ pub fn print_detail(
         item.created_at.to_rfc3339(),
         item.updated_at.to_rfc3339()
     );
-    println!("Origin: {}", origin_label(&item.origin, item.incoming));
+    println!("Origin: {}", origin_label(&item.origin));
     println!(
         "Anchor: {} ({})",
         escape_controls(&item.anchor.target.summary_label()),
@@ -232,34 +231,6 @@ pub fn print_delete(id: &str, json: bool, quiet: bool) -> Result<(), CliError> {
     }
     if !quiet {
         println!("Deleted thread {}.", escape_controls(id));
-    }
-    Ok(())
-}
-
-pub fn print_adopted(details: &[FeedbackDetail], json: bool, quiet: bool) -> Result<(), CliError> {
-    if json {
-        return print_json(&details);
-    }
-    if !quiet {
-        for detail in details {
-            println!(
-                "Kept thread {} [{}] on {}",
-                detail.item.id.short_id(),
-                origin_label(&detail.item.origin, detail.item.incoming),
-                escape_controls(&detail.item.anchor.target.summary_label())
-            );
-        }
-        println!("Adopted {} thread(s).", details.len());
-    }
-    Ok(())
-}
-
-pub fn print_dismissed(dismissed: u32, json: bool, quiet: bool) -> Result<(), CliError> {
-    if json {
-        return print_json(&serde_json::json!({ "dismissed": dismissed }));
-    }
-    if !quiet {
-        println!("Dismissed {dismissed} thread(s).");
     }
     Ok(())
 }
@@ -409,17 +380,12 @@ fn escape_controls(raw: &str) -> String {
         .collect()
 }
 
-fn origin_label(origin: &ThreadOrigin, incoming: bool) -> String {
-    let label = match origin {
+fn origin_label(origin: &ThreadOrigin) -> String {
+    match origin {
         ThreadOrigin::PdfAnnotation {
             author: Some(author),
         } => format!("pdf_annotation by {}", escape_controls(author)),
         other => other.label().to_string(),
-    };
-    if incoming {
-        format!("incoming, {label}")
-    } else {
-        label
     }
 }
 

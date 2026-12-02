@@ -917,10 +917,11 @@ impl FeedbackService {
         let layout = self.store.layout();
         let mut warnings = Vec::new();
 
-        let threads = self.store.list().unwrap_or_else(|err| {
+        let mut threads = self.store.list().unwrap_or_else(|err| {
             warnings.push(err.to_string());
             Vec::new()
         });
+        threads.retain(|stored| !(self.hide_incoming && stored.item.incoming));
         let active_threads = threads.len();
         let mut file_cache = HashMap::new();
         let detached_threads = threads

@@ -601,9 +601,22 @@ fn human_output_escapes_terminal_control_characters() {
 }
 
 #[test]
-fn incoming_threads_are_listed_on_request_and_kept_by_pdf() {
+fn cli_output_is_unchanged_by_an_incoming_thread() {
     let ws = setup_workspace();
     fs::copy(fixture_path("sample.pdf"), ws.path().join("paper.pdf")).unwrap();
+    let reports = || -> Vec<Vec<u8>> {
+        [
+            &["list"][..],
+            &["list", "--json"],
+            &["doctor"],
+            &["doctor", "--json"],
+        ]
+        .iter()
+        .map(|args| cli(ws.path()).args(*args).output().unwrap().stdout)
+        .collect()
+    };
+    let before = reports();
+
     let created: FeedbackDetail = parse_stdout_json(
         &cli(ws.path())
             .args(["create", "--file", "paper.pdf", "--message", "Annotation", "--json"])
@@ -619,21 +632,7 @@ fn incoming_threads_are_listed_on_request_and_kept_by_pdf() {
         })
         .unwrap();
 
-    let listed: ListFeedbackResponse =
-        parse_stdout_json(&cli(ws.path()).args(["list", "--json"]).output().unwrap());
-    assert!(listed.items.is_empty());
-    assert_eq!(listed.counts.incoming, 1);
-    let human = cli(ws.path()).args(["list", "--incoming"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&human.stdout).contains("[incoming, pdf_annotation]"));
-
-    cli(ws.path())
-        .args(["adopt", "--from", "paper.pdf"])
-        .assert()
-        .success();
-    let listed: ListFeedbackResponse =
-        parse_stdout_json(&cli(ws.path()).args(["list", "--json"]).output().unwrap());
-    assert_eq!(listed.items.len(), 1);
-    assert!(!listed.items[0].incoming);
+    assert_eq!(reports(), before);
 }
 
 #[test]

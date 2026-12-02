@@ -218,7 +218,8 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 ### 3.5 Provenance & Incoming
 - **Trust boundary:** only the user's own input carries the user's authority. The store lies outside the workspace, so every thread in it was written by this installation, by the user or by an agent through it. Workspace content reaches the store only as imported PDF annotations, which another person may have written.
 - **`ThreadOrigin`:** `local` (created here by the user or an agent) or `pdf_annotation { author? }` (imported; `author` is the annotation's `/T`), stored with the thread.
-- **Incoming:** an imported annotation is Incoming until the user keeps it; an annotation that changes in the PDF rewrites the imported comments and makes its thread Incoming again. Incoming is not a status. Agents never see Incoming threads (MCP serves a service built with `for_agents`); the CLI lists them only with `--incoming`, and its `get`, `reply`, `resolve`, `reopen` and `delete`, which agents run too, do not find them. The user keeps (`feedback.adopt`) or deletes (`feedback.dismiss`) them over stdio RPC, HTTP or CLI. A deleted imported thread leaves a marker in the store, so it does not come back on the next scan.
+- **Incoming:** an imported annotation is Incoming until the user keeps it; an annotation that changes in the PDF rewrites the imported comments and makes its thread Incoming again. Incoming is not a status. Agents never see Incoming threads: MCP and every CLI command except `open` and `serve` use a service built with `for_agents`, which neither lists, counts nor finds them. The user keeps (`feedback.adopt`) or deletes (`feedback.dismiss`) them only in a UI: the VS Code extension or another editor over stdio RPC, or the browser viewer over HTTP. A deleted imported thread leaves a marker in the store, so it does not come back on the next scan.
+- **Agents with a shell:** an agent that can run commands on the user's machine acts with the user's authority; it could start `serve` or edit the store directly, and the tool does not defend against that. What it guarantees is that no agent-facing surface (MCP, CLI, clipboard prompt) shows or acts on an Incoming thread.
 
 ---
 
@@ -323,8 +324,9 @@ Global flags: `--workspace <PATH>`, `--json`, `--quiet`. Human-readable output s
 Exit codes: `0` OK · `1` I/O/internal · `2` Validation/usage/path-escape · `3` Not found / ambiguous short ID · `4` `etag` conflict · `5` Invalid state · `6` Lock timeout.
 
 - **Servers & UI:** `open [target] [--port N] [--no-browser]`, `serve [--http <addr> | --stdio-rpc] [--token <SECRET>]`, `mcp [--log-file <PATH>]`
-- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>] [--incoming]`, `adopt <id>... | --from <pdf>` (keep), `dismiss <id>... | --from <pdf>` (delete), `get <id> [--embed-images]` (prints quoted absolute crop paths), `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
+- **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>]`, `get <id> [--embed-images]` (prints quoted absolute crop paths), `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
 - **Maintenance:** `gc`, `init-skill [--target antigravity|claude|codex|generic]`, `doctor` (prints the store directory)
+- Agents run these commands, so apart from `open` and `serve` they see what MCP sees: no Incoming threads (§3.5).
 - Without `--workspace`, the workspace is the nearest ancestor of the current directory that has a store or a `.git` entry, else the current directory.
 
 ---
