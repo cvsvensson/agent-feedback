@@ -834,6 +834,23 @@ export const checks = [
     await openRegionCard(ctx, PDF_PAGE, PDF_SHORTCUT_REGION.x, PDF_SHORTCUT_REGION.y);
     await resolveOnCard(ctx, "sample.pdf", "Viewer test: resolved from the PDF card.", ["5 open", "Resolved (1)"]);
   }),
+  doc("sample.pdf", "the region composer takes keys as soon as the drag ends; saving at once keeps the crops", "DESIGN §6.1 Deterministic; §6.2 Composer", async (ctx) => {
+    const before = await threads(ctx, "sample.pdf");
+    const body = "Viewer test: typed right after the drag.";
+    const a = await docPoint(ctx, PDF_PAGE, 0.1, 0.3);
+    const b = await docPoint(ctx, PDF_PAGE, 0.4, 0.38);
+    await ctx.page.drag(a.x, a.y, b.x, b.y, { modifiers: SHIFT });
+    const released = Date.now();
+    while (!(await ctx.page.eval(() => document.activeElement?.classList.contains("af-inline-textarea")))) {
+      expect(Date.now() - released < 250, "no focused composer 250 ms after the drag ended");
+    }
+    await ctx.page.type(body);
+    same(await ctx.page.eval(() => document.activeElement.value), body, "composer text");
+    await ctx.page.key("Enter", "Enter", 13, CTRL);
+    await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
+    const sel = (await newThread(ctx, before, "sample.pdf")).item.anchor.selector;
+    expect(sel.snapshot?.sha256 && sel.context_snapshot?.sha256, "the region was saved without its crops");
+  }),
 
   // ------------------------------------------------------------------ sample.png
   doc("sample.png", "open and to-review markers are present and look different", "checklist: sample.png; DESIGN §6.2 Markers", async (ctx) => {

@@ -20,7 +20,6 @@ import { getEffectiveSelector } from "../inline-widgets.js";
 import {
   createRegionComments,
   MARKER_SELECTOR,
-  regionDraft,
 } from "../region-comments.js";
 
 export function clampImagePanToViewport(
@@ -128,7 +127,7 @@ export const imageViewerFactory: ViewerFactory = {
       },
       redrawMarkers: () => renderOverlay(),
       surfaceBounds: () => frame.getBoundingClientRect(),
-      regionDrawn: (_page, geometry) => void createSpatialDraft(geometry),
+      regionDrawn: (_page, geometry) => createSpatialDraft(geometry),
     });
 
     const zoomToggleBtn = el(
@@ -396,20 +395,20 @@ export const imageViewerFactory: ViewerFactory = {
       }
     }
 
-    async function createSpatialDraft(
+    function createSpatialDraft(
       geometry: Geometry2D,
       clickCoords?: PopoverAnchorCoords
-    ): Promise<void> {
+    ): void {
       if (props.readonly) return;
       const clamped = clampGeometry2D(geometry);
-      const draft = await regionDraft(
-        props.target,
+      regions.openRegionDraft(
         { page: null, geometry: clamped, viewport: currentViewport(), nearby_text: null },
         imgEl.complete ? imgEl : null,
         natW,
-        natH
+        natH,
+        () => geometryToViewportBox(clamped),
+        clickCoords
       );
-      regions.openDraft(draft, () => geometryToViewportBox(clamped), clickCoords);
     }
 
     const onFrameMouseDown = (e: MouseEvent) => {
@@ -454,7 +453,7 @@ export const imageViewerFactory: ViewerFactory = {
     const onStageContextMenu = (e: MouseEvent) => {
       const pt = pointFromClientCoords(e.clientX, e.clientY, frame.getBoundingClientRect());
       regions.contextMenu(e, (click) =>
-        void createSpatialDraft({ kind: "point", x: pt.x, y: pt.y }, click)
+        createSpatialDraft({ kind: "point", x: pt.x, y: pt.y }, click)
       );
     };
 

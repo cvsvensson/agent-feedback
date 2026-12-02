@@ -26,7 +26,6 @@ import { getEffectiveSelector } from "../inline-widgets.js";
 import {
   createRegionComments,
   MARKER_SELECTOR,
-  regionDraft,
 } from "../region-comments.js";
 import { createTextLayerSelection } from "./text-selection.js";
 
@@ -263,7 +262,7 @@ export const pdfViewerFactory: ViewerFactory = {
       surfaceBounds: (page) =>
         page === null ? null : pages.get(page)?.wrapper.getBoundingClientRect() ?? null,
       regionDrawn: (page, geometry) => {
-        if (page !== null) void createSpatialDraft(page, geometry);
+        if (page !== null) createSpatialDraft(page, geometry);
       },
     });
 
@@ -892,18 +891,17 @@ export const pdfViewerFactory: ViewerFactory = {
       regions.reposition();
     }
 
-    async function createSpatialDraft(
+    function createSpatialDraft(
       pageNum: number,
       geometry: Geometry2D,
       clickCoords?: PopoverAnchorCoords
-    ): Promise<void> {
+    ): void {
       if (props.readonly) return;
       const pageRec = pages.get(pageNum);
       if (!pageRec) return;
 
       const clamped = clampGeometry2D(geometry);
-      const draft = await regionDraft(
-        props.target,
+      regions.openRegionDraft(
         {
           page: pageNum,
           geometry: clamped,
@@ -912,9 +910,10 @@ export const pdfViewerFactory: ViewerFactory = {
         },
         pageRec.canvas,
         pageRec.canvas.width,
-        pageRec.canvas.height
+        pageRec.canvas.height,
+        () => pageAnchorToViewportCoords(pageNum, clamped),
+        clickCoords
       );
-      regions.openDraft(draft, () => pageAnchorToViewportCoords(pageNum, clamped), clickCoords);
     }
 
     function extractPdfTextSelectionDraft(): {
@@ -1108,7 +1107,7 @@ export const pdfViewerFactory: ViewerFactory = {
               click
             );
           } else {
-            void createSpatialDraft(pageNum, { kind: "point", x: pt.x, y: pt.y }, click);
+            createSpatialDraft(pageNum, { kind: "point", x: pt.x, y: pt.y }, click);
           }
         },
         hasSelectedText ? rawSelected : ""

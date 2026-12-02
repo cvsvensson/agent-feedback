@@ -29,7 +29,8 @@ export function getEffectiveSelector(detail: FeedbackDetail): AnchorSelector {
 
 export interface CommentComposerOptions {
   anchorLabel?: string;
-  draft: DraftAnchorInput;
+  /** A pending draft is awaited on Save. */
+  draft: DraftAnchorInput | Promise<DraftAnchorInput>;
   initialBody?: string;
   onBodyChange?: (body: string) => void;
   onSubmitted?: () => void;
@@ -185,7 +186,7 @@ export function renderCommentComposer(
     saveBtn.disabled = true;
     saveAndCopyBtn.disabled = true;
     try {
-      if (await opts.callbacks.onSubmitDraft?.(opts.draft, body, { copyPrompt })) {
+      if (await opts.callbacks.onSubmitDraft?.(await opts.draft, body, { copyPrompt })) {
         opts.onSubmitted?.();
       }
     } finally {

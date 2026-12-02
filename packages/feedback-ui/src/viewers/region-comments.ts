@@ -67,7 +67,10 @@ export function createRegionComments(host: RegionCommentsHost) {
     start: { x: number; y: number };
     current: { x: number; y: number };
   } | null = null;
+  /** The click that ends a region drag is part of the drag, not a click away from its composer. */
+  let regionDragEnded = false;
   let draft: DraftAnchorInput | null = null;
+  let draftComplete: Promise<DraftAnchorInput> | null = null;
   let draftAnchor: (() => PopoverAnchorCoords) | null = null;
   let clickAnchor: PopoverAnchorCoords | null = null;
   let draftBody = "";
@@ -130,7 +133,7 @@ export function createRegionComments(host: RegionCommentsHost) {
 
     if (draft) {
       const card = renderCommentComposer({
-        draft,
+        draft: draftComplete ?? draft,
         initialBody: draftBody,
         onBodyChange: (b) => {
           draftBody = b;
@@ -170,14 +173,19 @@ export function createRegionComments(host: RegionCommentsHost) {
     }
   }
 
-  /** Opens the composer for `next`; its card sits at `click`, or at `anchorOf()` once the document moves. */
+  /**
+   * Opens the composer for `next`; its card sits at `click`, or at `anchorOf()` once the
+   * document moves. Save submits `complete` once it resolves, if given.
+   */
   function openDraft(
     next: DraftAnchorInput,
     anchorOf: (() => PopoverAnchorCoords) | null,
-    click: PopoverAnchorCoords | null = null
+    click: PopoverAnchorCoords | null = null,
+    complete: Promise<DraftAnchorInput> | null = null
   ): void {
     if (holdsText()) return;
     draft = next;
+    draftComplete = complete;
     draftAnchor = anchorOf;
     clickAnchor = click;
     draftBody = "";
@@ -201,6 +209,7 @@ export function createRegionComments(host: RegionCommentsHost) {
 
   function clearDraft(): void {
     draft = null;
+    draftComplete = null;
     draftAnchor = null;
     clickAnchor = null;
     draftBody = "";
@@ -241,12 +250,17 @@ export function createRegionComments(host: RegionCommentsHost) {
     disarm();
     const bounds = host.surfaceBounds(d.page);
     if (bounds && isSignificantDrag(d.clientX, d.clientY, e.clientX, e.clientY, 6)) {
+      regionDragEnded = true;
       const end = pointFromClientCoords(e.clientX, e.clientY, bounds);
       const r = rectFromDragPoints(d.start.x, d.start.y, end.x, end.y);
       host.regionDrawn(d.page, { kind: "rect", ...r });
     } else {
       host.redrawMarkers();
     }
+  };
+
+  const onWindowMouseDown = () => {
+    regionDragEnded = false;
   };
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
@@ -258,6 +272,7 @@ export function createRegionComments(host: RegionCommentsHost) {
   };
 
   if (typeof window !== "undefined") {
+    window.addEventListener("mousedown", onWindowMouseDown, true);
     window.addEventListener("mousemove", onWindowMouseMove);
     window.addEventListener("mouseup", onWindowMouseUp);
     window.addEventListener("keydown", onWindowKeyDown);
@@ -396,6 +411,22 @@ export function createRegionComments(host: RegionCommentsHost) {
     render,
     reposition,
     openDraft,
+    /**
+     * Opens the composer for a region at once; its crops from `source` (`width`×`height`
+     * pixels) are encoded meanwhile, and Save waits for them.
+     */
+    openRegionDraft(
+      region: RegionInput,
+      source: CropSource | null,
+      width: number,
+      height: number,
+      anchorOf: () => PopoverAnchorCoords,
+      click: PopoverAnchorCoords | null = null
+    ): void {
+      if (holdsText()) return;
+      const next = regionDraft(host.props().target, region);
+      openDraft(next, anchorOf, click, withCrops(next, region.geometry, source, width, height));
+    },
     clearDraft,
     /** Repositions the card after the document scrolled or zoomed under it. */
     documentMoved(): void {
@@ -406,6 +437,10 @@ export function createRegionComments(host: RegionCommentsHost) {
     select,
     /** Closes the composer or card after a click elsewhere, unless it holds unsaved text. */
     clickAway(): void {
+      if (regionDragEnded) {
+        regionDragEnded = false;
+        return;
+      }
       const props = host.props();
       if (draft !== null) {
         if (holdsText()) return;
@@ -425,6 +460,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     /** Forgets drafts and card offsets when another document is loaded. */
     reset(): void {
       draft = null;
+      draftComplete = null;
       draftAnchor = null;
       clickAnchor = null;
       draftBody = "";
@@ -434,6 +470,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     destroy(): void {
       detachCardDrag();
       if (typeof window !== "undefined") {
+        window.removeEventListener("mousedown", onWindowMouseDown, true);
         window.removeEventListener("mousemove", onWindowMouseMove);
         window.removeEventListener("mouseup", onWindowMouseUp);
         window.removeEventListener("keydown", onWindowKeyDown);
@@ -478,36 +515,14 @@ async function capturePngCrop(
   }
 }
 
-/**
- * A region draft with PNG crops taken from `source` (`width`×`height` pixels): the region
- * itself and, unless it covers most of the surface, its surroundings.
- */
-export async function regionDraft(
-  target: ArtifactTarget,
-  region: {
-    page: number | null;
-    geometry: Geometry2D;
-    viewport: ViewportInfo;
-    nearby_text: string | null;
-  },
-  source: CropSource | null,
-  width: number,
-  height: number
-): Promise<DraftAnchorInput> {
-  const { geometry } = region;
-  const canCrop =
-    source !== null && typeof document !== "undefined" && width >= 1 && height >= 1;
-  const tight = canCrop
-    ? await capturePngCrop(source, computeCropPixelRegion(geometry, width, height))
-    : null;
-  const areaRatio = geometry.kind === "rect" ? geometry.w * geometry.h : 0.05;
-  const context =
-    canCrop && areaRatio < 0.55
-      ? await capturePngCrop(
-          source,
-          computeContextCropPixelRegion(geometry, width, height)
-        )
-      : null;
+export interface RegionInput {
+  page: number | null;
+  geometry: Geometry2D;
+  viewport: ViewportInfo;
+  nearby_text: string | null;
+}
+
+function regionDraft(target: ArtifactTarget, region: RegionInput): DraftAnchorInput {
   return {
     target,
     selector: {
@@ -518,11 +533,37 @@ export async function regionDraft(
       outline_path: [],
       ...region,
     },
+  };
+}
+
+/**
+ * `draft` with PNG crops taken from `source` (`width`×`height` pixels): the region itself and,
+ * unless it covers most of the surface, its surroundings. Both are drawn from `source` before
+ * this returns; only the encoding is asynchronous.
+ */
+function withCrops(
+  draft: DraftAnchorInput,
+  geometry: Geometry2D,
+  source: CropSource | null,
+  width: number,
+  height: number
+): Promise<DraftAnchorInput> {
+  const canCrop =
+    source !== null && typeof document !== "undefined" && width >= 1 && height >= 1;
+  if (!canCrop) return Promise.resolve(draft);
+  const areaRatio = geometry.kind === "rect" ? geometry.w * geometry.h : 0.05;
+  return Promise.all([
+    capturePngCrop(source, computeCropPixelRegion(geometry, width, height)),
+    areaRatio < 0.55
+      ? capturePngCrop(source, computeContextCropPixelRegion(geometry, width, height))
+      : null,
+  ]).then(([tight, context]) => ({
+    ...draft,
     snapshotBytes: tight?.bytes,
     snapshotMeta: tight ? { width: tight.width, height: tight.height } : undefined,
     contextSnapshotBytes: context?.bytes,
     contextSnapshotMeta: context
       ? { width: context.width, height: context.height }
       : undefined,
-  };
+  }));
 }
