@@ -11,8 +11,6 @@ import type {
 } from "@agent-feedback/protocol";
 import {
   clampGeometry2D,
-  computeContextCropPixelRegion,
-  computeCropPixelRegion,
   geometryAnchorPoint,
   isSignificantDrag,
   pointFromClientCoords,
@@ -32,6 +30,7 @@ import {
   renderCommentComposer,
   renderThreadCard,
 } from "../inline-widgets.js";
+import { regionDraft } from "../region-comments.js";
 
 export function clampImagePanToViewport(
   panX: number,
@@ -74,47 +73,6 @@ function parseSvgViewBox(bytes: Uint8Array): [number, number, number, number] | 
     // Ignore decode failures
   }
   return null;
-}
-
-async function captureImagePngCrop(
-  img: HTMLImageElement,
-  surfaceW: number,
-  surfaceH: number,
-  geometry: Geometry2D,
-  contextMode = false
-): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
-  if (typeof document === "undefined" || !img.complete) return null;
-  try {
-    const region = contextMode
-      ? computeContextCropPixelRegion(geometry, surfaceW, surfaceH)
-      : computeCropPixelRegion(geometry, surfaceW, surfaceH);
-    const canvas = document.createElement("canvas");
-    canvas.width = region.outWidth;
-    canvas.height = region.outHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx || typeof canvas.toBlob !== "function") return null;
-
-    ctx.drawImage(
-      img,
-      region.sx,
-      region.sy,
-      region.sw,
-      region.sh,
-      0,
-      0,
-      region.outWidth,
-      region.outHeight
-    );
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), "image/png")
-    );
-    if (!blob) return null;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    return { bytes, width: region.outWidth, height: region.outHeight };
-  } catch {
-    return null;
-  }
 }
 
 export const imageViewerFactory: ViewerFactory = {
@@ -738,37 +696,13 @@ export const imageViewerFactory: ViewerFactory = {
     ): Promise<void> {
       if (props.readonly) return;
       const clamped = clampGeometry2D(geometry);
-      const viewport = currentViewport();
-      const tight = await captureImagePngCrop(imgEl, natW, natH, clamped, false);
-      const areaRatio =
-        clamped.kind === "rect" ? clamped.w * clamped.h : 0.05;
-      const context =
-        areaRatio < 0.55
-          ? await captureImagePngCrop(imgEl, natW, natH, clamped, true)
-          : null;
-
-      const draft: DraftAnchorInput = {
-        target: props.target,
-        selector: {
-          kind: "spatial_region",
-          page: null,
-          diff_side: null,
-          geometry: clamped,
-          viewport,
-          snapshot: null,
-          context_snapshot: null,
-          nearby_text: null,
-          outline_path: [],
-        },
-        snapshotBytes: tight?.bytes,
-        snapshotMeta: tight
-          ? { width: tight.width, height: tight.height }
-          : undefined,
-        contextSnapshotBytes: context?.bytes,
-        contextSnapshotMeta: context
-          ? { width: context.width, height: context.height }
-          : undefined,
-      };
+      const draft = await regionDraft(
+        props.target,
+        { page: null, geometry: clamped, viewport: currentViewport(), nearby_text: null },
+        imgEl.complete ? imgEl : null,
+        natW,
+        natH
+      );
       activeDraft = draft;
       activeDraftClickCoords = clickCoords ?? null;
       draftBody = "";

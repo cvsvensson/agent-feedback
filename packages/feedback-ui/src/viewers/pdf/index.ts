@@ -15,8 +15,6 @@ import {
   clamp01,
   clampGeometry2D,
   clampNormRect,
-  computeContextCropPixelRegion,
-  computeCropPixelRegion,
   geometryAnchorPoint,
   isSignificantDrag,
   pointFromClientCoords,
@@ -38,6 +36,7 @@ import {
   renderCommentComposer,
   renderThreadCard,
 } from "../inline-widgets.js";
+import { regionDraft } from "../region-comments.js";
 
 type PdfJsModule = typeof import("pdfjs-dist");
 type PdfDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
@@ -208,60 +207,6 @@ function extractNearbyTextFromPage(
   const joined = parts.join(" ").replace(/\s+/g, " ").trim();
   if (!joined) return null;
   return joined.length > 240 ? `${joined.slice(0, 237)}...` : joined;
-}
-
-async function captureCanvasPngCrop(
-  sourceCanvas: HTMLCanvasElement,
-  geometry: Geometry2D,
-  contextMode = false
-): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
-  if (
-    typeof document === "undefined" ||
-    sourceCanvas.width < 1 ||
-    sourceCanvas.height < 1
-  ) {
-    return null;
-  }
-  try {
-    const region = contextMode
-      ? computeContextCropPixelRegion(
-          geometry,
-          sourceCanvas.width,
-          sourceCanvas.height
-        )
-      : computeCropPixelRegion(
-          geometry,
-          sourceCanvas.width,
-          sourceCanvas.height
-        );
-
-    const out = document.createElement("canvas");
-    out.width = region.outWidth;
-    out.height = region.outHeight;
-    const ctx = out.getContext("2d");
-    if (!ctx || typeof out.toBlob !== "function") return null;
-
-    ctx.drawImage(
-      sourceCanvas,
-      region.sx,
-      region.sy,
-      region.sw,
-      region.sh,
-      0,
-      0,
-      region.outWidth,
-      region.outHeight
-    );
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      out.toBlob((b) => resolve(b), "image/png")
-    );
-    if (!blob) return null;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    return { bytes, width: region.outWidth, height: region.outHeight };
-  } catch {
-    return null;
-  }
 }
 
 export const pdfViewerFactory: ViewerFactory = {
@@ -1262,37 +1207,18 @@ export const pdfViewerFactory: ViewerFactory = {
       if (!pageRec) return;
 
       const clamped = clampGeometry2D(geometry);
-      const nearby = extractNearbyTextFromPage(pageRec, clamped);
-      const tight = await captureCanvasPngCrop(pageRec.canvas, clamped, false);
-      const areaRatio = clamped.kind === "rect" ? clamped.w * clamped.h : 0.05;
-      const context =
-        areaRatio < 0.55
-          ? await captureCanvasPngCrop(pageRec.canvas, clamped, true)
-          : null;
-
-      const draft: DraftAnchorInput = {
-        target: props.target,
-        selector: {
-          kind: "spatial_region",
+      const draft = await regionDraft(
+        props.target,
+        {
           page: pageNum,
-          diff_side: null,
           geometry: clamped,
           viewport: pageRec.viewportInfo,
-          snapshot: null,
-          context_snapshot: null,
-          nearby_text: nearby,
-          outline_path: [],
+          nearby_text: extractNearbyTextFromPage(pageRec, clamped),
         },
-        snapshotBytes: tight?.bytes,
-        snapshotMeta: tight
-          ? { width: tight.width, height: tight.height }
-          : undefined,
-        contextSnapshotBytes: context?.bytes,
-        contextSnapshotMeta: context
-          ? { width: context.width, height: context.height }
-          : undefined,
-      };
-
+        pageRec.canvas,
+        pageRec.canvas.width,
+        pageRec.canvas.height
+      );
       activeDraft = draft;
       activeDraftPageNum = pageNum;
       activeDraftGeometry = clamped;
