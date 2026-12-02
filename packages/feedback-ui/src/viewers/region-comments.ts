@@ -386,7 +386,7 @@ export function createRegionComments(host: RegionCommentsHost) {
       openContextMenu(
         e.clientX,
         e.clientY,
-        copyText ? [copy, comment, region, whole] : [region, comment, whole]
+        [...(copyText ? [copy] : []), comment, region, whole]
       );
     },
     render,

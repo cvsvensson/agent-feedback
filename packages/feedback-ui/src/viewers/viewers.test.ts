@@ -950,7 +950,7 @@ test("DiffViewer renders unified & split diff hunks, uses right-click menu, and 
   }
 });
 
-test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on Region... first in menu, pass-through boxes, and persistent drag offset", async () => {
+test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on Region..., pass-through boxes, and persistent drag offset", async () => {
   // Pure pan-clamp math verification
   const fitClamp = clampImagePanToViewport(120, -90, 400, 300, 800, 600);
   assert.deepEqual(fitClamp, { panX: 200, panY: 150, canPan: false });
@@ -1146,7 +1146,6 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     }
     assert.equal(navigatedHints.length, 1);
 
-    // Right-click on stage -> "Add Feedback Comment on Region..." is FIRST, then "Add Feedback Comment", "Add Feedback Comment on Whole File"
     for (const fn of stage.listeners.get("contextmenu") ?? []) {
       fn({
         clientX: 200,
@@ -1158,11 +1157,11 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     const ctxItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       ctxItems.map((m) => m.textContent),
-      ["Add Feedback Comment on Region...", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
+      ["Add Feedback Comment", "Add Feedback Comment on Region...", "Add Feedback Comment on Whole File"]
     );
 
     // Click "Add Feedback Comment on Region..." -> arms one-shot crosshair, single drag creates rect and resets cursor immediately!
-    for (const fn of ctxItems[0]!.listeners.get("click") ?? []) {
+    for (const fn of ctxItems[1]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     const viewerRoot = miniContainer.querySelector(".af-image-viewer")!;
@@ -1426,11 +1425,11 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     const pointMenuItems = body.querySelectorAll(".af-context-menu-item");
     assert.deepEqual(
       pointMenuItems.map((m) => m.textContent),
-      ["Add Feedback Comment on Region...", "Add Feedback Comment", "Add Feedback Comment on Whole File"]
+      ["Add Feedback Comment", "Add Feedback Comment on Region...", "Add Feedback Comment on Whole File"]
     );
 
     // Arm one-shot via menu and cancel cleanly with Escape
-    for (const fn of pointMenuItems[0]!.listeners.get("click") ?? []) {
+    for (const fn of pointMenuItems[1]!.listeners.get("click") ?? []) {
       fn({ stopPropagation: () => {} });
     }
     assert.equal(viewerRoot.classList.contains("af-region-mode"), true);

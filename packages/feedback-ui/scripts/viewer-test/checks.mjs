@@ -649,9 +649,7 @@ export const checks = [
   }),
   doc("sample.pdf", "right-click offers exactly the documented entries", "DESIGN §6.2 Creating Comments", async (ctx) => {
     const p = await docPoint(ctx, PDF_PAGE, 0.5, 0.97);
-    const menu = await rightClickMenu(ctx, p.x, p.y);
-    same([...menu].sort(), [MENU_ADD, MENU_REGION, MENU_WHOLE].sort(), "menu entries");
-    same(menu.at(-1), MENU_WHOLE, "last entry");
+    same(await rightClickMenu(ctx, p.x, p.y), [MENU_ADD, MENU_REGION, MENU_WHOLE], "menu entries");
     await ctx.page.key("Escape", "Escape", 27);
   }),
   doc("sample.pdf", "selecting text by dragging creates nothing and shows no popup", "DESIGN §6.1 Ordinary input", async (ctx) => {
@@ -820,9 +818,7 @@ export const checks = [
   }),
   doc("sample.png", "right-click offers the documented entries; Region... then a drag opens a composer", "checklist: sample.png; DESIGN §6.2 Creating Comments", async (ctx) => {
     const p = await docPoint(ctx, IMAGE, 0.5, 0.5);
-    const menu = await rightClickMenu(ctx, p.x, p.y);
-    same([...menu].sort(), [MENU_ADD, MENU_REGION, MENU_WHOLE].sort(), "menu entries");
-    same(menu.at(-1), MENU_WHOLE, "last entry");
+    same(await rightClickMenu(ctx, p.x, p.y), [MENU_ADD, MENU_REGION, MENU_WHOLE], "menu entries");
     await chooseMenu(ctx, MENU_REGION);
     const a = await docPoint(ctx, IMAGE, 0.6, 0.6);
     const b = await docPoint(ctx, IMAGE, 0.8, 0.8);
