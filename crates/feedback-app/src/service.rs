@@ -788,7 +788,7 @@ impl FeedbackService {
         let id = self.get_visible(id_or_prefix)?.item.id;
         self.store
             .delete(id, req.expected_etag.as_ref())
-            .map_err(|err| AppError::from_store(err, |item, etag| self.build_detail(item, etag)))?;
+            .map_err(|err| self.write_error(id, err))?;
 
         self.recent_writes.lock().record_delete(id);
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
@@ -1009,7 +1009,20 @@ impl FeedbackService {
                 }
                 mutate(item)
             })
-            .map_err(|err| AppError::from_store(err, |item, etag| self.build_detail(item, etag)))
+            .map_err(|err| self.write_error(id, err))
+    }
+
+    /// The store checks the etag first, so a conflict can carry a thread that turned Incoming;
+    /// for agents that thread does not exist.
+    fn write_error(&self, id: ThreadId, err: feedback_store::StoreError) -> AppError {
+        match err {
+            feedback_store::StoreError::EtagConflict { current_item, .. }
+                if self.hide_incoming && current_item.incoming =>
+            {
+                thread_not_found(id).into()
+            }
+            err => AppError::from_store(err, |item, etag| self.build_detail(item, etag)),
+        }
     }
 
     fn build_detail(&self, item: FeedbackItem, etag: Sha256Hex) -> FeedbackDetail {

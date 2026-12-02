@@ -1543,6 +1543,53 @@ fn for_agents_a_short_id_ignores_incoming_threads() {
     assert_eq!(agent.get_feedback(short).unwrap().item.id, local.id);
 }
 
+#[test]
+fn for_agents_a_write_to_a_thread_that_just_turned_incoming_finds_no_thread() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("notes.md"), "# Notes\n").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let shown = svc
+        .create_feedback(notes_thread("notes.md", "Tighten the intro"))
+        .unwrap();
+    let id = shown.item.id;
+    let agent = FeedbackService::open(test_config(ws.path()))
+        .unwrap()
+        .for_agents();
+    let layout = svc.store().layout();
+    fs::create_dir_all(layout.locks_dir()).unwrap();
+    let lock = fs::File::create(layout.thread_lock_path(id)).unwrap();
+    lock.lock().unwrap();
+
+    let reply = std::thread::scope(|scope| {
+        let reply = scope.spawn(|| {
+            agent.reply_feedback(
+                &id.to_string(),
+                ReplyFeedbackRequest {
+                    body: "Done".to_string(),
+                    author: AuthorKind::Agent,
+                    expected_etag: Some(shown.etag.clone()),
+                },
+            )
+        });
+        // The agent has found the thread and waits for its lock while a scan changes it.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut incoming = shown.item.clone();
+        incoming.origin = ThreadOrigin::PdfAnnotation { author: None };
+        incoming.incoming = true;
+        fs::write(
+            layout.thread_path(id),
+            feedback_store::serialize_thread_pretty(&incoming).unwrap(),
+        )
+        .unwrap();
+        lock.unlock().unwrap();
+        reply.join().unwrap()
+    });
+    assert!(matches!(
+        reply,
+        Err(AppError::Domain(feedback_domain::DomainError::NotFound { .. }))
+    ));
+}
+
 fn text_comment(svc: &FeedbackService, path: &str, lines: LineSpan) -> feedback_domain::FeedbackDetail {
     svc.create_feedback(CreateFeedbackRequest {
         anchor: ArtifactAnchor {
