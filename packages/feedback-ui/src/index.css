@@ -1582,8 +1582,15 @@ body,
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Fit measures the same width whether or not the zoomed page needs a scrollbar. */
+  scrollbar-gutter: stable;
   padding: 20px 12px 64px;
   background: var(--af-surface);
+}
+
+/* pdf.js appends this canvas to <body>; laid out, it makes the whole page scroll. */
+.hiddenCanvasElement {
+  display: none;
 }
 
 .af-pdf-pages {
