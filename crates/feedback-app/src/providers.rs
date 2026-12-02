@@ -11,11 +11,6 @@ use crate::error::AppError;
 
 /// Layer 1 provider for local Git diff discovery and diff payload reading.
 pub trait GitProvider: Send + Sync {
-    /// Returns `true` if a real Git provider is installed.
-    fn is_enabled(&self) -> bool {
-        true
-    }
-
     /// Returns the current `HEAD` commit OID if the workspace is a Git repository.
     fn head_oid(&self, canonical_workspace_root: &Path) -> Option<String> {
         let _ = canonical_workspace_root;
@@ -47,10 +42,6 @@ pub trait SourceHintProvider: Send + Sync {
 }
 
 impl GitProvider for feedback_git::CliGitProvider {
-    fn is_enabled(&self) -> bool {
-        true
-    }
-
     fn head_oid(&self, canonical_workspace_root: &Path) -> Option<String> {
         Self::head_oid(self, canonical_workspace_root)
     }

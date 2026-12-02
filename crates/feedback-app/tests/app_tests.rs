@@ -559,8 +559,6 @@ fn pluggable_git_provider_and_source_resolver_hooks_wire_cleanly() {
         .with_git_provider(Arc::new(StubGitProvider))
         .with_hint_provider(Arc::new(StubSourceResolver));
 
-    assert!(svc.supports_git_diff());
-
     // Create comment on GitDiffEntry -> receives SourceHint from StubSourceResolver
     let diff_target = ArtifactTarget::GitDiffEntry {
         new_path: SafeRelativePath::new("lib.rs").unwrap(),
@@ -791,8 +789,6 @@ fn default_service_wires_git_reconciler_and_source_resolver_pipeline() {
     .unwrap();
 
     let svc = FeedbackService::open(test_config(ws.path())).unwrap();
-    assert!(svc.supports_git_diff());
-
     let diffs = svc.list_diffs(None).unwrap();
     assert_eq!(diffs.len(), 1);
     assert_eq!(diffs[0].new_path.as_str(), "sample.rs");

@@ -275,16 +275,15 @@ export class HttpWsTransport implements FeedbackTransport {
   }
 
   async readArtifact(target: ArtifactTarget): Promise<ArtifactContent> {
-    const params = new URLSearchParams();
-    if (target.kind === "workspace_file") {
-      params.set("path", target.path);
-    } else {
-      params.set("target", JSON.stringify(target));
+    if (target.kind !== "workspace_file") {
+      throw new TransportError(
+        "unsupported",
+        "Only workspace files can be read from /api/artifact"
+      );
     }
-
     const content = await this.requestJson<ArtifactContent>(
       "GET",
-      `/api/artifact?${params.toString()}`
+      `/api/artifact?${new URLSearchParams({ path: target.path })}`
     );
 
     if (content.kind === "binary") {

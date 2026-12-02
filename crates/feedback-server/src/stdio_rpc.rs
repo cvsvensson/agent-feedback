@@ -418,7 +418,6 @@ fn dispatch_rpc(
     match method {
         "server.info" => {
             let caps = ApiCapabilities {
-                supports_git_diff: service.supports_git_diff(),
                 supports_blob_upload: true,
                 supports_resolve: true,
                 supports_refresh: true,

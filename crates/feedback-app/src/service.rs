@@ -174,10 +174,6 @@ impl FeedbackService {
         &self.store
     }
 
-    pub fn supports_git_diff(&self) -> bool {
-        self.git_provider.is_enabled()
-    }
-
     pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
         self.events_tx.subscribe()
     }

@@ -237,7 +237,6 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
     let mut rpc = JsonLineProcess::spawn(ws.path(), &["serve", "--stdio-rpc"]);
 
     let info_resp = rpc.request(json!(1), "server.info", json!({}));
-    assert_eq!(info_resp["result"]["capabilities"]["supportsGitDiff"], true);
     assert_eq!(
         info_resp["result"]["capabilities"]["supportsBlobUpload"],
         true

@@ -16,9 +16,9 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
-    ArtifactTarget, BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
-    FeedbackStatus, HostEvent, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
-    ReplyFeedbackRequest, ResolveFeedbackRequest, SelectorKind, Sha256Hex,
+    BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, FeedbackStatus, HostEvent,
+    IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
+    ResolveFeedbackRequest, SelectorKind, Sha256Hex,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -49,7 +49,6 @@ pub struct ApiInfoResponse {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiCapabilities {
-    pub supports_git_diff: bool,
     pub supports_blob_upload: bool,
     pub supports_resolve: bool,
     pub supports_refresh: bool,
@@ -81,7 +80,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/files", get(list_files))
         .route("/artifact", get(get_artifact))
         .route("/raw", get(get_raw))
-        .route("/diffs", get(list_diffs))
         .route("/blobs/{sha256}", get(get_blob))
         .route(
             "/blobs",
@@ -132,7 +130,6 @@ async fn get_info(State(state): State<AppState>) -> Json<ApiInfoResponse> {
         workspace_name: state.service.workspace_name(),
         initial_target: state.initial_target.clone(),
         capabilities: ApiCapabilities {
-            supports_git_diff: state.service.supports_git_diff(),
             supports_blob_upload: true,
             supports_resolve: true,
             supports_refresh: true,
@@ -157,15 +154,8 @@ async fn get_artifact(
     State(state): State<AppState>,
     RawQuery(raw_query): RawQuery,
 ) -> Result<Response, ApiError> {
-    if let Some(target_json) = extract_query_param(raw_query.as_deref(), "target") {
-        let target: ArtifactTarget = serde_json::from_str(&target_json)
-            .map_err(|err| ApiError::bad_request(format!("invalid `target` JSON: {err}")))?;
-        let content = run_blocking(state.service, move |svc| svc.read_artifact(&target)).await?;
-        return Ok(Json(content).into_response());
-    }
-
     let path = extract_query_param(raw_query.as_deref(), "path")
-        .ok_or_else(|| ApiError::bad_request("missing required `path` or `target` query parameter"))?;
+        .ok_or_else(|| ApiError::bad_request("missing required `path` query parameter"))?;
     let content = run_blocking(state.service, move |svc| {
         svc.read_workspace_artifact_by_path(&path)
     })
@@ -197,22 +187,6 @@ async fn get_raw(
         bytes,
     )
         .into_response())
-}
-
-async fn list_diffs(
-    State(state): State<AppState>,
-    RawQuery(raw_query): RawQuery,
-) -> Result<Response, ApiError> {
-    let basis = match extract_query_param(raw_query.as_deref(), "basis") {
-        Some(raw) => {
-            let parsed: DiffBasis = serde_json::from_str(&raw)
-                .map_err(|err| ApiError::bad_request(format!("invalid `basis` JSON: {err}")))?;
-            Some(parsed)
-        }
-        None => None,
-    };
-    let diffs = run_blocking(state.service, move |svc| svc.list_diffs(basis.as_ref())).await?;
-    Ok(Json(diffs).into_response())
 }
 
 async fn get_blob(
