@@ -75,6 +75,8 @@ export function createRegionComments(host: RegionCommentsHost) {
   const dragOffsets = new Map<string, PopoverDragOffset>();
   let placement: "above" | "below" = "below";
 
+  const holdsText = (): boolean => draft !== null && draftBody.trim().length > 0;
+
   const selectedDetail = (): FeedbackDetail | undefined => {
     const { threads, selectedThreadId } = host.props();
     return selectedThreadId
@@ -174,6 +176,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     anchorOf: (() => PopoverAnchorCoords) | null,
     click: PopoverAnchorCoords | null = null
   ): void {
+    if (holdsText()) return;
     draft = next;
     draftAnchor = anchorOf;
     clickAnchor = click;
@@ -185,6 +188,7 @@ export function createRegionComments(host: RegionCommentsHost) {
   }
 
   function select(id: ThreadId): void {
+    if (holdsText()) return;
     draft = null;
     host.props().callbacks.onSelectThread(id);
   }
@@ -206,7 +210,7 @@ export function createRegionComments(host: RegionCommentsHost) {
   }
 
   function arm(): void {
-    if (host.props().readonly) return;
+    if (host.props().readonly || holdsText()) return;
     try {
       window.getSelection()?.removeAllRanges?.();
     } catch {
@@ -273,7 +277,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     },
     /** Starts drawing a region on `page` if the press asks for one (armed, or Shift held). */
     beginRegion(e: MouseEvent, page: number | null): boolean {
-      if (e.button !== 0 || host.props().readonly || !(armed || e.shiftKey)) return false;
+      if (e.button !== 0 || host.props().readonly || !(armed || e.shiftKey) || holdsText()) return false;
       const bounds = host.surfaceBounds(page);
       if (!bounds) return false;
       e.preventDefault();
@@ -404,8 +408,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     clickAway(): void {
       const props = host.props();
       if (draft !== null) {
-        const liveTa = popoverHost.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null;
-        if ((liveTa ? liveTa.value : draftBody).trim().length > 0) return;
+        if (holdsText()) return;
         clearDraft();
         props.callbacks.onSelectThread(null);
         return;

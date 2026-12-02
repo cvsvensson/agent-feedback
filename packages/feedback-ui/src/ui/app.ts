@@ -537,6 +537,8 @@ export function mountApp(
 
     if (e.key === "Escape") {
       if (store.getSnapshot().draftAnchor) {
+        const composer = viewerStage.querySelector(".af-inline-textarea") as HTMLTextAreaElement | null;
+        if (composer?.value.trim()) return;
         store.setDraftAnchor(null);
         viewerStage
           .querySelector(".af-viewer-shell")

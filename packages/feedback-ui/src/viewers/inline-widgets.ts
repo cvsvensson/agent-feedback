@@ -72,7 +72,7 @@ export function renderCommentComposer(
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        cancelDraft();
+        if (!body.trim()) cancelDraft();
       }
     },
   }) as HTMLTextAreaElement;

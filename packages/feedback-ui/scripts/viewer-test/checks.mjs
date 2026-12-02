@@ -493,10 +493,45 @@ async function regionByShortcut(ctx, file, surface, r, body, modifiers) {
 async function escapeCancels(ctx, file, surface, r) {
   const before = await threads(ctx, file);
   await shiftDragRegion(ctx, surface, r);
-  await ctx.page.type("never saved");
   await ctx.page.key("Escape", "Escape", 27);
   await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
   await nothingAppeared(ctx, file, before);
+}
+
+/**
+ * Types into the composer `startFirst` opens; Escape (in the composer and elsewhere) and
+ * `startSecond` keep it and its text where it was, and Cancel then discards it.
+ */
+async function composerKeepsText(ctx, file, startFirst, startSecond) {
+  const before = await threads(ctx, file);
+  const body = "Viewer test: half-written comment.";
+  await startFirst();
+  await ctx.page.waitFor("the composer", () =>
+    document.activeElement?.classList.contains("af-inline-textarea")
+  );
+  await ctx.page.type(body);
+  const composer = () =>
+    ctx.page.eval(() => {
+      const c = __t.shown(".af-inline-composer");
+      const r = __t.rect(c[0]);
+      return c.length === 1 && { text: c[0].querySelector("textarea").value, left: r.left, top: r.top };
+    });
+  const first = await composer();
+  await ctx.page.key("Escape", "Escape", 27);
+  same(await composer(), first, "composer after Escape");
+  await startSecond();
+  await ctx.page.key("Escape", "Escape", 27);
+  same(await composer(), first, "composer after starting another comment and Escape");
+  await clickButton(ctx, ".af-inline-composer", "Cancel");
+  await ctx.page.waitFor("the composer to close", () => !document.querySelector(".af-inline-composer"));
+  await nothingAppeared(ctx, file, before);
+}
+
+/** Right-clicks at (fx, fy) of `surface` and chooses `label`. */
+async function menuAt(ctx, surface, fx, fy, label) {
+  const p = await docPoint(ctx, surface, fx, fy);
+  await rightClickMenu(ctx, p.x, p.y);
+  await chooseMenu(ctx, label);
 }
 
 /** Opens the card of the region whose top-left corner is at (fx, fy) of the document by its tag. */
@@ -759,7 +794,12 @@ export const checks = [
   doc("sample.pdf", "Ctrl+Enter in the composer saves the region comment and closes it", "DESIGN §6.2 Composer", async (ctx) => {
     await regionByShortcut(ctx, "sample.pdf", PDF_PAGE, PDF_SHORTCUT_REGION, "Viewer test: saved with Ctrl+Enter.", CTRL);
   }),
-  doc("sample.pdf", "Escape in the composer cancels the region comment and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
+  doc("sample.pdf", "Escape and starting another comment keep a half-written comment; Cancel discards it", "DESIGN §6.2 Composer", async (ctx) => {
+    await composerKeepsText(ctx, "sample.pdf",
+      () => shiftDragRegion(ctx, PDF_PAGE, { x: 0.6, y: 0.62, w: 0.2, h: 0.05 }),
+      () => menuAt(ctx, PDF_PAGE, 0.5, 0.97, MENU_WHOLE));
+  }),
+  doc("sample.pdf", "Escape in an empty composer closes it and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
     await escapeCancels(ctx, "sample.pdf", PDF_PAGE, { x: 0.6, y: 0.62, w: 0.2, h: 0.05 });
   }),
   doc("sample.pdf", "Resolve with a note on a card resolves the comment with that note", "DESIGN §6.2 Thread Cards", async (ctx) => {
@@ -895,8 +935,13 @@ export const checks = [
     expect(copied.startsWith("Address this feedback comment in workspace"), `copied "${copied.slice(0, 80)}"`);
     expect(copied.includes(body) && copied.includes(created.item.id.slice(0, 8)), "the prompt is not for the new comment");
   }),
-  doc("sample.png", "Escape in the composer cancels the region comment and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
+  doc("sample.png", "Escape in an empty composer closes it and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
     await escapeCancels(ctx, "sample.png", IMAGE, { x: 0.05, y: 0.4, w: 0.15, h: 0.1 });
+  }),
+  doc("sample.png", "Escape and starting another comment keep a half-written comment; Cancel discards it", "DESIGN §6.2 Composer", async (ctx) => {
+    await composerKeepsText(ctx, "sample.png",
+      () => shiftDragRegion(ctx, IMAGE, { x: 0.05, y: 0.4, w: 0.15, h: 0.1 }),
+      () => menuAt(ctx, IMAGE, 0.5, 0.5, MENU_WHOLE));
   }),
   doc("sample.png", "Resolve with a note on a card resolves the comment with that note", "DESIGN §6.2 Thread Cards", async (ctx) => {
     await openRegionCard(ctx, IMAGE, IMAGE_SHORTCUT_REGION.x, IMAGE_SHORTCUT_REGION.y);
@@ -1005,6 +1050,11 @@ export const checks = [
     });
     same(placed, { line: "17", below: true }, "new card placement");
     await shot(ctx, "sample-md-comment");
+  }),
+  doc("sample.md", "Escape and starting another comment keep a half-written comment; Cancel discards it", "DESIGN §6.2 Composer", async (ctx) => {
+    await composerKeepsText(ctx, "sample.md",
+      () => menuAt(ctx, ".af-md-block[data-source-line='17'] .af-md-block-body", 0.1, 0.5, MENU_ADD),
+      () => menuAt(ctx, ".af-md-block[data-source-line='3'] .af-md-block-body", 0.1, 0.5, MENU_ADD));
   }),
   doc("sample.md", "Raw shows the source and Preview brings the rendered blocks back", "checklist: sample.md; DESIGN §6.2 Single Top Strip", async (ctx) => {
     await clickButton(ctx, ".af-top-strip-left", "Raw");

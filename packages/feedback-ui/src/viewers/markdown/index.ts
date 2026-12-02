@@ -267,8 +267,10 @@ export const markdownViewerFactory: ViewerFactory = {
       }
     }
 
+    const holdsText = () => activeDraft !== null && draftBody.trim().length > 0;
+
     function startWholeDocDraft(): void {
-      if (props.readonly) return;
+      if (props.readonly || holdsText()) return;
       const draft: DraftAnchorInput = {
         target: props.target,
         selector: { kind: "whole_artifact" },
@@ -284,7 +286,7 @@ export const markdownViewerFactory: ViewerFactory = {
       customQuote?: { exact: string; prefix: string; suffix: string },
       customEndLine?: number
     ): void {
-      if (props.readonly) return;
+      if (props.readonly || holdsText()) return;
       const info = getMarkdownContent(props);
       const sourceLines: LineSpan = {
         start_line: block.startLine,
