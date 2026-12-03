@@ -289,7 +289,6 @@ pub enum ArtifactContent {
         #[ts(type = "number")]
         size_bytes: u64,
         mime_type: String,
-        raw_url: String,
     },
 }
 

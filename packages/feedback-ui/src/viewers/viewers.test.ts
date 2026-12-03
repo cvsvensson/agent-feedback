@@ -901,7 +901,6 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
         sha256: "f".repeat(64),
         size_bytes: svgBytes.byteLength,
         mime_type: "image/svg+xml",
-        raw_url: "/api/raw?path=fixtures/artifacts/sample.svg",
       },
       threads: [rectThread],
       selectedThreadId: rectThread.item.id,
@@ -978,7 +977,6 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
         sha256: "f".repeat(64),
         size_bytes: svgBytes.byteLength,
         mime_type: "image/svg+xml",
-        raw_url: "/api/raw?path=fixtures/artifacts/sample.svg",
       },
       threads: [
         {
@@ -1150,7 +1148,6 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
         sha256: "d".repeat(64),
         size_bytes: pdfBytes.byteLength,
         mime_type: "application/pdf",
-        raw_url: "/api/raw?path=fixtures/artifacts/sample.pdf",
       },
       threads: [textThread],
       selectedThreadId: null,

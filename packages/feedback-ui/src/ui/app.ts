@@ -257,9 +257,7 @@ export function mountApp(
     readBlobBytes: transport.readBlobBytes
       ? (sha256) => transport.readBlobBytes!(sha256)
       : undefined,
-    readArtifactBytes: transport.readArtifactBytes
-      ? (target) => transport.readArtifactBytes!(target)
-      : undefined,
+    readArtifactBytes: (target) => transport.readArtifactBytes(target),
   };
 
   function buildViewerProps(state: DocumentViewerState): ViewerProps | null {

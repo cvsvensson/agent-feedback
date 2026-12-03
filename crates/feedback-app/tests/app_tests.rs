@@ -237,12 +237,10 @@ fn workspace_discovery_respects_gitignore_classifies_media_and_counts_threads() 
         ArtifactContent::Binary {
             media_type,
             mime_type,
-            raw_url,
             ..
         } => {
             assert_eq!(media_type, MediaType::Svg);
             assert_eq!(mime_type, "image/svg+xml");
-            assert_eq!(raw_url, "/api/raw?path=docs%2Fdiagram.svg");
         }
         other => panic!("expected Binary for svg, got {other:?}"),
     }

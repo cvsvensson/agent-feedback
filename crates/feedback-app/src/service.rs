@@ -28,7 +28,7 @@ use tokio::sync::broadcast;
 use crate::error::AppError;
 use crate::paths::{
     classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
-    resolve_untrusted_workspace_path, url_encode, workspace_files,
+    resolve_untrusted_workspace_path, workspace_files,
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, SourceHintProvider};
@@ -366,7 +366,6 @@ impl FeedbackService {
                     }
                     MediaType::Pdf | MediaType::RasterImage | MediaType::Svg => {
                         let mime_type = mime_type_for_path(path.as_str(), Some(*media_type)).to_string();
-                        let raw_url = format!("/api/raw?path={}", url_encode(path.as_str()));
                         Ok(ArtifactContent::Binary {
                             target: ArtifactTarget::WorkspaceFile {
                                 path: path.clone(),
@@ -378,7 +377,6 @@ impl FeedbackService {
                             sha256,
                             size_bytes,
                             mime_type,
-                            raw_url,
                         })
                     }
                 }

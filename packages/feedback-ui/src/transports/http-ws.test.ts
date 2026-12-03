@@ -122,7 +122,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, and structured er
             sha256: "a".repeat(64),
             size_bytes: 128,
             mime_type: "image/png",
-            raw_url: "/api/raw?path=plot.png",
           }),
           { status: 200 }
         );
@@ -219,9 +218,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, and structured er
   };
   const binArtifact = await transport.readArtifact(binTarget);
   assert.equal(binArtifact.kind, "binary");
-  if (binArtifact.kind === "binary") {
-    assert.equal(binArtifact.raw_url, "/api/raw?path=plot.png&token=tok_123");
-  }
   const rawBytes = await transport.readArtifactBytes(binTarget);
   assert.equal(rawBytes.mimeType, "image/png");
   assert.deepEqual(rawBytes.bytes, pngFixture);

@@ -308,16 +308,16 @@ async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
         body_json(send_req(&router, api_get("/api/files", &token)).await).await;
     assert_eq!(files.len(), 2);
 
-    // GET /api/artifact for SVG returns Binary with raw_url; /api/raw sets CSP header
+    // GET /api/artifact for SVG returns Binary; /api/raw sets CSP header
     let svg_artifact: ArtifactContent =
         body_json(send_req(&router, api_get("/api/artifact?path=fig.svg", &token)).await).await;
     match svg_artifact {
-        ArtifactContent::Binary { raw_url, .. } => {
+        ArtifactContent::Binary { .. } => {
             let raw_resp = send_req(
                 &router,
                 Request::builder()
                     .method(Method::GET)
-                    .uri(format!("{raw_url}&token={token}"))
+                    .uri(format!("/api/raw?path=fig.svg&token={token}"))
                     .header(HOST, "localhost:8080")
                     .body(Body::empty())
                     .unwrap(),

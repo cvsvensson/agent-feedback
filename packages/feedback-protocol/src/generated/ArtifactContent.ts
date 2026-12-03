@@ -7,4 +7,4 @@ import type { Sha256Hex } from "./Sha256Hex.js";
 /**
  * Canonical artifact payload shared across HTTP, stdio-RPC, and viewers.
  */
-export type ArtifactContent = { "kind": "text", path: SafeRelativePath, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, content: string, git_head_oid?: string | null, } | { "kind": "binary", target: ArtifactTarget, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, mime_type: string, raw_url: string, };
+export type ArtifactContent = { "kind": "text", path: SafeRelativePath, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, content: string, git_head_oid?: string | null, } | { "kind": "binary", target: ArtifactTarget, media_type: MediaType, sha256: Sha256Hex, size_bytes: number, mime_type: string, };

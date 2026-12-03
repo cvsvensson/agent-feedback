@@ -502,9 +502,6 @@
             "mime_type": {
               "type": "string"
             },
-            "raw_url": {
-              "type": "string"
-            },
             "sha256": {
               "$ref": "#/$defs/Sha256Hex"
             },
@@ -523,8 +520,7 @@
             "media_type",
             "sha256",
             "size_bytes",
-            "mime_type",
-            "raw_url"
+            "mime_type"
           ]
         }
       ]

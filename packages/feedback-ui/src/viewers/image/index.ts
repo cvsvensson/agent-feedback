@@ -285,8 +285,6 @@ export const imageViewerFactory: ViewerFactory = {
             );
             srcUrl = currentObjectUrl;
           }
-        } else if (props.content.kind === "binary" && props.content.raw_url) {
-          srcUrl = props.content.raw_url;
         }
 
         if (srcUrl) {

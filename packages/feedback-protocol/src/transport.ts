@@ -95,7 +95,7 @@ export interface FeedbackTransport {
     query?: ListWorkspaceFilesQuery
   ): Promise<WorkspaceFileEntry[]>;
   readArtifact(target: ArtifactTarget): Promise<ArtifactContent>;
-  readArtifactBytes?(target: ArtifactTarget): Promise<ArtifactBytes>;
+  readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes>;
 
   // Content-addressed visual crops & asset blobs
   blobUrl(sha256: Sha256Hex): string;

@@ -283,18 +283,10 @@ export class HttpWsTransport implements FeedbackTransport {
         "Only workspace files can be read from /api/artifact"
       );
     }
-    const content = await this.requestJson<ArtifactContent>(
+    return this.requestJson<ArtifactContent>(
       "GET",
       `/api/artifact?${new URLSearchParams({ path: target.path })}`
     );
-
-    if (content.kind === "binary") {
-      return {
-        ...content,
-        raw_url: this.authorizeUrl(content.raw_url),
-      };
-    }
-    return content;
   }
 
   async readArtifactBytes(target: ArtifactTarget): Promise<ArtifactBytes> {

@@ -550,7 +550,6 @@ export class MockMemoryTransport implements FeedbackTransport {
       sha256: file.sha256,
       size_bytes: file.bytes.byteLength,
       mime_type: file.mimeType,
-      raw_url: `/api/raw?path=${encodeURIComponent(file.path)}`,
     };
   }
 

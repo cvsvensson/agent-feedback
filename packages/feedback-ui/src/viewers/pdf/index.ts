@@ -438,12 +438,6 @@ export const pdfViewerFactory: ViewerFactory = {
         if (props.callbacks.readArtifactBytes) {
           const res = await props.callbacks.readArtifactBytes(props.target);
           bytes = res.bytes;
-        } else if (props.content.kind === "binary" && props.content.raw_url) {
-          const resp = await fetch(props.content.raw_url);
-          if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status} fetching PDF`);
-          }
-          bytes = new Uint8Array(await resp.arrayBuffer());
         }
         if (!bytes || seq !== loadSeq) return;
 
