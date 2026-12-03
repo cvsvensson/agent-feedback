@@ -14,10 +14,10 @@ test("prompts for the demo threads match fixtures/golden/prompts.txt", () => {
   const details: FeedbackDetail[] = JSON.parse(
     readFileSync(new URL("prompt-input.json", golden), "utf8")
   );
-  const sections = details.map(
+  const open = details.filter((d) => d.item.status === "open");
+  const sections = open.map(
     (d) => `=== ${d.item.id.slice(0, 8)}\n${formatThreadPromptForAgent(d, options)}`
   );
-  const open = details.filter((d) => d.item.status === "open");
   sections.push(`=== all open\n${formatAllOpenPromptForAgent(open, options)}`);
   const actual = sections.join("\n\n") + "\n";
 

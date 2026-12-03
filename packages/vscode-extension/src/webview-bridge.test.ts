@@ -90,7 +90,8 @@ test("webview bridge handles clipboard.copyThreadPrompt and review.stepThread me
     ctx
   );
   assert.equal(copied.length, 1);
-  assert.ok(copied[0]!.includes("/repo/target/debug/agent-feedback resolve abcdef12"));
+  assert.ok(copied[0]!.includes("[abcdef12]"));
+  assert.ok(copied[0]!.includes("/repo/target/debug/agent-feedback resolve <id>"));
   assert.ok(copied[0]!.includes("Fix axis ticks on the left margin."));
   assert.ok(copied[0]!.includes(`/data/agent-feedback/workspaces/k/blobs/${"a".repeat(64)}.png`));
   assert.deepEqual(notices, [

@@ -88,6 +88,11 @@ function idsIn(api: ExtensionTestSurface, section: ThreadSection): string[] {
   return (sections(api).get(section)?.threads ?? []).map(threadId);
 }
 
+/** Items in a copied prompt, each headed by its short id in brackets. */
+function itemCount(prompt: string): number {
+  return prompt.match(/^\[[0-9a-f]{8}\] /gm)?.length ?? 0;
+}
+
 function threadIn(api: ExtensionTestSurface, section: ThreadSection, labelPrefix: string): SidebarSnapshot {
   const found = (sections(api).get(section)?.threads ?? []).find((t) =>
     String(t.item.label).startsWith(labelPrefix)
@@ -304,9 +309,10 @@ const checks: Check[] = [
         await vscode.commands.executeCommand("agentFeedback.copyOpenForAgent");
         const prompt = await vscode.env.clipboard.readText();
         assert.ok(
-          prompt.startsWith("Address these 8 open feedback comments in workspace `demo-workspace`"),
+          prompt.startsWith("Feedback from the user on workspace `demo-workspace`"),
           prompt.slice(0, 200)
         );
+        assert.equal(itemCount(prompt), 8);
         for (const id of idsIn(api, "open")) {
           assert.ok(prompt.includes(`[${id.slice(0, 8)}]`), `open thread ${id} missing`);
         }
@@ -351,8 +357,9 @@ const checks: Check[] = [
       assert.ok(saved?.id, "the draft thread did not become a saved thread");
       assert.equal(sectionOf(api, saved.id), "open");
       assert.ok(
-        copied.startsWith("Address this feedback comment in workspace `demo-workspace`") &&
-          copied.includes(saved.id.slice(0, 8)),
+        copied.startsWith("Feedback from the user on workspace `demo-workspace`") &&
+          copied.includes(`[${saved.id.slice(0, 8)}]`) &&
+          itemCount(copied) === 1,
         copied.slice(0, 200)
       );
       assert.equal(gitStatus(), statusBefore);
