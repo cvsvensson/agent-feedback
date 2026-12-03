@@ -668,7 +668,7 @@ export const checks = [
     await ctx.page.eval(() => (window.__copied = []));
     await clickButton(ctx, ".af-popover-card", "Copy");
     const copied = await ctx.page.waitFor("a clipboard write", () => window.__copied[0]);
-    expect(copied.startsWith("Address this feedback comment in workspace"), `copied "${copied.slice(0, 80)}"`);
+    expect(copied.startsWith("Feedback from the user on workspace"), `copied "${copied.slice(0, 80)}"`);
     expect(copied.includes("Call this section 'Motivation'."), "the prompt lacks the comment");
     expect(!copied.includes("Replace this placeholder"), "the prompt includes another comment");
     await closeCard(ctx);
@@ -1020,7 +1020,7 @@ export const checks = [
     const body = "Viewer test: saved with Ctrl+Shift+Enter.";
     const created = await regionByShortcut(ctx, "sample.png", IMAGE, IMAGE_SHORTCUT_REGION, body, CTRL | SHIFT);
     const copied = await ctx.page.waitFor("a clipboard write", () => window.__copied[0]);
-    expect(copied.startsWith("Address this feedback comment in workspace"), `copied "${copied.slice(0, 80)}"`);
+    expect(copied.startsWith("Feedback from the user on workspace"), `copied "${copied.slice(0, 80)}"`);
     expect(copied.includes(body) && copied.includes(created.item.id.slice(0, 8)), "the prompt is not for the new comment");
   }),
   doc("sample.png", "Escape in an empty composer closes it and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
