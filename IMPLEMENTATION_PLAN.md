@@ -19,19 +19,13 @@ The owner uses the latest `.vsix` in their real workflow; its status bar tooltip
 - **Golden corpus (done):** `crates/agent-feedback/tests/agent_view.rs` and `packages/feedback-protocol/src/prompt.golden.test.ts` compare what MCP, the CLI and the copied prompt give for every demo thread (plus a Typst PDF comment) with `fixtures/golden/` (`AGENT_FEEDBACK_BLESS=1` rewrites them); `edit_scenarios.rs` checks where comments go after scripted edits. Not covered: PDF region crops (no pure-Rust renderer) and Quarto.
 - **Agent round trip (run by hand):** a fresh agent receives only `fixtures/golden/prompts.txt` and the demo workspace and must identify the passage and the request; a second agent compares with ground truth. Not automated.
 - **Viewer (done):** `npm run test:viewer -w @agent-feedback/ui` (`packages/feedback-ui/scripts/test-viewer.mjs`) loads the real viewer bundle from `agent-feedback serve --http` in a headless Edge/Chrome/Chromium at 600×900 against a fresh demo workspace and checks, through the DevTools protocol with real mouse and keyboard input, what is drawn and clickable: CSP, strip counts, marker positions, cards, the right-click menu, the composer and its shortcuts, region drags and crops, zoom, dragged cards following their marker, Reply, Resolve, Incoming, stepping and Copy, on both PDFs and images where both have the behaviour, plus the notice shown for a source file and source-hint chips as plain labels. It saves a screenshot per document in `packages/feedback-ui/dist/viewer-test/`. It drives the standalone transport only. `npm run test:vscode` sees the VS Code webviews only from the extension side (webview content is out of its reach): it checks that a viewer's comments and file and the selection when stepping reach the webview. Not covered: anything clicked or drawn inside a VS Code webview (its card stepper, Show Change and Copy on cards, theme colours).
-- **Usability runs (run by hand):** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1. Open from the last run, for the owner to decide: region `#N` tags renumber when other comments are resolved and differ from the card stepper's count; a Markdown comment on a selection anchors the whole block; Markdown cards insert rows, stay open when stepping and ignore Escape, unlike PDF and image cards; delete has no confirmation or undo; a dragged card keeps its offset in screen pixels, so it covers its region again after zooming; the PDF region composer appears late and drops keystrokes typed meanwhile.
+- **Usability runs (run by hand):** agents carry out realistic review tasks in the viewer at 600px width and report dead ends, surprises and inconsistencies against DESIGN.md §6.1. Open from the last run, not yet rechecked: Markdown cards insert rows and ignore Escape, unlike PDF and image cards; delete has no confirmation or undo; a dragged card keeps its offset in screen pixels, so it covers its region again after zooming.
 
 ## Phase 4 — Other Operating Systems
 Run the gates and build the `.vsix` on Windows, macOS and Linux in CI. Needs a hosted repository (owner's decision).
 
-## Phase 5 — Code-Health Cleanup
-After two discarded UIs, remove what the audit found. The TypeScript packages are done.
-- layering violations (see [AGENTS.md](./AGENTS.md));
-- format- or host-specific special-casing in the Rust crates outside the resolver pipeline;
-- logic duplicated across adapters (extension, server, CLI);
-- the Markdown viewer numbers blocks from the top of the file, while the Rust block walk skips YAML front matter, so `block_ordinal`s differ in files that start with front matter (only matters for anchors without `source_lines`);
-
-Prefer deleting to adding.
+## Phase 5 — Code-Health Cleanup (done)
+The audit after the two discarded UIs is worked through for the TypeScript packages and the Rust crates. Keep it that way: prefer deleting to adding.
 
 ## Standing Scope Decisions
 - The standalone browser path (`agent-feedback open`, `serve --http`, HTTP/WS) stays, so the tool is not tied to VS Code, but its viewer shows PDFs, images and Markdown only. Source code and Git diffs are commented on in an editor: VS Code's native comment threads, or any other editor through the stdio RPC.
