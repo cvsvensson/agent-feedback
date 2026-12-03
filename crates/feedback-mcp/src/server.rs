@@ -6,7 +6,7 @@ use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     AuthorKind, DeleteFeedbackRequest, DomainError, FeedbackDetail, FeedbackStatus, LineSpan,
     ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest, ResolveFeedbackRequest,
-    SafeRelativePath, SelectorKind, Sha256Hex,
+    SelectorKind, Sha256Hex,
 };
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -250,10 +250,7 @@ impl FeedbackMcpServer {
         let service = Arc::clone(&self.service);
         let query = ListFeedbackQuery {
             status: Some(params.status.unwrap_or_else(|| vec![FeedbackStatus::Open])),
-            path: params
-                .path
-                .as_deref()
-                .and_then(normalize_path_filter),
+            path: params.path,
             kind: params.kind,
             search: params.search,
             limit: Some(params.limit.unwrap_or(DEFAULT_LIST_LIMIT)),
@@ -692,17 +689,6 @@ fn detail_to_tool_result(result: Result<FeedbackDetail, AppError>) -> Result<Cal
     match result {
         Ok(detail) => Ok(CallToolResult::success(vec![ContentBlock::json(&detail)?])),
         Err(err) => Ok(app_error_to_tool_result(err)),
-    }
-}
-
-fn normalize_path_filter(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    match SafeRelativePath::from_lossy_platform_path(trimmed) {
-        Ok(rel) => Some(rel.into_string()),
-        Err(_) => Some(trimmed.to_string()),
     }
 }
 
