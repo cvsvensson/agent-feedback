@@ -33,7 +33,7 @@ use crate::paths::{
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, SourceHintProvider};
 use crate::reanchor::AnchorReconciler;
-use crate::watcher::{start_workspace_watcher_with_pdf_sync, RecentWriteTracker, WatcherHandle};
+use crate::watcher::{start_workspace_watcher, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
 const DEFAULT_WATCH_DEBOUNCE: Duration = Duration::from_millis(60);
@@ -62,6 +62,16 @@ impl ServiceConfig {
     pub fn with_data_dir(mut self, data_dir: impl Into<PathBuf>) -> Self {
         self.data_dir = Some(data_dir.into());
         self
+    }
+
+    /// Whether comments are already stored for this workspace.
+    pub fn has_store(&self) -> bool {
+        self.data_dir
+            .as_deref()
+            .zip(fs::canonicalize(&self.workspace_root).ok())
+            .is_some_and(|(data, canonical)| {
+                StoreLayout::for_workspace(data, &canonical).root().is_dir()
+            })
     }
 }
 
@@ -179,7 +189,7 @@ impl FeedbackService {
     }
 
     pub fn start_watcher(&self) -> Result<WatcherHandle, AppError> {
-        start_workspace_watcher_with_pdf_sync(
+        start_workspace_watcher(
             self.canonical_workspace_root.clone(),
             self.store.layout().threads_dir(),
             Arc::clone(&self.store),

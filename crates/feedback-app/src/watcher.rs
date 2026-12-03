@@ -88,26 +88,7 @@ enum WatcherMsg {
 }
 
 /// Watches the workspace and the store's threads directory, which is watched once it exists.
-pub fn start_workspace_watcher(
-    canonical_root: PathBuf,
-    threads_dir: PathBuf,
-    store: Arc<dyn FeedbackStore>,
-    recent_writes: Arc<Mutex<RecentWriteTracker>>,
-    events_tx: broadcast::Sender<HostEvent>,
-    debounce: Duration,
-) -> Result<WatcherHandle, AppError> {
-    start_workspace_watcher_with_pdf_sync(
-        canonical_root,
-        threads_dir,
-        store,
-        recent_writes,
-        events_tx,
-        debounce,
-        None,
-    )
-}
-
-pub(crate) fn start_workspace_watcher_with_pdf_sync(
+pub(crate) fn start_workspace_watcher(
     canonical_root: PathBuf,
     threads_dir: PathBuf,
     store: Arc<dyn FeedbackStore>,

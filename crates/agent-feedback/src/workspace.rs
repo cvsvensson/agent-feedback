@@ -1,9 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use feedback_app::{AppError, FeedbackService};
+use feedback_app::{AppError, FeedbackService, ServiceConfig};
 use feedback_domain::{DomainError, LineSpan, SafeRelativePath};
-use feedback_store::{default_data_dir, StoreLayout};
 
 use crate::error::CliError;
 
@@ -29,18 +28,9 @@ pub fn discover_workspace_root(explicit: Option<&Path>) -> Result<PathBuf, CliEr
 
 /// Searches `start` and its ancestors for a folder with a store or a `.git` entry.
 pub fn find_ancestor_workspace(start: &Path) -> Option<PathBuf> {
-    let data_dir = default_data_dir();
-    let has_store = |dir: &Path| {
-        data_dir
-            .as_deref()
-            .zip(fs::canonicalize(dir).ok())
-            .is_some_and(|(data, canonical)| {
-                StoreLayout::for_workspace(data, &canonical).root().is_dir()
-            })
-    };
     start
         .ancestors()
-        .find(|ancestor| has_store(ancestor) || ancestor.join(".git").exists())
+        .find(|dir| ServiceConfig::new(*dir).has_store() || dir.join(".git").exists())
         .map(Path::to_path_buf)
 }
 
