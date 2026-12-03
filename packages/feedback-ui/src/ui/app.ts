@@ -184,7 +184,7 @@ export function mountApp(
       explicitDetail ??
       snap.threadsById.get(threadId) ??
       (await transport.getFeedback(threadId).catch(() => null));
-    if (!detail || detail.item.incoming) return;
+    if (!detail || detail.item.incoming || detail.item.status !== "open") return;
     const promptText = formatThreadPromptForAgent(detail, {
       workspaceName: snap.workspaceName,
       workspaceRoot: snap.workspaceRoot,

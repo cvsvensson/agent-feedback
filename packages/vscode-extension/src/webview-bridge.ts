@@ -116,7 +116,7 @@ export async function handleWebviewBridgeMessage(
       const threadId = trimmedId(msg.threadId);
       if (!threadId) return;
       const detail = await ctx.getThreadDetail(threadId);
-      if (!detail || detail.item.incoming) {
+      if (!detail || detail.item.incoming || detail.item.status !== "open") {
         ctx.onLog(`clipboard.copyThreadPrompt: no usable thread (${threadId})`);
         return;
       }

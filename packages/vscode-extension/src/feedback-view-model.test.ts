@@ -625,8 +625,7 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
     pkg.contributes.menus["view/item/context"]?.some(
       (m) =>
         m.command === "agentFeedback.copyThreadInstructions" &&
-        m.when?.includes("openThread") &&
-        m.when?.includes("resolvedThread")
+        m.when === "view == agentFeedback.threadsView && viewItem == openThread"
     )
   );
 

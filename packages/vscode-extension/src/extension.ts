@@ -332,6 +332,12 @@ export function activate(
       );
       return;
     }
+    if (detail.item.status !== "open") {
+      void vscode.window.showInformationMessage(
+        "Only open comments can be copied for an agent."
+      );
+      return;
+    }
     const prompt = formatThreadPromptForAgent(detail, {
       workspaceName: session.workspaceName,
       workspaceRoot: session.workspaceRoot,

@@ -630,7 +630,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           );
         }
       }
-    } else if (opts.readonly && callbacks.onCopyThreadPrompt) {
+    } else if (opts.readonly && !isResolved && callbacks.onCopyThreadPrompt) {
       const copyBtn = el(
         "button",
         {

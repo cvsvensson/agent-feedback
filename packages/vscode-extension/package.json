@@ -245,7 +245,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "view == agentFeedback.threadsView && (viewItem == openThread || viewItem =~ /^review/ || viewItem == resolvedThread)",
+          "when": "view == agentFeedback.threadsView && viewItem == openThread",
           "group": "inline@1"
         },
         {
@@ -313,7 +313,7 @@
         },
         {
           "command": "agentFeedback.copyThreadInstructions",
-          "when": "commentController == agent-feedback && (commentThread == open || commentThread =~ /^review/ || commentThread == resolved)",
+          "when": "commentController == agent-feedback && commentThread == open",
           "group": "inline@3"
         },
         {
