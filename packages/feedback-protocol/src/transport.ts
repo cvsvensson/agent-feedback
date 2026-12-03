@@ -27,9 +27,11 @@ export type TransportErrorCode =
   | "short_id_ambiguous"
   | "etag_conflict"
   | "unauthorized_actor"
+  | "path_escape"
   | "lock_timeout"
   | "network_error"
   | "unsupported"
+  | "store_error"
   | "internal_error";
 
 export class TransportError extends Error {

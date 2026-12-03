@@ -241,6 +241,8 @@ async fn security_middleware_enforces_token_and_loopback_origin_host() {
     // Traversal on /api/artifact and /api/raw -> 403
     let trav = send_req(&router, api_get("/api/artifact?path=../secret.txt", &token)).await;
     assert_eq!(trav.status(), StatusCode::FORBIDDEN);
+    let trav_json: Value = body_json(trav).await;
+    assert_eq!(trav_json["error"]["code"], "path_escape");
 
     let trav_raw = send_req(&router, api_get("/api/raw?path=../../secret.txt", &token)).await;
     assert_eq!(trav_raw.status(), StatusCode::FORBIDDEN);
