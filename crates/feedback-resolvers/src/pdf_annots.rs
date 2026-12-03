@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, Geometry2D, MediaType, MessageId, NormRect,
@@ -18,8 +16,7 @@ use uuid::Uuid;
 
 use crate::error::ResolverError;
 use crate::util::{
-    canonicalize_workspace_root, head_chars, normalize_char_stream, normalize_text,
-    resolve_jailed_path, score_affix_context, tail_chars,
+    head_chars, normalize_char_stream, normalize_text, score_affix_context, tail_chars,
 };
 
 const MAX_PAGE_TREE_DEPTH: usize = 256;
@@ -227,17 +224,6 @@ struct PositionedTextRun {
 struct PageTextIndex {
     full_text: String,
     runs: Vec<PositionedTextRun>,
-}
-
-/// Extracts all commented markup annotations from a jailed workspace PDF.
-pub fn extract_pdf_annotations(
-    workspace_root: &Path,
-    pdf_rel_path: &SafeRelativePath,
-) -> Result<Vec<ExtractedPdfAnnotation>, ResolverError> {
-    let canonical_root = canonicalize_workspace_root(workspace_root)?;
-    let pdf_abs = resolve_jailed_path(&canonical_root, pdf_rel_path)?;
-    let bytes = fs::read(&pdf_abs)?;
-    extract_pdf_annotations_from_bytes(pdf_rel_path, &bytes)
 }
 
 /// Extracts all commented markup annotations from in-memory PDF bytes.

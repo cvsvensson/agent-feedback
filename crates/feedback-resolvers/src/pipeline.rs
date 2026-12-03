@@ -107,11 +107,6 @@ impl ResolverPipeline {
         hints
     }
 
-    /// Returns the number of distinct `(Sha256Hex, SafeRelativePath)` entries currently cached.
-    pub fn cached_artifact_count(&self) -> usize {
-        self.cache.lock().len()
-    }
-
     fn run_pipeline(&self, workspace_root: &Path, anchor: &ArtifactAnchor) -> Vec<SourceHint> {
         let mut idx = 0;
         while idx < self.resolvers.len() {

@@ -46,14 +46,6 @@ pub fn sp_to_bp(sp: f64) -> f64 {
     sp / TEX_SP_PER_BP
 }
 
-/// Returns the canonical unrotated `(width_bp, height_bp)` for a visual `ViewportInfo`.
-pub const fn unrotated_page_size_bp(viewport: &ViewportInfo) -> (f64, f64) {
-    match viewport.rotation_deg {
-        90 | 270 => (viewport.height, viewport.width),
-        _ => (viewport.width, viewport.height),
-    }
-}
-
 /// Maps visual `[0.0, 1.0]` top-left normalized `(nx, ny)` coordinates and `ViewportInfo`
 /// (`0°`, `90°`, `180°`, `270°`) to canonical unrotated page big points (`bp`, top-left origin).
 pub fn unrotate_norm_point(

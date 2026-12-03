@@ -10,5 +10,3 @@ pub use reanchor::{
     normalize_pdf_text, reanchor_item, reanchor_item_with_cache, relocate_lines,
     CachedArtifactBytes, GitAnchorReconciler,
 };
-
-pub const CRATE_NAME: &str = "feedback-git";

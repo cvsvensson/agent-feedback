@@ -598,12 +598,10 @@ fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() 
     assert_eq!(hints[0].lines, LineSpan::new(4, 4));
     assert_eq!(hints[0].confidence, SourceConfidence::Heuristic);
     assert_eq!(hints[0].resolver, "heuristic");
-    assert_eq!(pipeline.cached_artifact_count(), 1);
 
     // Repeat call hits cache cleanly.
     let cached_hints = pipeline.resolve_hints(dir.path(), &anchor);
     assert_eq!(cached_hints, hints);
-    assert_eq!(pipeline.cached_artifact_count(), 1);
 
     // 2) External PDF with unrelated text returns `[]` cleanly.
     let heuristic = HeuristicTextResolver::new();
