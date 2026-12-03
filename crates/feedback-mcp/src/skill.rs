@@ -1,12 +1,9 @@
-use std::fmt;
-use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::server::UNTRUSTED_CONTENT_NOTICE;
 
 /// Supported AI coding agent platforms for `SKILL.md` generation (`DESIGN.md §7.2`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillTarget {
     Antigravity,
@@ -26,16 +23,6 @@ impl SkillTarget {
         }
     }
 
-    /// Returns the canonical lowercase CLI/config identifier for this target.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Antigravity => "antigravity",
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Generic => "generic",
-        }
-    }
-
     /// Returns a human-readable platform label.
     pub const fn display_name(&self) -> &'static str {
         match self {
@@ -47,59 +34,30 @@ impl SkillTarget {
     }
 }
 
-impl fmt::Display for SkillTarget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for SkillTarget {
-    type Err = String;
-
-    fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "antigravity" => Ok(Self::Antigravity),
-            "claude" | "claude-code" => Ok(Self::Claude),
-            "codex" => Ok(Self::Codex),
-            "generic" => Ok(Self::Generic),
-            other => Err(format!(
-                "unknown skill target `{other}`; expected one of: antigravity, claude, codex, generic"
-            )),
-        }
-    }
-}
-
 /// Renders a complete `SKILL.md` workflow guide tailored to `target`, documenting
 /// both MCP tools (`list_feedback`, `get_feedback`, `resolve_feedback`, `reply_feedback`, ...)
 /// and 1:1 `agent-feedback` CLI fallback commands.
 pub fn render_skill_markdown(target: SkillTarget) -> String {
-    let target_note = match target {
-        SkillTarget::Antigravity => format!(
-            "Target: **{}** (`{}`)\n\n\
-             Configure the `agent-feedback` MCP server (`command: \"agent-feedback\"`, `args: [\"mcp\"]`) \
-             in your workspace or Antigravity MCP settings.",
-            target.display_name(),
-            target.default_relative_path()
-        ),
-        SkillTarget::Claude => format!(
-            "Target: **{}** (`{}`)\n\n\
-             Register the stdio MCP server in `.mcp.json` or via `claude mcp add agent-feedback -- agent-feedback mcp`.",
-            target.display_name(),
-            target.default_relative_path()
-        ),
-        SkillTarget::Codex => format!(
-            "Target: **{}** (`{}`)\n\n\
-             Register `agent-feedback mcp` in your Codex `mcp_servers` configuration or fall back directly to the `agent-feedback` CLI.",
-            target.display_name(),
-            target.default_relative_path()
-        ),
-        SkillTarget::Generic => format!(
-            "Target: **{}** (`{}`)\n\n\
-             Connect any MCP-capable coding agent to `agent-feedback mcp` over stdio, or invoke the `agent-feedback` CLI with `--json`.",
-            target.display_name(),
-            target.default_relative_path()
-        ),
+    let setup = match target {
+        SkillTarget::Antigravity => {
+            "Configure the `agent-feedback` MCP server (`command: \"agent-feedback\"`, `args: [\"mcp\"]`) \
+             in your workspace or Antigravity MCP settings."
+        }
+        SkillTarget::Claude => {
+            "Register the stdio MCP server in `.mcp.json` or via `claude mcp add agent-feedback -- agent-feedback mcp`."
+        }
+        SkillTarget::Codex => {
+            "Register `agent-feedback mcp` in your Codex `mcp_servers` configuration or fall back directly to the `agent-feedback` CLI."
+        }
+        SkillTarget::Generic => {
+            "Connect any MCP-capable coding agent to `agent-feedback mcp` over stdio, or invoke the `agent-feedback` CLI with `--json`."
+        }
     };
+    let target_note = format!(
+        "Target: **{}** (`{}`)\n\n{setup}",
+        target.display_name(),
+        target.default_relative_path()
+    );
 
     format!(
         r#"---

@@ -752,15 +752,6 @@ fn skill_target_paths_and_rendered_markdown_cover_mcp_and_cli() {
     );
     assert_eq!(SkillTarget::Generic.default_relative_path(), "SKILL.md");
 
-    assert_eq!(
-        "antigravity".parse::<SkillTarget>().unwrap(),
-        SkillTarget::Antigravity
-    );
-    assert_eq!("claude".parse::<SkillTarget>().unwrap(), SkillTarget::Claude);
-    assert_eq!("codex".parse::<SkillTarget>().unwrap(), SkillTarget::Codex);
-    assert_eq!("generic".parse::<SkillTarget>().unwrap(), SkillTarget::Generic);
-    assert!("unknown".parse::<SkillTarget>().is_err());
-
     for target in [
         SkillTarget::Antigravity,
         SkillTarget::Claude,

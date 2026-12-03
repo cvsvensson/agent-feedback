@@ -1,5 +1,5 @@
 use feedback_app::AppError;
-use feedback_domain::{DomainError, FeedbackStatus};
+use feedback_domain::DomainError;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::ErrorData;
 use thiserror::Error;
@@ -26,28 +26,20 @@ impl From<rmcp::service::ServerInitializeError> for McpServerError {
 /// Converts application/domain errors from tool execution into caller-visible
 /// MCP `CallToolResult::error` payloads (`isError: true`).
 pub(crate) fn app_error_to_tool_result(err: AppError) -> CallToolResult {
-    let (code, message) = match &err {
-        AppError::Domain(domain_err) => (domain_err.error_code(), domain_err.to_string()),
-        AppError::PathEscape { .. } => ("path_escape", err.to_string()),
-        AppError::NotFound { .. } => ("not_found", err.to_string()),
-        AppError::EtagConflict { detail } => {
-            let status_label = match detail.item.status {
-                FeedbackStatus::Open => "open",
-                FeedbackStatus::Resolved => "resolved",
-            };
-            (
-                "etag_conflict",
-                format!(
-                    "etag mismatch for thread `{}`: current etag is `{}` (status: `{status_label}`). \
-                     Call `get_feedback` to inspect the latest state or retry with expected_etag=\"{}\".",
-                    detail.item.id, detail.etag, detail.etag
-                ),
-            )
-        }
-        AppError::LockTimeout(_) => ("lock_timeout", err.to_string()),
-        AppError::Store(_) => ("store_error", err.to_string()),
-        AppError::Unsupported(_) => ("unsupported", err.to_string()),
-        AppError::Internal(_) => ("internal_error", err.to_string()),
+    let code = match &err {
+        AppError::Store(_) => "store_error",
+        _ => err.error_code(),
+    };
+    let message = match &err {
+        AppError::EtagConflict { detail } => format!(
+            "etag mismatch for thread `{}`: current etag is `{}` (status: `{}`). \
+             Call `get_feedback` to inspect the latest state or retry with expected_etag=\"{}\".",
+            detail.item.id,
+            detail.etag,
+            detail.item.status.as_str(),
+            detail.etag
+        ),
+        _ => err.to_string(),
     };
 
     CallToolResult::error(vec![ContentBlock::text(format!("[{code}] {message}"))])

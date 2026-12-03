@@ -61,6 +61,27 @@ impl AppError {
         }
     }
 
+    /// Stable machine-readable error code reported by the CLI and MCP.
+    pub const fn error_code(&self) -> &'static str {
+        match self {
+            Self::Domain(err) => err.error_code(),
+            Self::PathEscape { .. } => "path_escape",
+            Self::NotFound { .. } => "not_found",
+            Self::EtagConflict { .. } => "etag_conflict",
+            Self::LockTimeout(_) => "lock_timeout",
+            Self::Unsupported(_) => "unsupported",
+            Self::Store(err) => match err {
+                StoreError::Domain(err) => err.error_code(),
+                StoreError::EtagConflict { .. } => "etag_conflict",
+                StoreError::LockTimeout { .. } => "lock_timeout",
+                StoreError::CorruptThreadFile { .. }
+                | StoreError::Io { .. }
+                | StoreError::Serialization(_) => "internal_error",
+            },
+            Self::Internal(_) => "internal_error",
+        }
+    }
+
     /// Maps application errors to deterministic CLI exit codes (`DESIGN.md §7.2`).
     pub const fn exit_code(&self) -> u8 {
         match self {

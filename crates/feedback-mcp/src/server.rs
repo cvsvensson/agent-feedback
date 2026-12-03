@@ -255,10 +255,7 @@ impl FeedbackMcpServer {
                 .as_deref()
                 .and_then(normalize_path_filter),
             kind: params.kind,
-            search: params
-                .search
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
+            search: params.search,
             limit: Some(params.limit.unwrap_or(DEFAULT_LIST_LIMIT)),
             offset: params.offset,
             include_incoming: false,

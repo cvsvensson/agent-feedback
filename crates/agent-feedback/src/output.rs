@@ -3,7 +3,7 @@ use std::path::Path;
 
 use feedback_app::DoctorReport;
 use feedback_domain::{
-    AnchorDriftStatus, AnchorSelector, FeedbackDetail, FeedbackStatus, ListFeedbackResponse,
+    AnchorDriftStatus, AnchorSelector, FeedbackDetail, ListFeedbackResponse,
     SelectorKind, ThreadOrigin,
 };
 use serde::Serialize;
@@ -103,7 +103,7 @@ pub fn print_list(resp: &ListFeedbackResponse, json: bool) -> Result<(), CliErro
     }
 
     for item in &resp.items {
-        let status = status_label(item.status);
+        let status = item.status.as_str();
         let comment = single_line_excerpt(&item.first_comment);
         println!(
             "[{}] [{status:<8}] [{}] {} ({} comment{}) — {}",
@@ -131,7 +131,7 @@ pub fn print_detail(
     println!("Thread {} ({})", item.id.short_id(), item.id);
     println!(
         "Status: {} | ETag: {}",
-        status_label(item.status),
+        item.status.as_str(),
         detail.etag
     );
     println!(
@@ -217,7 +217,7 @@ pub fn print_mutation_detail(
         println!(
             "{action} thread {} ({}) on {} [etag: {}]",
             detail.item.id.short_id(),
-            status_label(detail.item.status),
+            detail.item.status.as_str(),
             escape_controls(&detail.item.anchor.target.summary_label()),
             detail.etag
         );
@@ -397,13 +397,6 @@ fn single_line_excerpt(raw: &str) -> String {
         format!("{preview}...")
     } else {
         preview
-    }
-}
-
-const fn status_label(status: FeedbackStatus) -> &'static str {
-    match status {
-        FeedbackStatus::Open => "open",
-        FeedbackStatus::Resolved => "resolved",
     }
 }
 

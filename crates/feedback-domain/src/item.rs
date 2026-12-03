@@ -24,6 +24,15 @@ pub enum FeedbackStatus {
     Resolved,
 }
 
+impl FeedbackStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Resolved => "resolved",
+        }
+    }
+}
+
 /// Comment author kind (`user` vs `agent`).
 #[derive(
     Debug,

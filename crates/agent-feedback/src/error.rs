@@ -1,6 +1,5 @@
 use feedback_app::AppError;
 use feedback_domain::{DomainError, FeedbackDetail};
-use feedback_store::StoreError;
 use serde::Serialize;
 
 /// Unified CLI error mapped deterministically to exit codes `1..=6` (`DESIGN.md §7.2`).
@@ -41,7 +40,7 @@ impl CliError {
 
     pub const fn error_code(&self) -> &'static str {
         match self {
-            Self::App(app_err) => app_error_code(app_err),
+            Self::App(app_err) => app_err.error_code(),
             Self::Usage { .. } => "validation_error",
             Self::Io(_) => "internal_error",
         }
@@ -74,26 +73,6 @@ impl From<AppError> for CliError {
 impl From<DomainError> for CliError {
     fn from(err: DomainError) -> Self {
         Self::App(AppError::Domain(err))
-    }
-}
-
-const fn app_error_code(err: &AppError) -> &'static str {
-    match err {
-        AppError::Domain(domain_err) => domain_err.error_code(),
-        AppError::PathEscape { .. } => "path_escape",
-        AppError::NotFound { .. } => "not_found",
-        AppError::EtagConflict { .. } => "etag_conflict",
-        AppError::LockTimeout(_) => "lock_timeout",
-        AppError::Unsupported(_) => "unsupported",
-        AppError::Store(store_err) => match store_err {
-            StoreError::Domain(domain_err) => domain_err.error_code(),
-            StoreError::EtagConflict { .. } => "etag_conflict",
-            StoreError::LockTimeout { .. } => "lock_timeout",
-            StoreError::CorruptThreadFile { .. }
-            | StoreError::Io { .. }
-            | StoreError::Serialization(_) => "internal_error",
-        },
-        AppError::Internal(_) => "internal_error",
     }
 }
 
