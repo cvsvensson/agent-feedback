@@ -572,6 +572,13 @@ function isBlockInterrupt(lines: string[], idx: number): boolean {
   return false;
 }
 
+/** Lines taken by YAML front matter (`---` ... `---` or `...`) at the very start, else 0. */
+function frontMatterLineCount(lines: string[]): number {
+  if (lines[0] !== "---") return 0;
+  const close = lines.findIndex((l, idx) => idx > 0 && (l === "---" || l === "..."));
+  return close < 0 ? 0 : close + 1;
+}
+
 /**
  * Line-tracking GFM Markdown parser producing deterministic `MarkdownBlock` metadata
  * (`startLine`, `endLine`, `blockKind`, `blockOrdinal`, `headingPath`) and safe inline ASTs.
@@ -592,7 +599,7 @@ export function parseMarkdownBlocks(source: string): ParsedMarkdownDoc {
 
   const currentHeadingPath = () => headingStack.map((h) => h.text);
 
-  let i = 0;
+  let i = frontMatterLineCount(lines);
   let ordinal = 0;
 
   while (i < lines.length) {

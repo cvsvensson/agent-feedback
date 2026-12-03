@@ -126,3 +126,17 @@ test("markdown parser escapes raw HTML XSS payloads and blocks dangerous URLs", 
     "bold and snake_case"
   );
 });
+
+test("only leading YAML front matter is skipped, as in the Rust block walk", () => {
+  const doc = parseMarkdownBlocks("---\ntitle: T\n---\n\n# A\n\n---\nb\n\nc\n\n---\n");
+  assert.deepEqual(
+    doc.blocks.map((b) => [b.blockKind, b.blockOrdinal, b.startLine]),
+    [
+      ["heading", 0, 5],
+      ["thematic_break", 1, 7],
+      ["paragraph", 2, 8],
+      ["paragraph", 3, 10],
+      ["thematic_break", 4, 12],
+    ]
+  );
+});
