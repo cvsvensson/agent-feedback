@@ -80,49 +80,39 @@ impl IntoResponse for ApiError {
 
 impl From<DomainError> for ApiError {
     fn from(err: DomainError) -> Self {
-        let message = err.to_string();
-        match &err {
-            DomainError::Validation(_) => {
-                Self::new(StatusCode::BAD_REQUEST, "validation_error", message)
-            }
-            DomainError::ShortIdTooShort { .. } => {
-                Self::new(StatusCode::BAD_REQUEST, "short_id_too_short", message)
-            }
-            DomainError::NotFound { .. } => Self::new(StatusCode::NOT_FOUND, "not_found", message),
-            DomainError::ShortIdAmbiguous { candidates, .. } => {
-                Self::new(StatusCode::CONFLICT, "short_id_ambiguous", message)
-                    .with_details(serde_json::json!({ "candidates": candidates }))
-            }
-            DomainError::EtagConflict { .. } => {
-                Self::new(StatusCode::CONFLICT, "etag_conflict", message)
-            }
-        }
+        AppError::Domain(err).into()
     }
 }
 
 impl From<AppError> for ApiError {
     fn from(err: AppError) -> Self {
-        let message = err.to_string();
-        match err {
-            AppError::Domain(d) => d.into(),
-            AppError::PathEscape { .. } => {
-                Self::new(StatusCode::FORBIDDEN, "unauthorized_actor", message)
+        let status = match &err {
+            AppError::Domain(
+                DomainError::Validation(_) | DomainError::ShortIdTooShort { .. },
+            ) => StatusCode::BAD_REQUEST,
+            AppError::Domain(DomainError::NotFound { .. }) | AppError::NotFound { .. } => {
+                StatusCode::NOT_FOUND
             }
-            AppError::NotFound { .. } => Self::new(StatusCode::NOT_FOUND, "not_found", message),
-            AppError::EtagConflict { detail } => {
-                let mut api_err = Self::new(StatusCode::CONFLICT, "etag_conflict", message);
-                if let Ok(details) = serde_json::to_value(detail) {
-                    api_err = api_err.with_details(details);
-                }
-                api_err
+            AppError::Domain(
+                DomainError::ShortIdAmbiguous { .. } | DomainError::EtagConflict { .. },
+            )
+            | AppError::EtagConflict { .. } => StatusCode::CONFLICT,
+            AppError::PathEscape { .. } => StatusCode::FORBIDDEN,
+            AppError::LockTimeout(_) => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+            AppError::Store(_) | AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let api_err = Self::new(status, err.error_code(), err.to_string());
+        let details = match err {
+            AppError::Domain(DomainError::ShortIdAmbiguous { candidates, .. }) => {
+                Some(serde_json::json!({ "candidates": candidates }))
             }
-            AppError::LockTimeout(_) => {
-                Self::new(StatusCode::SERVICE_UNAVAILABLE, "lock_timeout", message)
-            }
-            AppError::Unsupported(_) => Self::new(StatusCode::NOT_IMPLEMENTED, "unsupported", message),
-            AppError::Store(_) | AppError::Internal(_) => {
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
-            }
+            AppError::EtagConflict { detail } => serde_json::to_value(detail).ok(),
+            _ => None,
+        };
+        match details {
+            Some(details) => api_err.with_details(details),
+            None => api_err,
         }
     }
 }

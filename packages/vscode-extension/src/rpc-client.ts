@@ -84,9 +84,11 @@ const KNOWN_TRANSPORT_ERROR_CODES = new Set<TransportErrorCode>([
   "short_id_ambiguous",
   "etag_conflict",
   "unauthorized_actor",
+  "path_escape",
   "lock_timeout",
   "network_error",
   "unsupported",
+  "store_error",
   "internal_error",
 ]);
 
@@ -100,7 +102,7 @@ function mapJsonRpcCode(rpcCode: number | undefined): TransportErrorCode {
     case -32700:
       return "validation_error";
     case -32002:
-      return "unauthorized_actor";
+      return "path_escape";
     case -32003:
       return "not_found";
     case -32004:

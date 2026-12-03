@@ -61,7 +61,7 @@ impl AppError {
         }
     }
 
-    /// Stable machine-readable error code reported by the CLI and MCP.
+    /// Stable machine-readable error code reported by every transport.
     pub const fn error_code(&self) -> &'static str {
         match self {
             Self::Domain(err) => err.error_code(),
@@ -76,7 +76,7 @@ impl AppError {
                 StoreError::LockTimeout { .. } => "lock_timeout",
                 StoreError::CorruptThreadFile { .. }
                 | StoreError::Io { .. }
-                | StoreError::Serialization(_) => "internal_error",
+                | StoreError::Serialization(_) => "store_error",
             },
             Self::Internal(_) => "internal_error",
         }

@@ -26,10 +26,7 @@ impl From<rmcp::service::ServerInitializeError> for McpServerError {
 /// Converts application/domain errors from tool execution into caller-visible
 /// MCP `CallToolResult::error` payloads (`isError: true`).
 pub(crate) fn app_error_to_tool_result(err: AppError) -> CallToolResult {
-    let code = match &err {
-        AppError::Store(_) => "store_error",
-        _ => err.error_code(),
-    };
+    let code = err.error_code();
     let message = match &err {
         AppError::EtagConflict { detail } => format!(
             "etag mismatch for thread `{}`: current etag is `{}` (status: `{}`). \
