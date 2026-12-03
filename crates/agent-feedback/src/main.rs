@@ -27,7 +27,7 @@ use crate::cli::{
 use crate::error::{print_error, print_usage_error, CliError};
 use crate::output::ServerStartInfo;
 use crate::workspace::{
-    discover_workspace_root, find_ancestor_workspace, normalize_filter_path, normalize_target_path,
+    discover_workspace_root, find_ancestor_workspace, normalize_target_path,
     parse_line_span,
 };
 
@@ -199,14 +199,17 @@ fn run_open(
     };
 
     let normalized_target = match effective_target.as_deref() {
-        Some(raw) => normalize_target_path(&service, raw, true)?,
+        Some(raw) => normalize_target_path(&service, raw, true)?
+            .map(|target| service.resolve_typed_path(&target))
+            .transpose()?
+            .map(|(rel, _)| rel.into_string()),
         None => None,
     };
 
     let config = ServerConfig {
         bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), args.port),
         session_token: None,
-        initial_target: normalized_target.as_ref().map(|p| p.as_str().to_string()),
+        initial_target: normalized_target,
         dev_ui_dir: None,
         enable_watcher: true,
     };
@@ -312,15 +315,9 @@ fn run_list(service: &FeedbackService, args: ListArgs, json: bool) -> Result<(),
     } else {
         Some(args.status.into_iter().map(FeedbackStatus::from).collect())
     };
-    let path = args
-        .path
-        .as_deref()
-        .map(normalize_filter_path)
-        .transpose()?;
-
     let query = ListFeedbackQuery {
         status,
-        path,
+        path: args.path,
         kind: args.kind.map(Into::into),
         search: args.search,
         limit: args.limit,
@@ -343,11 +340,11 @@ fn run_create(
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let rel = normalize_target_path(service, &args.file, false)?
+    let path = normalize_target_path(service, &args.file, false)?
         .ok_or_else(|| CliError::usage("expected a workspace file path"))?;
     let lines = args.lines.as_deref().map(parse_line_span).transpose()?;
     let detail =
-        service.create_feedback_on_file(rel.as_str(), lines, args.message, args.r#as.into())?;
+        service.create_feedback_on_file(&path, lines, args.message, args.r#as.into())?;
     output::print_mutation_detail("Created", &detail, json, quiet)
 }
 
@@ -418,13 +415,8 @@ fn run_refresh(
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let path = args
-        .path
-        .as_deref()
-        .map(normalize_filter_path)
-        .transpose()?;
-    service.refresh_feedback(args.id.as_deref(), path.as_deref())?;
-    output::print_refresh(args.id.as_deref(), path.as_deref(), json, quiet)
+    service.refresh_feedback(args.id.as_deref(), args.path.as_deref())?;
+    output::print_refresh(args.id.as_deref(), args.path.as_deref(), json, quiet)
 }
 
 fn parse_optional_etag(raw: Option<&str>) -> Result<Option<Sha256Hex>, CliError> {

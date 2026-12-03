@@ -213,6 +213,30 @@ impl FeedbackService {
         resolve_untrusted_workspace_path(&self.canonical_workspace_root, raw)
     }
 
+    /// Parses and jails a path a user or agent typed, accepting platform separators and a
+    /// leading `./`.
+    pub fn resolve_typed_path(&self, raw: &str) -> Result<(SafeRelativePath, PathBuf), AppError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(DomainError::validation_field("path", "path must not be empty").into());
+        }
+        if matches!(trimmed, "." | "./" | ".\\") {
+            return Err(DomainError::validation_field(
+                "path",
+                "expected a workspace file path, got `.`",
+            )
+            .into());
+        }
+        let path = SafeRelativePath::from_lossy_platform_path(trimmed).map_err(|err| match err {
+            DomainError::Validation(_) => AppError::PathEscape {
+                path: trimmed.to_string(),
+            },
+            other => AppError::Domain(other),
+        })?;
+        let abs_path = self.resolve_jailed_path(&path)?;
+        Ok((path, abs_path))
+    }
+
     /// Discovers reviewable workspace artifacts respecting `.gitignore` and excluding
     /// [`feedback_domain::IGNORED_WORKSPACE_DIRS`].
     pub fn list_workspace_files(
@@ -511,24 +535,7 @@ impl FeedbackService {
         body: String,
         author: AuthorKind,
     ) -> Result<FeedbackDetail, AppError> {
-        let trimmed = raw_path.trim();
-        if trimmed.is_empty() {
-            return Err(DomainError::validation_field("path", "path must not be empty").into());
-        }
-        if matches!(trimmed, "." | "./" | ".\\") {
-            return Err(DomainError::validation_field(
-                "path",
-                "expected a workspace file path, got `.`",
-            )
-            .into());
-        }
-        let path = SafeRelativePath::from_lossy_platform_path(trimmed).map_err(|err| match err {
-            DomainError::Validation(_) => AppError::PathEscape {
-                path: trimmed.to_string(),
-            },
-            other => AppError::Domain(other),
-        })?;
-        let abs_path = self.resolve_jailed_path(&path)?;
+        let (path, abs_path) = self.resolve_typed_path(raw_path)?;
         if !abs_path.exists() {
             return Err(AppError::not_found("workspace file", path.as_str()));
         }
@@ -627,12 +634,13 @@ impl FeedbackService {
     /// Queries persisted feedback threads, returning status counts (scoped by `query.path`
     /// before status filtering), sorted by `(updated_at DESC, id ASC)`.
     pub fn list_feedback(&self, query: &ListFeedbackQuery) -> Result<ListFeedbackResponse, AppError> {
+        let path_filter = normalize_path_filter(query.path.as_deref())?;
         self.pdf_sync_context()
-            .sync_workspace_pdfs(query.path.as_deref(), true)?;
+            .sync_workspace_pdfs(path_filter.as_deref(), true)?;
 
         let all = self.store.list()?;
 
-        let path_scoped: Vec<_> = match query.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        let path_scoped: Vec<_> = match path_filter.as_deref() {
             Some(path_filter) => all
                 .into_iter()
                 .filter(|stored| thread_matches_path(&stored.item, path_filter))
@@ -852,20 +860,13 @@ impl FeedbackService {
         id_or_prefix: Option<&str>,
         path: Option<&str>,
     ) -> Result<(), AppError> {
+        let path_filter = normalize_path_filter(path)?;
         let synced_count = if id_or_prefix.is_none() {
-            self.pdf_sync_context().sync_workspace_pdfs(path, false)?
+            self.pdf_sync_context()
+                .sync_workspace_pdfs(path_filter.as_deref(), false)?
         } else {
             0
         };
-
-        let path_filter = path
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(|raw| {
-                SafeRelativePath::from_lossy_platform_path(raw)
-                    .map(|p| p.into_string())
-                    .unwrap_or_else(|_| raw.to_string())
-            });
 
         let targets = match id_or_prefix {
             Some(prefix) => vec![self.get_visible(prefix)?],
@@ -1208,6 +1209,16 @@ fn read_workspace_bytes(abs_path: &Path, display_path: &str) -> Result<Vec<u8>, 
             "failed to read `{display_path}`: {err}"
         ))),
     }
+}
+
+/// A blank filter means no filter; platform separators are accepted.
+fn normalize_path_filter(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(
+        SafeRelativePath::from_lossy_platform_path(trimmed)?.into_string(),
+    ))
 }
 
 fn thread_matches_path(item: &FeedbackItem, candidate: &str) -> bool {

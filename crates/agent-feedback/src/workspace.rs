@@ -34,64 +34,40 @@ pub fn find_ancestor_workspace(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Normalizes a user-supplied target path into a jailed workspace-relative POSIX path.
+/// Resolves a user-supplied target path that exists relative to the current directory (or is
+/// absolute) into a workspace-relative POSIX path; any other path is returned as given, for the
+/// service to check.
 ///
 /// When `allow_workspace_root_as_none` is `true`, `.` or the workspace root directory itself
-/// resolves to `Ok(None)`. Escapes outside `service.workspace_root()` fail with exit code `2`.
+/// resolves to `Ok(None)`.
 pub fn normalize_target_path(
     service: &FeedbackService,
     raw: &str,
     allow_workspace_root_as_none: bool,
-) -> Result<Option<SafeRelativePath>, CliError> {
+) -> Result<Option<String>, CliError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(DomainError::validation_field("path", "path must not be empty").into());
-    }
-    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
-        return Err(
-            DomainError::validation_field("path", "path must not contain control characters").into(),
-        );
-    }
-
-    if trimmed == "." || trimmed == "./" || trimmed == ".\\" {
-        return if allow_workspace_root_as_none {
-            Ok(None)
-        } else {
-            Err(DomainError::validation_field(
-                "path",
-                "expected a file path inside the workspace, got `.`",
-            )
-            .into())
-        };
+    if allow_workspace_root_as_none && matches!(trimmed, "." | "./" | ".\\") {
+        return Ok(None);
     }
 
     let candidate = Path::new(trimmed);
-    if candidate.is_absolute() {
-        return canonicalize_inside_workspace(service, candidate, trimmed, allow_workspace_root_as_none);
+    let resolved = if candidate.is_absolute() {
+        Some(candidate.to_path_buf())
+    } else if trimmed.is_empty() || has_parent_traversal(trimmed) {
+        None
+    } else {
+        std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join(candidate))
+            .filter(|from_cwd| fs::symlink_metadata(from_cwd).is_ok())
+    };
+    match resolved {
+        Some(path) => Ok(
+            canonicalize_inside_workspace(service, &path, trimmed, allow_workspace_root_as_none)?
+                .map(SafeRelativePath::into_string),
+        ),
+        None => Ok(Some(trimmed.to_string())),
     }
-
-    if !has_parent_traversal(trimmed) {
-        if let Ok(cwd) = std::env::current_dir() {
-            let from_cwd = cwd.join(candidate);
-            if fs::symlink_metadata(&from_cwd).is_ok() {
-                return canonicalize_inside_workspace(
-                    service,
-                    &from_cwd,
-                    trimmed,
-                    allow_workspace_root_as_none,
-                );
-            }
-        }
-    }
-
-    let safe_rel = SafeRelativePath::from_lossy_platform_path(trimmed).map_err(|err| match err {
-        DomainError::Validation(_) => AppError::PathEscape {
-            path: trimmed.to_string(),
-        },
-        other => AppError::Domain(other),
-    })?;
-    let _ = service.resolve_jailed_path(&safe_rel)?;
-    Ok(Some(safe_rel))
 }
 
 fn canonicalize_inside_workspace(
@@ -153,12 +129,6 @@ fn is_lexical_outside_workspace(root: &Path, path: &Path) -> bool {
 
 fn has_parent_traversal(raw: &str) -> bool {
     raw.split(['/', '\\']).any(|seg| seg == "..")
-}
-
-/// Normalizes a `--path` filter string into POSIX workspace-relative syntax without requiring the file on disk.
-pub fn normalize_filter_path(raw: &str) -> Result<String, CliError> {
-    let safe = SafeRelativePath::from_lossy_platform_path(raw.trim())?;
-    Ok(safe.into_string())
 }
 
 /// Parses `--lines <start>[-<end>]` into a validated 1-based [`LineSpan`].

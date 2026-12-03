@@ -335,6 +335,25 @@ fn auto_quote_extraction_and_live_drift_detection() {
 }
 
 #[test]
+fn list_path_filter_accepts_platform_separators_and_rejects_escapes() {
+    let ws = TempDir::new().unwrap();
+    fs::create_dir(ws.path().join("docs")).unwrap();
+    fs::write(ws.path().join("docs/notes.md"), "# Notes
+").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    svc.create_feedback_on_file("docs/notes.md", None, "Fix".to_string(), AuthorKind::User)
+        .unwrap();
+
+    let query = |path: &str| ListFeedbackQuery {
+        path: Some(path.to_string()),
+        ..ListFeedbackQuery::default()
+    };
+    assert_eq!(svc.list_feedback(&query(r"docs\notes.md")).unwrap().items.len(), 1);
+    let err = svc.list_feedback(&query("../notes.md")).unwrap_err();
+    assert_eq!(err.error_code(), "validation_error");
+}
+
+#[test]
 fn list_feedback_filters_two_state_transitions_and_physical_delete() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join("paper.pdf"), b"%PDF-1.4\n").unwrap();
