@@ -8,7 +8,7 @@ use feedback_domain::{
 };
 use feedback_resolvers::{
     bp_to_sp, sample_points_for_geometry, sp_to_bp, unrotate_norm_point, unrotate_norm_rect,
-    HeuristicTextResolver, MarkdownDomResolver, MarkdownQuartoResolver, PdfPointBp,
+    parse_markdown_blocks, HeuristicTextResolver, MarkdownDomResolver, MarkdownQuartoResolver, PdfPointBp,
     ResolverPipeline, SourceResolver, SyncTeXResolver, TypstResolver, TEX_SP_PER_BP,
 };
 use pretty_assertions::assert_eq;
@@ -529,6 +529,27 @@ fn markdown_block_ordinal_counts_blocks_across_the_document() {
         .unwrap();
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].lines, LineSpan::new(5, 5));
+}
+
+#[test]
+fn markdown_blocks_skip_leading_front_matter_only() {
+    // Same document as the viewer's front-matter test in packages/feedback-ui.
+    let text = "---\ntitle: T\n---\n\n# A\n\n---\nb\n\nc\n\n---\n";
+    let blocks: Vec<_> = parse_markdown_blocks(text)
+        .iter()
+        .map(|b| (b.kind, b.ordinal, b.lines.start_line))
+        .collect();
+    use MarkdownBlockKind::*;
+    assert_eq!(
+        blocks,
+        vec![
+            (Heading, 0, 5),
+            (ThematicBreak, 1, 7),
+            (Paragraph, 2, 8),
+            (Paragraph, 3, 10),
+            (ThematicBreak, 4, 12),
+        ]
+    );
 }
 
 #[test]

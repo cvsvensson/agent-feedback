@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::Path;
 
 use feedback_domain::{
@@ -265,8 +266,8 @@ fn discover_stem_markdown_files(
     Ok(found)
 }
 
-/// Splits optional leading YAML frontmatter (`---\n...\n---`), returning `(body, body_byte_offset)`.
-pub fn strip_yaml_frontmatter(source: &str) -> (&str, usize) {
+/// Splits optional leading YAML front matter (`---\n...\n---`), returning `(body, body_byte_offset)`.
+fn strip_yaml_frontmatter(source: &str) -> (&str, usize) {
     let bytes = source.as_bytes();
     let start_len = if bytes.starts_with(b"---\n") {
         4
@@ -290,6 +291,20 @@ pub fn strip_yaml_frontmatter(source: &str) -> (&str, usize) {
     (source, 0)
 }
 
+/// Parses the Markdown after any leading front matter, with event ranges into `source`.
+///
+/// pulldown-cmark's own metadata-block options would also take a `---` rule followed by text
+/// and a later `---` anywhere in the document for front matter, which the viewer does not.
+fn markdown_events(source: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let (body, offset) = strip_yaml_frontmatter(source);
+    let options = Options::all()
+        - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        - Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    Parser::new_ext(body, options)
+        .into_offset_iter()
+        .map(move |(event, range)| (event, range.start + offset..range.end + offset))
+}
+
 fn match_text_in_markdown_source(
     source: &str,
     quote_exact: &str,
@@ -305,19 +320,16 @@ fn match_text_in_markdown_source(
     let norm_suffix = strip_pandoc_citations_plain(&normalize_text(quote_suffix));
 
     let line_ranges = line_byte_ranges(source);
-    let (body, body_offset) = strip_yaml_frontmatter(source);
 
-    let mut plain_chars: Vec<(usize, char)> = Vec::with_capacity(body.len());
+    let mut plain_chars: Vec<(usize, char)> = Vec::with_capacity(source.len());
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut heading_points: Vec<(usize, Vec<String>)> = Vec::new();
     let mut in_heading: Option<(u8, usize, String)> = None;
 
-    for (event, range) in Parser::new_ext(body, Options::all()).into_offset_iter() {
-        let abs_start = body_offset + range.start;
-        let abs_end = body_offset + range.end;
+    for (event, range) in markdown_events(source) {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
-                in_heading = Some((level as u8, abs_start, String::new()));
+                in_heading = Some((level as u8, range.start, String::new()));
             }
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((lvl, start_off, title)) = in_heading.take() {
@@ -330,7 +342,7 @@ fn match_text_in_markdown_source(
                         heading_stack.iter().map(|(_, t)| t.clone()).collect(),
                     ));
                 }
-                plain_chars.push((abs_end, ' '));
+                plain_chars.push((range.end, ' '));
             }
             Event::End(
                 TagEnd::Paragraph
@@ -340,34 +352,34 @@ fn match_text_in_markdown_source(
                 | TagEnd::TableRow
                 | TagEnd::BlockQuote(_),
             ) => {
-                plain_chars.push((abs_end, ' '));
+                plain_chars.push((range.end, ' '));
             }
             Event::End(TagEnd::TableCell) => {
-                plain_chars.push((abs_end, ' '));
+                plain_chars.push((range.end, ' '));
             }
             Event::Text(txt) => {
                 if let Some((_, _, ref mut heading_buf)) = in_heading {
                     heading_buf.push_str(&txt);
                 }
                 for (rel_off, ch) in txt.char_indices() {
-                    plain_chars.push((abs_start + rel_off, ch));
+                    plain_chars.push((range.start + rel_off, ch));
                 }
             }
             Event::Code(txt) | Event::InlineMath(txt) | Event::DisplayMath(txt) => {
                 if let Some((_, _, ref mut heading_buf)) = in_heading {
                     heading_buf.push_str(&txt);
                 }
-                let inner_offset = if matches!(body[range.start..].chars().next(), Some('`' | '$')) {
-                    abs_start + 1
+                let inner_offset = if matches!(source[range.start..].chars().next(), Some('`' | '$')) {
+                    range.start + 1
                 } else {
-                    abs_start
+                    range.start
                 };
                 for (rel_off, ch) in txt.char_indices() {
                     plain_chars.push((inner_offset + rel_off, ch));
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                plain_chars.push((abs_start, '\n'));
+                plain_chars.push((range.start, '\n'));
             }
             _ => {}
         }
@@ -539,7 +551,7 @@ pub fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
     let mut stack: Vec<Active> = Vec::new();
     let mut blocks = Vec::new();
 
-    for (event, range) in Parser::new_ext(text, Options::all()).into_offset_iter() {
+    for (event, range) in markdown_events(text) {
         match event {
             Event::Start(tag) => {
                 let inside_container = stack.iter().any(|b| {

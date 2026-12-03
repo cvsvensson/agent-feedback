@@ -18,7 +18,7 @@ pub use coords::{
 pub use error::ResolverError;
 pub use heuristic::HeuristicTextResolver;
 pub use markdown_resolver::{
-    parse_markdown_blocks, strip_yaml_frontmatter, MarkdownDomResolver, MarkdownQuartoResolver,
+    parse_markdown_blocks, MarkdownDomResolver, MarkdownQuartoResolver,
     ParsedMarkdownBlock,
 };
 pub use pdf_annots::{
