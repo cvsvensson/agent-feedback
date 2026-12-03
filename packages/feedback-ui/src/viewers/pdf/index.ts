@@ -18,6 +18,7 @@ import {
   geometryScreenBox,
   pointFromClientCoords,
 } from "../../core/spatial.js";
+import { getTargetKey } from "../../core/store.js";
 import { createIcon } from "../../icons.js";
 import { clearChildren, el, svgEl } from "../../ui/dom.js";
 import { markerSlug } from "../../ui/format.js";
@@ -27,6 +28,7 @@ import {
   createRegionComments,
   MARKER_SELECTOR,
 } from "../region-comments.js";
+import { createZoomStrip } from "../zoom-strip.js";
 import { createTextLayerSelection } from "./text-selection.js";
 
 type PdfJsModule = typeof import("pdfjs-dist");
@@ -89,6 +91,9 @@ export function computePdfHighlightScrollTop(params: {
     params.pageTopInScroll + clamp01(params.normCenterY) * params.pageHeight;
   return Math.max(0, targetY - params.viewportHeight * 0.42);
 }
+
+const hasTextSelection = (): boolean =>
+  typeof window !== "undefined" && window.getSelection()?.isCollapsed === false;
 
 function normalizeRotationDeg(rot: number): number {
   const m = ((Math.round(rot) % 360) + 360) % 360;
@@ -206,7 +211,7 @@ export const pdfViewerFactory: ViewerFactory = {
     let loadSeq = 0;
     let renderSeq = 0;
     let loadedSha = "";
-    let loadedPath = "";
+    let loadedTarget: string | null = null;
 
     let pdfDoc: PdfDocumentProxy | null = null;
     const pages = new Map<number, RenderedPdfPage>();
@@ -217,15 +222,8 @@ export const pdfViewerFactory: ViewerFactory = {
     let basePage1Width = 612;
     let currentPage = 1;
 
-
     let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
     let hoveredTextThreadId: ThreadId | null = null;
-
-    const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
-    const standaloneTopStrip = externalHeaderHost
-      ? null
-      : el("div", { className: "af-top-strip af-viewer-top-strip" });
-    const headerControlsTarget = externalHeaderHost ?? standaloneTopStrip!;
 
     const root = el("div", { className: "af-viewer-shell af-pdf-viewer" });
     const scrollHost = el("div", { className: "af-pdf-scroll" });
@@ -276,62 +274,18 @@ export const pdfViewerFactory: ViewerFactory = {
       { className: "af-strip-zoom af-mono" },
       "100%"
     );
-    const fitBtn = el(
-      "button",
-      {
-        type: "button",
-        className: "af-strip-btn is-active",
-        title: "Fit page width",
-        onClick: () => fitToWidth(),
+    const strip = createZoomStrip(root, initialProps, {
+      leading: pageStatusEl,
+      readout: zoomReadout,
+      fitTitle: "Fit page width",
+      zoomBy: (step) => {
+        fitWidthMode = false;
+        setScale(scale + 0.15 * step);
       },
-      "Fit"
-    ) as HTMLButtonElement;
-
-    function renderHeaderControls(): void {
-      clearChildren(headerControlsTarget);
-      headerControlsTarget.appendChild(
-        el(
-          "div",
-          { className: "af-strip-group" },
-          pageStatusEl,
-          el(
-            "button",
-            {
-              type: "button",
-              className: "af-strip-btn",
-              title: "Zoom out",
-              "aria-label": "Zoom out",
-              onClick: () => {
-                fitWidthMode = false;
-                setScale(scale - 0.15);
-              },
-            },
-            "-"
-          ),
-          zoomReadout,
-          el(
-            "button",
-            {
-              type: "button",
-              className: "af-strip-btn",
-              title: "Zoom in",
-              "aria-label": "Zoom in",
-              onClick: () => {
-                fitWidthMode = false;
-                setScale(scale + 0.15);
-              },
-            },
-            "+"
-          ),
-          fitBtn
-        )
-      );
-    }
+      fit: () => fitToWidth(),
+    });
 
     scrollHost.appendChild(pagesHost);
-    if (standaloneTopStrip) {
-      root.appendChild(standaloneTopStrip);
-    }
     root.appendChild(scrollHost);
     root.appendChild(popoverHost);
 
@@ -340,7 +294,7 @@ export const pdfViewerFactory: ViewerFactory = {
 
     function syncControls(): void {
       zoomReadout.textContent = `${Math.round(scale * 100)}%`;
-      fitBtn.classList.toggle("is-active", fitWidthMode);
+      strip.setFitActive(fitWidthMode);
       pageStatusEl.textContent = pdfDoc
         ? `${currentPage} / ${pdfDoc.numPages}`
         : "PDF";
@@ -476,16 +430,8 @@ export const pdfViewerFactory: ViewerFactory = {
 
     async function loadPdfDocument(): Promise<void> {
       const seq = ++loadSeq;
-      const targetPath =
-        props.target.kind === "workspace_file"
-          ? props.target.path
-          : props.target.kind === "git_diff_entry"
-            ? props.target.new_path
-            : props.target.display_name;
-      const targetSha =
-        props.content.kind === "binary" ? props.content.sha256 : "";
-      loadedPath = targetPath;
-      loadedSha = targetSha;
+      loadedTarget = getTargetKey(props.target);
+      loadedSha = props.content.kind === "binary" ? props.content.sha256 : "";
 
       try {
         let bytes: Uint8Array | null = null;
@@ -796,9 +742,7 @@ export const pdfViewerFactory: ViewerFactory = {
                   height: nr.h,
                   className: `af-pdf-text-highlight ${cls}`,
                   onClick: (e: Event) => {
-                    const selection =
-                      typeof window !== "undefined" ? window.getSelection() : null;
-                    if (selection && selection.isCollapsed === false) return;
+                    if (hasTextSelection()) return;
                     e.stopPropagation();
                     regions.select(detail.item.id);
                   },
@@ -1061,10 +1005,7 @@ export const pdfViewerFactory: ViewerFactory = {
       ) {
         return;
       }
-      const sel = typeof window !== "undefined" ? window.getSelection() : null;
-      if (sel && sel.isCollapsed === false) {
-        return;
-      }
+      if (hasTextSelection()) return;
       const hitId = hitTestPdfTextThread(pageNum, e.clientX, e.clientY);
       if (hitId) {
         e.stopPropagation();
@@ -1109,8 +1050,7 @@ export const pdfViewerFactory: ViewerFactory = {
 
     const onScrollHostClick = (e: MouseEvent) => {
       if (e.target === scrollHost || e.target === pagesHost) {
-        const sel = typeof window !== "undefined" ? window.getSelection() : null;
-        if (sel && sel.isCollapsed === false) return;
+        if (hasTextSelection()) return;
         regions.clickAway();
       }
     };
@@ -1133,8 +1073,7 @@ export const pdfViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onResizeReposition);
     }
 
-
-    renderHeaderControls();
+    strip.render();
     syncControls();
     void loadPdfDocument();
 
@@ -1142,21 +1081,14 @@ export const pdfViewerFactory: ViewerFactory = {
       update(nextProps: ViewerProps): void {
         props = nextProps;
 
-        const nextPath =
-          nextProps.target.kind === "workspace_file"
-            ? nextProps.target.path
-            : nextProps.target.kind === "git_diff_entry"
-              ? nextProps.target.new_path
-              : nextProps.target.display_name;
         const nextSha =
           nextProps.content.kind === "binary" ? nextProps.content.sha256 : "";
-
-        if (nextPath !== loadedPath || (nextSha && nextSha !== loadedSha)) {
+        if (getTargetKey(nextProps.target) !== loadedTarget || (nextSha && nextSha !== loadedSha)) {
           regions.reset();
           pendingScrollThreadId = nextProps.selectedThreadId;
           void loadPdfDocument();
         } else {
-          renderHeaderControls();
+          strip.render();
           syncControls();
           renderAllOverlays();
           regions.render();
@@ -1189,9 +1121,7 @@ export const pdfViewerFactory: ViewerFactory = {
         if (typeof window !== "undefined") {
           window.removeEventListener("resize", onResizeReposition);
         }
-        if (externalHeaderHost) {
-          clearChildren(externalHeaderHost);
-        }
+        strip.destroy();
         clearChildren(container);
       },
     };

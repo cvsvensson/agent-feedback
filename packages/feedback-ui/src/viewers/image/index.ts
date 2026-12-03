@@ -14,6 +14,7 @@ import {
   geometryScreenBox,
   pointFromClientCoords,
 } from "../../core/spatial.js";
+import { getTargetKey } from "../../core/store.js";
 import { clearChildren, el, svgEl } from "../../ui/dom.js";
 import type { PopoverAnchorCoords } from "../../ui/popover.js";
 import { getEffectiveSelector } from "../inline-widgets.js";
@@ -21,6 +22,7 @@ import {
   createRegionComments,
   MARKER_SELECTOR,
 } from "../region-comments.js";
+import { createZoomStrip } from "../zoom-strip.js";
 
 export function clampImagePanToViewport(
   panX: number,
@@ -70,7 +72,7 @@ export const imageViewerFactory: ViewerFactory = {
     let props = initialProps;
     let loadSeq = 0;
     let currentObjectUrl: string | null = null;
-    let loadedTargetPath = "";
+    let loadedTarget: string | null = null;
 
     let natW = 800;
     let natH = 600;
@@ -90,12 +92,6 @@ export const imageViewerFactory: ViewerFactory = {
     let panOriginY = 0;
 
     let pendingScrollThreadId: ThreadId | null = initialProps.selectedThreadId;
-
-    const externalHeaderHost = initialProps.callbacks.headerControlsHost ?? null;
-    const standaloneTopStrip = externalHeaderHost
-      ? null
-      : el("div", { className: "af-top-strip af-viewer-top-strip" });
-    const headerControlsTarget = externalHeaderHost ?? standaloneTopStrip!;
 
     const root = el("div", { className: "af-viewer-shell af-image-viewer" });
     const stage = el("div", { className: "af-image-stage" });
@@ -148,65 +144,21 @@ export const imageViewerFactory: ViewerFactory = {
       "100%"
     ) as HTMLButtonElement;
 
-    const fitBtn = el(
-      "button",
-      {
-        type: "button",
-        className: "af-strip-btn is-active",
-        title: "Fit image to viewport",
-        onClick: () => fitToStage(),
+    const strip = createZoomStrip(root, initialProps, {
+      readout: zoomToggleBtn,
+      fitTitle: "Fit image to viewport",
+      zoomBy: (step) => {
+        isFitMode = false;
+        zoomAroundCenter(zoom * (step > 0 ? 1.25 : 0.8));
       },
-      "Fit"
-    ) as HTMLButtonElement;
-
-    function renderHeaderControls(): void {
-      clearChildren(headerControlsTarget);
-      headerControlsTarget.appendChild(
-        el(
-          "div",
-          { className: "af-strip-group" },
-          el(
-            "button",
-            {
-              type: "button",
-              className: "af-strip-btn",
-              title: "Zoom out",
-              "aria-label": "Zoom out",
-              onClick: () => {
-                isFitMode = false;
-                zoomAroundCenter(zoom * 0.8);
-              },
-            },
-            "-"
-          ),
-          zoomToggleBtn,
-          el(
-            "button",
-            {
-              type: "button",
-              className: "af-strip-btn",
-              title: "Zoom in",
-              "aria-label": "Zoom in",
-              onClick: () => {
-                isFitMode = false;
-                zoomAroundCenter(zoom * 1.25);
-              },
-            },
-            "+"
-          ),
-          fitBtn
-        )
-      );
-    }
+      fit: () => fitToStage(),
+    });
 
     frame.appendChild(imgEl);
     frame.appendChild(overlaySvg);
     frame.appendChild(tagsLayer);
     transformLayer.appendChild(frame);
     stage.appendChild(transformLayer);
-    if (standaloneTopStrip) {
-      root.appendChild(standaloneTopStrip);
-    }
     root.appendChild(stage);
     root.appendChild(popoverHost);
 
@@ -234,7 +186,7 @@ export const imageViewerFactory: ViewerFactory = {
 
     function syncZoomReadout(): void {
       zoomToggleBtn.textContent = `${Math.round(zoom * 100)}%`;
-      fitBtn.classList.toggle("is-active", isFitMode);
+      strip.setFitActive(isFitMode);
     }
 
     function applyTransform(): void {
@@ -303,13 +255,7 @@ export const imageViewerFactory: ViewerFactory = {
 
     async function loadImageArtifact(): Promise<void> {
       const seq = ++loadSeq;
-      const path =
-        props.target.kind === "workspace_file"
-          ? props.target.path
-          : props.target.kind === "git_diff_entry"
-            ? props.target.new_path
-            : props.target.display_name;
-      loadedTargetPath = path;
+      loadedTarget = getTargetKey(props.target);
       svgViewBox = null;
 
       try {
@@ -521,8 +467,7 @@ export const imageViewerFactory: ViewerFactory = {
       window.addEventListener("resize", onWindowResize);
     }
 
-
-    renderHeaderControls();
+    strip.render();
     void loadImageArtifact();
     renderOverlay();
     regions.render();
@@ -531,19 +476,12 @@ export const imageViewerFactory: ViewerFactory = {
       update(nextProps: ViewerProps): void {
         props = nextProps;
 
-        const nextPath =
-          nextProps.target.kind === "workspace_file"
-            ? nextProps.target.path
-            : nextProps.target.kind === "git_diff_entry"
-              ? nextProps.target.new_path
-              : nextProps.target.display_name;
-
-        if (nextPath !== loadedTargetPath) {
+        if (getTargetKey(nextProps.target) !== loadedTarget) {
           regions.reset();
           pendingScrollThreadId = nextProps.selectedThreadId;
           void loadImageArtifact();
         }
-        renderHeaderControls();
+        strip.render();
         renderOverlay();
         regions.render();
       },
@@ -570,9 +508,7 @@ export const imageViewerFactory: ViewerFactory = {
           window.removeEventListener("keyup", onWindowKeyUp);
           window.removeEventListener("resize", onWindowResize);
         }
-        if (externalHeaderHost) {
-          clearChildren(externalHeaderHost);
-        }
+        strip.destroy();
         clearChildren(container);
       },
     };
