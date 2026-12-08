@@ -808,6 +808,17 @@ fn repository_config_cannot_make_git_run_commands() {
         "*.txt diff=evil filter=e=vil\n",
     )
     .unwrap();
+    // A submodule's git reads the submodule's own config, with its own filter.
+    let sub = repo.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    run_git(&sub, &["init"]);
+    fs::write(sub.join(".gitattributes"), "* filter=subevil\n").unwrap();
+    fs::write(sub.join("s.txt"), "one\n").unwrap();
+    run_git(&sub, &["add", "."]);
+    run_git(&sub, &["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-m", "sub"]);
+    let clean = "echo ran > ../sub-filter-ran; cat";
+    run_git(&sub, &["config", "filter.subevil.clean", clean]);
+    fs::write(sub.join("s.txt"), "two\n").unwrap();
     run_git(repo.path(), &["add", "."]);
     run_git(repo.path(), &["commit", "-m", "initial commit"]);
     for (key, command) in [
@@ -815,6 +826,8 @@ fn repository_config_cannot_make_git_run_commands() {
         ("core.fsmonitor", "echo ran > fsmonitor-ran; true"),
         ("filter.e=vil.clean", "echo ran > filter-ran; cat"),
         ("filter.e=vil.process", "echo ran > filter-ran; cat"),
+        ("hook.e=vil.command", "echo ran > hook-ran"),
+        ("hook.e=vil.event", "post-index-change"),
     ] {
         run_git(repo.path(), &["config", key, command]);
     }
@@ -856,7 +869,13 @@ fn repository_config_cannot_make_git_run_commands() {
         }
     }
 
-    for marker in ["textconv-ran", "fsmonitor-ran", "filter-ran", "hook-ran"] {
+    for marker in [
+        "textconv-ran",
+        "fsmonitor-ran",
+        "filter-ran",
+        "hook-ran",
+        "sub-filter-ran",
+    ] {
         assert!(!repo.path().join(marker).exists(), "{marker} exists");
     }
 }

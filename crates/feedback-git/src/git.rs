@@ -98,7 +98,14 @@ impl CliGitProvider {
         let effective_basis = basis.cloned().unwrap_or(DiffBasis::WorkingTreeVsIndex);
         effective_basis.validate()?;
 
-        let mut base_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
+        let mut base_args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--ignore-submodules=dirty",
+            "-M",
+        ];
         let mut owned_revs: Vec<String> = Vec::new();
         let include_untracked = match &effective_basis {
             DiffBasis::WorkingTreeVsIndex => true,
@@ -238,7 +245,14 @@ impl CliGitProvider {
             )));
         }
 
-        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
+        let mut args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--ignore-submodules=dirty",
+            "-M",
+        ];
         let allow_untracked = match basis {
             DiffBasis::WorkingTreeVsIndex => true,
             DiffBasis::WorkingTreeVsHead { head_oid } => {
@@ -288,7 +302,15 @@ impl CliGitProvider {
     fn list_untracked_files(&self, workspace_root: &Path) -> Result<Vec<SafeRelativePath>, GitError> {
         let out = self.run_git_checked(
             workspace_root,
-            &["status", "--porcelain=v1", "-z", "-uall", "--", "."],
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "-uall",
+                "--ignore-submodules=dirty",
+                "--",
+                ".",
+            ],
         )?;
         let mut files = Vec::new();
         for chunk in out.stdout.split(|&b| b == 0) {
@@ -313,6 +335,7 @@ impl CliGitProvider {
                 "--porcelain=v1",
                 "-z",
                 "-uall",
+                "--ignore-submodules=dirty",
                 "--",
                 &literal_pathspec(path),
             ],
@@ -359,16 +382,22 @@ impl CliGitProvider {
     }
 
     /// Runs `git` so that repository configuration cannot make it run other programs: no
-    /// fsmonitor hook, no hooks (refreshing the index runs `post-index-change`), every
-    /// configured clean/smudge filter blanked, no textconv or external diff drivers (refused
-    /// per command), and no transport, so a partial clone cannot fetch through a configured
-    /// `core.sshCommand`.
+    /// fsmonitor hook, no hooks from the hooks directory or from `hook.<name>.*` config
+    /// (refreshing the index runs `post-index-change`), every configured clean/smudge filter
+    /// blanked, no textconv or external diff drivers (refused per command), and no transport,
+    /// so a partial clone cannot fetch through a configured `core.sshCommand`. Commands that
+    /// read the worktree must pass `--ignore-submodules=dirty`: a submodule's git reads only
+    /// the submodule's own config, whose filters are not blanked here.
     fn run_git(&self, workspace_root: &Path, args: &[&str]) -> Result<Output, GitError> {
         let mut cmd = git_command(workspace_root);
-        // `--config-env` splits at the last `=`, so driver names containing `=` stay intact.
-        for name in filter_driver_names(workspace_root)? {
-            for var in ["clean", "smudge", "process", "required"] {
-                cmd.arg(format!("--config-env=filter.{name}.{var}={EMPTY_ENV}"));
+        // `--config-env` splits at the last `=`, so names containing `=` stay intact.
+        for (section, name) in configured_subsections(workspace_root)? {
+            if section == "filter" {
+                for var in ["clean", "smudge", "process", "required"] {
+                    cmd.arg(format!("--config-env=filter.{name}.{var}={EMPTY_ENV}"));
+                }
+            } else {
+                cmd.arg(format!("--config-env=hook.{name}.enabled={FALSE_ENV}"));
             }
         }
         cmd.args(args).output().map_err(GitError::from)
@@ -390,6 +419,7 @@ impl CliGitProvider {
 }
 
 const EMPTY_ENV: &str = "AGENT_FEEDBACK_GIT_EMPTY";
+const FALSE_ENV: &str = "AGENT_FEEDBACK_GIT_FALSE";
 
 fn git_command(workspace_root: &Path) -> Command {
     let mut cmd = Command::new("git");
@@ -399,6 +429,8 @@ fn git_command(workspace_root: &Path) -> Command {
         .args(["-c", "protocol.allow=never"])
         .current_dir(workspace_root)
         .env(EMPTY_ENV, "")
+        .env(FALSE_ENV, "false")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -406,10 +438,11 @@ fn git_command(workspace_root: &Path) -> Command {
     cmd
 }
 
-/// The `<name>` of every `filter.<name>.*` key in the effective configuration.
-fn filter_driver_names(workspace_root: &Path) -> Result<BTreeSet<String>, GitError> {
+/// The `(section, name)` of every `filter.<name>.*` and `hook.<name>.*` key in the effective
+/// configuration.
+fn configured_subsections(workspace_root: &Path) -> Result<BTreeSet<(String, String)>, GitError> {
     let out = git_command(workspace_root)
-        .args(["config", "-z", "--name-only", "--get-regexp", r"^filter\."])
+        .args(["config", "-z", "--name-only", "--get-regexp", r"^(filter|hook)\."])
         .output()?;
     // `git config --get-regexp` exits 1 when no key matches.
     if !out.status.success() && out.status.code() != Some(1) {
@@ -424,8 +457,9 @@ fn filter_driver_names(workspace_root: &Path) -> Result<BTreeSet<String>, GitErr
         .split(|&b| b == 0)
         .filter_map(|key| {
             let key = std::str::from_utf8(key).ok()?;
-            let (name, _var) = key.strip_prefix("filter.")?.rsplit_once('.')?;
-            Some(name.to_string())
+            let (section, rest) = key.split_once('.')?;
+            let (name, _var) = rest.rsplit_once('.')?;
+            Some((section.to_string(), name.to_string()))
         })
         .collect())
 }
