@@ -415,6 +415,13 @@ fn anchor_validation_all_variants_and_failures() {
     }
     assert!(bad_pdf_many_rects.validate().is_err());
 
+    let mut bad_pdf_many_segments = valid_pdf_text.clone();
+    if let AnchorSelector::PdfText { segments, .. } = &mut bad_pdf_many_segments.selector {
+        let segment = segments[0].clone();
+        *segments = vec![segment; feedback_domain::MAX_HIGHLIGHT_SEGMENTS + 1];
+    }
+    assert!(bad_pdf_many_segments.validate().is_err());
+
     // Out-of-bounds NormRect fails
     let mut bad_pdf_rect = valid_pdf_text;
     if let AnchorSelector::PdfText { segments, .. } = &mut bad_pdf_rect.selector {

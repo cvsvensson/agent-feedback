@@ -14,7 +14,7 @@ pub mod state_machine;
 pub use anchor::{
     is_binary_extension, AnchorSelector, ArtifactAnchor, ArtifactTarget, DiffBasis, DiffChangeKind,
     DiffSide, MarkdownBlockKind, MediaType, PdfPageHighlight, SelectorKind, SourceConfidence,
-    SourceHint, TextQuote, MAX_HIGHLIGHT_RECTS,
+    SourceHint, TextQuote, MAX_HIGHLIGHT_RECTS, MAX_HIGHLIGHT_SEGMENTS,
 };
 pub use error::{DomainError, ValidationError};
 pub use item::{

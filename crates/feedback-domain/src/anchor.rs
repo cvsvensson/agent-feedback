@@ -158,6 +158,9 @@ pub struct TextQuote {
 /// Most rectangles in one [`PdfPageHighlight`].
 pub const MAX_HIGHLIGHT_RECTS: usize = 256;
 
+/// Most page segments in one `PdfText` selector.
+pub const MAX_HIGHLIGHT_SEGMENTS: usize = 256;
+
 /// Highlight rectangles on a single 1-based PDF page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct PdfPageHighlight {
@@ -637,6 +640,12 @@ impl ArtifactAnchor {
                     return Err(ValidationError::field(
                         "selector.segments",
                         "PdfText selector must contain at least one page highlight segment",
+                    ));
+                }
+                if segments.len() > MAX_HIGHLIGHT_SEGMENTS {
+                    return Err(ValidationError::field(
+                        "selector.segments",
+                        format!("PdfText selector has more than {MAX_HIGHLIGHT_SEGMENTS} segments"),
                     ));
                 }
                 if quote.exact.is_empty() {
