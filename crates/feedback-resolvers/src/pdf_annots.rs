@@ -4,7 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, Geometry2D, MediaType, MessageId, NormRect,
     PdfPageHighlight, SafeRelativePath, Sha256Hex, TextQuote, ThreadId, ViewportInfo,
-    DEFAULT_QUOTE_CONTEXT_CHARS,
+    DEFAULT_QUOTE_CONTEXT_CHARS, MAX_HIGHLIGHT_RECTS,
 };
 use lopdf::content::Content;
 use lopdf::{
@@ -947,7 +947,7 @@ fn extract_annot_quad_boxes(doc: &Document, annot: &Dictionary) -> Vec<PdfBox> {
     };
 
     let mut boxes = Vec::new();
-    for quad in arr.as_chunks::<8>().0 {
+    for quad in arr.as_chunks::<8>().0.iter().take(MAX_HIGHLIGHT_RECTS) {
         let mut xs = [0.0f64; 4];
         let mut ys = [0.0f64; 4];
         let mut valid = true;

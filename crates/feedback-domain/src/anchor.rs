@@ -155,6 +155,9 @@ pub struct TextQuote {
     pub suffix: String,
 }
 
+/// Most rectangles in one [`PdfPageHighlight`].
+pub const MAX_HIGHLIGHT_RECTS: usize = 256;
+
 /// Highlight rectangles on a single 1-based PDF page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct PdfPageHighlight {
@@ -176,6 +179,12 @@ impl PdfPageHighlight {
             return Err(ValidationError::field(
                 "segments.rects",
                 "PDF page highlight segment must contain at least one rectangle",
+            ));
+        }
+        if self.rects.len() > MAX_HIGHLIGHT_RECTS {
+            return Err(ValidationError::field(
+                "segments.rects",
+                format!("PDF page highlight segment has more than {MAX_HIGHLIGHT_RECTS} rectangles"),
             ));
         }
         for rect in &self.rects {

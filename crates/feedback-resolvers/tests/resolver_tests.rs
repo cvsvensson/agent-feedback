@@ -1022,6 +1022,35 @@ fn pdf_annots_bound_file_size_and_annotation_count() {
 }
 
 #[test]
+fn pdf_annots_bound_highlight_rects() {
+    use feedback_domain::MAX_HIGHLIGHT_RECTS;
+    use feedback_resolvers::extract_pdf_annotations_from_bytes;
+    use lopdf::{dictionary, Object};
+    let pdf = sample_pdf_with_annots(|doc| {
+        let quad = [72, 696, 212, 696, 72, 676, 212, 676].map(Object::Integer);
+        let quads: Vec<Object> = std::iter::repeat_n(quad, 2 * MAX_HIGHLIGHT_RECTS)
+            .flatten()
+            .collect();
+        let quads = doc.add_object(quads);
+        let highlight = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Highlight",
+            "Rect" => vec![72.into(), 676.into(), 212.into(), 696.into()],
+            "QuadPoints" => quads,
+            "Contents" => Object::string_literal("Many quads"),
+        });
+        vec![highlight.into()]
+    });
+    let rel = SafeRelativePath::new("sample.pdf").unwrap();
+    let extracted = extract_pdf_annotations_from_bytes(&rel, &pdf).unwrap();
+    let AnchorSelector::PdfText { segments, .. } = &extracted[0].anchor.selector else {
+        panic!("expected a PDF text highlight");
+    };
+    let rects: usize = segments.iter().map(|s| s.rects.len()).sum();
+    assert!((1..=MAX_HIGHLIGHT_RECTS).contains(&rects));
+}
+
+#[test]
 fn workspace_named_paths_outside_the_root_are_rejected_before_resolving_links() {
     use feedback_resolvers::util::jail_external_or_rel_path;
     let ws = TempDir::new().unwrap();
