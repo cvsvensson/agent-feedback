@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -24,11 +25,30 @@ const MIN_SINGLE_MATCH_SCORE: f64 = 0.45;
 const AMBIGUITY_MARGIN: f64 = 0.10;
 const MIN_BOOKEND_TAIL_CHARS: usize = 20;
 
-/// Cached workspace file bytes and digest for batch `list_feedback` re-anchoring.
+/// Cached workspace file bytes and digest for batch `list_feedback` re-anchoring, with the
+/// file's parsed forms, computed on first use so the threads on one file parse it once.
 #[derive(Debug, Clone)]
 pub struct CachedArtifactBytes {
     pub bytes: Vec<u8>,
     pub sha256: Sha256Hex,
+    normalized_pdf_pages: OnceCell<Result<Vec<(u32, String)>, String>>,
+    markdown_blocks: OnceCell<Vec<ParsedMarkdownBlock>>,
+}
+
+impl CachedArtifactBytes {
+    fn normalized_pdf_pages(&self) -> &Result<Vec<(u32, String)>, String> {
+        self.normalized_pdf_pages.get_or_init(|| {
+            let mut pages = Vec::new();
+            visit_pdf_page_texts(&self.bytes, |page, raw_text| {
+                pages.push((page, normalize_text(raw_text)));
+            })
+            .map(|()| pages)
+        })
+    }
+
+    fn markdown_blocks(&self, text: &str) -> &[ParsedMarkdownBlock] {
+        self.markdown_blocks.get_or_init(|| parse_markdown_blocks(text))
+    }
 }
 
 /// Computes live drift detection and re-anchoring for a [`FeedbackItem`] (`DESIGN.md §4.2`)
@@ -87,6 +107,7 @@ pub fn reanchor(
                     };
                     reanchor_markdown_block(
                         text,
+                        file.markdown_blocks(text),
                         heading_path,
                         *block_kind,
                         *block_ordinal,
@@ -99,7 +120,7 @@ pub fn reanchor(
                     segments,
                     quote,
                     outline_path,
-                } => reanchor_pdf_text(&file.bytes, segments, quote, outline_path),
+                } => reanchor_pdf_text(file, segments, quote, outline_path),
                 AnchorSelector::SpatialRegion {
                     page,
                     diff_side,
@@ -110,7 +131,7 @@ pub fn reanchor(
                     nearby_text,
                     outline_path,
                 } => reanchor_spatial_workspace(
-                    &file.bytes,
+                    file,
                     sha256.is_some(),
                     *page,
                     *diff_side,
@@ -164,6 +185,8 @@ fn load_cached_file<'a>(
             .map(|bytes| CachedArtifactBytes {
                 sha256: Sha256Hex::hash_bytes(&bytes),
                 bytes,
+                normalized_pdf_pages: OnceCell::new(),
+                markdown_blocks: OnceCell::new(),
             });
         cache.insert(key.clone(), loaded);
     }
@@ -648,8 +671,10 @@ fn in_block_context_score(block: &str, norm_quote: &str, quote: &TextQuote) -> f
 // MarkdownBlock re-anchoring (parsed blocks + bookend fallback)
 // ============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn reanchor_markdown_block(
     text: &str,
+    blocks: &[ParsedMarkdownBlock],
     target_heading_path: &[String],
     target_kind: MarkdownBlockKind,
     target_ordinal: u32,
@@ -657,11 +682,10 @@ fn reanchor_markdown_block(
     orig_source_lines: Option<LineSpan>,
     had_sha256: bool,
 ) -> AnchorResolution {
-    let blocks = parse_markdown_blocks(text);
     let norm_quote = collapse_markdown_whitespace(&quote.exact);
 
     let mut candidates: Vec<(f64, &ParsedMarkdownBlock)> = Vec::new();
-    for block in &blocks {
+    for block in blocks {
         let block_plain_norm = collapse_markdown_whitespace(&block.plain_text);
         let block_raw_norm = collapse_markdown_whitespace(&block.raw_slice);
 
@@ -1311,7 +1335,7 @@ fn compute_side_span<I: Iterator<Item = u32>>(iter: I) -> Option<LineSpan> {
 // ============================================================================
 
 fn reanchor_pdf_text(
-    bytes: &[u8],
+    file: &CachedArtifactBytes,
     segments: &[PdfPageHighlight],
     quote: &TextQuote,
     outline_path: &[String],
@@ -1325,34 +1349,32 @@ fn reanchor_pdf_text(
     let norm_prefix = normalize_text(&quote.prefix);
     let norm_suffix = normalize_text(&quote.suffix);
 
-    let mut has_pages = false;
+    let pages = match file.normalized_pdf_pages() {
+        Ok(pages) => pages,
+        Err(err) => return detached(format!("failed to parse PDF for re-anchoring: {err}")),
+    };
+    if pages.is_empty() {
+        return detached("PDF document contains no pages");
+    }
     let mut matches: Vec<(f64, u32)> = Vec::new();
-    let visited = visit_pdf_page_texts(bytes, |page_num, raw_text| {
-        has_pages = true;
-        let page_text = normalize_text(raw_text);
+    for (page_num, page_text) in pages {
         let mut search_from = 0;
         while let Some(rel) = page_text[search_from..].find(&norm_exact) {
             let start = search_from + rel;
             let end = start + norm_exact.len();
             let score = score_pdf_occurrence(
-                &page_text,
+                page_text,
                 start,
                 end,
-                page_num,
+                *page_num,
                 orig_page,
                 &norm_prefix,
                 &norm_suffix,
             );
-            matches.push((score, page_num));
+            matches.push((score, *page_num));
             let step = page_text[start..].chars().next().map_or(1, char::len_utf8);
             search_from = start + step;
         }
-    });
-    if let Err(err) = visited {
-        return detached(format!("failed to parse PDF for re-anchoring: {err}"));
-    }
-    if !has_pages {
-        return detached("PDF document contains no pages");
     }
 
     if matches.is_empty() {
@@ -1384,7 +1406,7 @@ fn reanchor_pdf_text(
     }
 
     let first_rect = segments.first().and_then(|s| s.rects.first());
-    let located = locate_pdf_quote(bytes, best_page, quote, first_rect.map_or(0.0, |r| r.y));
+    let located = locate_pdf_quote(&file.bytes, best_page, quote, first_rect.map_or(0.0, |r| r.y));
     let page_delta = best_page as i64 - orig_page as i64;
     let moved_on_page = match (first_rect, located.as_ref().and_then(|l| l.rects.first())) {
         (Some(old), Some(new)) => !still_under_highlight(old, new),
@@ -1474,7 +1496,7 @@ fn score_pdf_occurrence(
 
 #[allow(clippy::too_many_arguments)]
 fn reanchor_spatial_workspace(
-    bytes: &[u8],
+    file: &CachedArtifactBytes,
     had_sha256: bool,
     page: Option<u32>,
     diff_side: Option<DiffSide>,
@@ -1488,14 +1510,12 @@ fn reanchor_spatial_workspace(
     if let (Some(orig_page), Some(nearby)) = (page, nearby_text) {
         let norm_nearby = normalize_text(nearby);
         if !norm_nearby.is_empty() {
-            let mut nearest: Option<u32> = None;
-            let visited = visit_pdf_page_texts(bytes, |p, raw_text| {
-                let closer = nearest.is_none_or(|n| p.abs_diff(orig_page) < n.abs_diff(orig_page));
-                if closer && normalize_text(raw_text).contains(&norm_nearby) {
-                    nearest = Some(p);
-                }
-            });
-            if visited.is_ok() {
+            if let Ok(pages) = file.normalized_pdf_pages() {
+                let nearest = pages
+                    .iter()
+                    .filter(|(_, text)| text.contains(&norm_nearby))
+                    .map(|(p, _)| *p)
+                    .min_by_key(|p| p.abs_diff(orig_page));
                 if let Some(new_page) = nearest {
                     if new_page != orig_page {
                         return AnchorResolution {
