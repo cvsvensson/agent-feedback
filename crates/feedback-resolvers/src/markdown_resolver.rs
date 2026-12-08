@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MarkdownBlockKind, MediaType,
-    SafeRelativePath, SourceConfidence, SourceHint,
+    line_byte_ranges, AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan,
+    MarkdownBlockKind, MediaType, SafeRelativePath, SourceConfidence, SourceHint,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex::Regex;
@@ -14,7 +14,7 @@ use crate::error::ResolverError;
 use crate::heading_path::HeadingPath;
 use crate::pipeline::SourceResolver;
 use crate::util::{
-    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
+    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path,
     normalize_char_stream, normalize_text, read_bounded_to_string, resolve_jailed_path,
     score_affix_context,
 };

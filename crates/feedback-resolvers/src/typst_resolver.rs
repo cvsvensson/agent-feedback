@@ -2,8 +2,8 @@ use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MediaType, SafeRelativePath,
-    SourceConfidence, SourceHint,
+    line_byte_ranges, AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MediaType,
+    SafeRelativePath, SourceConfidence, SourceHint,
 };
 use typst_syntax::{parse, LinkedNode, SyntaxKind};
 
@@ -11,7 +11,7 @@ use crate::error::ResolverError;
 use crate::heading_path::HeadingPath;
 use crate::pipeline::{ArtifactScratch, SourceResolver};
 use crate::util::{
-    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
+    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path,
     normalize_char_stream, normalize_text, read_bounded_to_string, resolve_jailed_path,
     score_affix_context, strip_caption_prefix, MAX_RESOLVER_FILES,
 };

@@ -158,32 +158,6 @@ pub fn hash_workspace_file(abs_path: &Path) -> Option<Sha256Hex> {
     read_bounded(abs_path).map(|bytes| Sha256Hex::hash_bytes(&bytes))
 }
 
-/// Computes 0-based byte `(start, content_end)` ranges for every 1-based line in `source`.
-pub fn line_byte_ranges(source: &str) -> Vec<(usize, usize)> {
-    let mut lines = Vec::new();
-    let bytes = source.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        match bytes[pos..].iter().position(|&b| b == b'\n') {
-            Some(rel_nl) => {
-                let nl = pos + rel_nl;
-                let content_end = if nl > pos && bytes[nl - 1] == b'\r' {
-                    nl - 1
-                } else {
-                    nl
-                };
-                lines.push((pos, content_end));
-                pos = nl + 1;
-            }
-            None => {
-                lines.push((pos, bytes.len()));
-                pos = bytes.len();
-            }
-        }
-    }
-    lines
-}
-
 /// Maps a UTF-8 byte index to its 1-based line number (clamped to `[1, lines.len()]`).
 pub fn byte_to_line(lines: &[(usize, usize)], byte_idx: usize) -> u32 {
     if lines.is_empty() {

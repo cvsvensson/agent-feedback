@@ -2,14 +2,14 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use feedback_domain::{
-    extract_text_quote, utf8_byte_to_utf16_col, AnchorDriftStatus, AnchorResolution,
+    extract_text_quote, line_byte_ranges, utf8_byte_to_utf16_col, AnchorDriftStatus, AnchorResolution,
     AnchorSelector, ArtifactTarget, DiffBasis, DiffChangeKind, DiffSide, FeedbackItem, LineSpan,
     MarkdownBlockKind, NormRect, PdfPageHighlight, SafeRelativePath, Sha256Hex,
     SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_resolvers::util::{
-    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, normalize_text,
-    read_bounded, read_bounded_to_string, tail_chars,
+    common_prefix_chars, common_suffix_chars, head_chars, normalize_text, read_bounded,
+    read_bounded_to_string, tail_chars,
 };
 use feedback_resolvers::{
     locate_pdf_quote, parse_markdown_blocks, visit_pdf_page_texts, ParsedMarkdownBlock,

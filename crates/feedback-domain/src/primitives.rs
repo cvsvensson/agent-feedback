@@ -16,27 +16,6 @@ pub const MIN_SHORT_ID_PREFIX_LEN: usize = 6;
 /// Default number of context characters extracted before and after `TextQuote::exact`.
 pub const DEFAULT_QUOTE_CONTEXT_CHARS: usize = 150;
 
-/// Trait implemented by UUID-backed domain identifiers supporting Git-style short-ID lookup.
-pub trait ShortUuid: Copy + Eq + fmt::Display {
-    fn as_uuid(&self) -> Uuid;
-    fn short_id(&self) -> String;
-    fn entity_kind() -> &'static str;
-}
-
-impl<T: ShortUuid> ShortUuid for &T {
-    fn as_uuid(&self) -> Uuid {
-        (*self).as_uuid()
-    }
-
-    fn short_id(&self) -> String {
-        (*self).short_id()
-    }
-
-    fn entity_kind() -> &'static str {
-        T::entity_kind()
-    }
-}
-
 /// Canonical identifier for a feedback thread (lowercase hyphenated UUID v4).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema, TS,
@@ -65,12 +44,6 @@ impl ThreadId {
     /// Returns the first 8 lowercase hexadecimal characters of the UUID.
     pub fn short_id(&self) -> String {
         format!("{:08x}", self.0.as_u128() >> 96)
-    }
-
-    /// Checks whether this ID matches a `>= 6`-character hex or hyphenated UUID prefix.
-    pub fn matches_prefix(&self, prefix: &str) -> Result<bool, DomainError> {
-        let hex_prefix = normalize_uuid_prefix(prefix)?;
-        Ok(uuid_matches_hex_prefix(self.0, &hex_prefix))
     }
 }
 
@@ -112,20 +85,6 @@ impl AsRef<Uuid> for ThreadId {
     }
 }
 
-impl ShortUuid for ThreadId {
-    fn as_uuid(&self) -> Uuid {
-        self.0
-    }
-
-    fn short_id(&self) -> String {
-        ThreadId::short_id(self)
-    }
-
-    fn entity_kind() -> &'static str {
-        "thread"
-    }
-}
-
 /// Canonical identifier for a message inside a feedback thread (lowercase hyphenated UUID v4).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema, TS,
@@ -150,17 +109,6 @@ impl MessageId {
             DomainError::validation_field("message_id", format!("invalid UUID: {err}"))
         })?;
         Ok(Self(uuid))
-    }
-
-    /// Returns the first 8 lowercase hexadecimal characters of the UUID.
-    pub fn short_id(&self) -> String {
-        format!("{:08x}", self.0.as_u128() >> 96)
-    }
-
-    /// Checks whether this ID matches a `>= 6`-character hex or hyphenated UUID prefix.
-    pub fn matches_prefix(&self, prefix: &str) -> Result<bool, DomainError> {
-        let hex_prefix = normalize_uuid_prefix(prefix)?;
-        Ok(uuid_matches_hex_prefix(self.0, &hex_prefix))
     }
 }
 
@@ -199,20 +147,6 @@ impl From<MessageId> for Uuid {
 impl AsRef<Uuid> for MessageId {
     fn as_ref(&self) -> &Uuid {
         &self.0
-    }
-}
-
-impl ShortUuid for MessageId {
-    fn as_uuid(&self) -> Uuid {
-        self.0
-    }
-
-    fn short_id(&self) -> String {
-        MessageId::short_id(self)
-    }
-
-    fn entity_kind() -> &'static str {
-        "message"
     }
 }
 
@@ -278,22 +212,21 @@ pub fn normalize_uuid_prefix(prefix: &str) -> Result<String, DomainError> {
 }
 
 /// Resolves an unambiguous `>= 6`-character hex/UUID prefix (or full UUID) against `ids`.
-pub fn resolve_short_id<I, T>(prefix: &str, ids: I) -> Result<T, DomainError>
-where
-    I: IntoIterator<Item = T>,
-    T: ShortUuid,
-{
+pub fn resolve_short_id(
+    prefix: &str,
+    ids: impl IntoIterator<Item = ThreadId>,
+) -> Result<ThreadId, DomainError> {
     let hex_prefix = normalize_uuid_prefix(prefix)?;
-    let mut matches: Vec<T> = Vec::new();
+    let mut matches: Vec<ThreadId> = Vec::new();
     for id in ids {
-        if uuid_matches_hex_prefix(id.as_uuid(), &hex_prefix) && !matches.contains(&id) {
+        if uuid_matches_hex_prefix(id.0, &hex_prefix) && !matches.contains(&id) {
             matches.push(id);
         }
     }
 
     match matches.len() {
         0 => Err(DomainError::NotFound {
-            entity: T::entity_kind().to_string(),
+            entity: "thread".to_string(),
             id: prefix.trim().to_string(),
         }),
         1 => Ok(matches[0]),
@@ -704,7 +637,8 @@ pub fn utf16_col_to_utf8_byte(line: &str, utf16_col: u32) -> Result<usize, Domai
     }
 }
 
-fn line_byte_ranges(source: &str) -> Vec<(usize, usize)> {
+/// Computes 0-based byte `(start, content_end)` ranges for every 1-based line in `source`.
+pub fn line_byte_ranges(source: &str) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let bytes = source.as_bytes();
     let mut pos = 0;

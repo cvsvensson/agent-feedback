@@ -3,14 +3,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use feedback_domain::{
-    AnchorSelector, ArtifactAnchor, LineSpan, SafeRelativePath, SourceConfidence, SourceHint,
+    line_byte_ranges, AnchorSelector, ArtifactAnchor, LineSpan, SafeRelativePath, SourceConfidence, SourceHint,
     IGNORED_WORKSPACE_DIRS,
 };
 
 use crate::error::ResolverError;
 use crate::pipeline::SourceResolver;
 use crate::util::{
-    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
+    bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path,
     normalize_char_stream, normalize_text, score_affix_context, MAX_RESOLVER_FILES,
 };
 

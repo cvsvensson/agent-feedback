@@ -115,7 +115,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 All domain types derive `Serialize`, `Deserialize`, `schemars::JsonSchema`, and `ts_rs::TS`, generating `schemas/` and `packages/feedback-protocol/src/generated/` via `cargo run -p xtask -- codegen`.
 
 ### 3.1 Primitives & Coordinates
-- **IDs (`ThreadId`, `MessageId`):** Lowercase hyphenated UUID v4; Git-style short-ID lookup supports any unambiguous $\ge 6$-hex-char prefix.
+- **IDs (`ThreadId`, `MessageId`):** Lowercase hyphenated UUID v4. Threads can be looked up Git-style by any unambiguous $\ge 6$-hex-char prefix of their id.
 - **Paths (`SafeRelativePath`):** Validated workspace-relative POSIX path (`/` separators, no `.` or `..`, no drive letters, no leading `/`). Symlink jailing is enforced in `feedback-app`.
 - **Digests (`Sha256Hex`):** Lowercase 64-char hex SHA-256 used for artifact fingerprinting, blob addressing, and optimistic concurrency (`etag`).
 - **Text Coordinates (`LineSpan`):** 1-based inclusive `start_line`/`end_line`, optional 0-based UTF-16 `start_col`/`end_col` (with UTF-8 $\leftrightarrow$ UTF-16 conversion helpers).
