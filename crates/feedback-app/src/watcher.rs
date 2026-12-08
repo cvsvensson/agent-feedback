@@ -202,15 +202,21 @@ fn run_debounce_loop(
             None => {
                 if !pending_paths.is_empty() {
                     let batch = std::mem::take(&mut pending_paths);
-                    process_event_batch(
-                        batch,
-                        canonical_root,
-                        threads_dir,
-                        store,
-                        recent_writes,
-                        events_tx,
-                        pdf_sync,
-                    );
+                    // A panic on one hostile file must not stop live updates for the session.
+                    let processed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        process_event_batch(
+                            batch,
+                            canonical_root,
+                            threads_dir,
+                            store,
+                            recent_writes,
+                            events_tx,
+                            pdf_sync,
+                        )
+                    }));
+                    if processed.is_err() {
+                        warn!("watcher: processing a batch of file events panicked; batch skipped");
+                    }
                 }
                 batch_deadline = None;
             }
