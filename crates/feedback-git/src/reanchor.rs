@@ -838,7 +838,7 @@ fn reanchor_markdown_block(
         let same_ordinal = orig_source_lines.is_some() || best_block.ordinal == target_ordinal;
 
         let resolved_selector = AnchorSelector::MarkdownBlock {
-            heading_path: best_block.heading_path.clone(),
+            heading_path: best_block.heading_path.to_vec(),
             block_kind: best_block.kind,
             block_ordinal: if same_lines && same_heading {
                 target_ordinal

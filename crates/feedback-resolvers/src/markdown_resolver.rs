@@ -512,9 +512,9 @@ fn locate_markdown_block(
 pub struct ParsedMarkdownBlock {
     pub kind: MarkdownBlockKind,
     /// Titles of the enclosing headings; a heading's own path ends with its title.
-    pub heading_path: Vec<String>,
+    pub heading_path: HeadingPath,
     /// The heading path in effect where the block starts, before a heading adds its own title.
-    pub parent_heading_path: Vec<String>,
+    pub parent_heading_path: HeadingPath,
     /// Position among the blocks the viewer draws, counted across the document.
     pub ordinal: u32,
     pub lines: LineSpan,
@@ -774,8 +774,8 @@ pub fn parse_markdown_blocks(text: &str) -> Vec<ParsedMarkdownBlock> {
             };
             ParsedMarkdownBlock {
                 kind: d.kind,
-                heading_path: d.heading_path.to_vec(),
-                parent_heading_path: d.parent_heading_path.to_vec(),
+                heading_path: d.heading_path,
+                parent_heading_path: d.parent_heading_path,
                 ordinal: 0,
                 lines: bytes_to_line_span(&lines, d.start_byte, d.end_byte),
                 start_byte: d.start_byte,
