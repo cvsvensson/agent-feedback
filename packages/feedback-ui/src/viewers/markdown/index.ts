@@ -19,8 +19,10 @@ import {
 } from "../../core/markdown.js";
 import {
   DEFAULT_QUOTE_CONTEXT_CHARS,
-  extractSelectorLineSpan,
   extractTextQuote,
+} from "@agent-feedback/protocol";
+import {
+  extractSelectorLineSpan,
   formatLineSpan,
   lineSpanOverlaps,
 } from "../../core/selection.js";

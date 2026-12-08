@@ -8,10 +8,10 @@ import type {
   ViewerInstance,
   ViewerProps,
 } from "@agent-feedback/protocol";
+import { extractTextQuote } from "@agent-feedback/protocol";
 import {
   extendLineSelection,
   extractSelectorLineSpan,
-  extractTextQuote,
   formatLineSpan,
   lineInSpan,
   lineRangeFromDrag,

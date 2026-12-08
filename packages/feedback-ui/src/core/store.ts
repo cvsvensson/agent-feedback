@@ -5,7 +5,6 @@ import type {
   CreateFeedbackRequest,
   FeedbackDetail,
   HostEvent,
-  MediaType,
   SafeRelativePath,
   StatusCounts,
   ThreadId,
@@ -18,7 +17,7 @@ import type {
   StepDirection,
   Unsubscribe,
 } from "@agent-feedback/protocol";
-import { TransportError } from "@agent-feedback/protocol";
+import { inferMediaTypeFromPath, TransportError } from "@agent-feedback/protocol";
 
 export interface DocumentServerInfo {
   workspace_root?: string;
@@ -63,35 +62,6 @@ export interface DocumentViewerState {
   viewerModeByPath: Record<string, string>;
   hasExplicitInitialTarget: boolean;
   error: string | null;
-}
-
-export function inferMediaTypeFromPath(filePath: string): MediaType {
-  const lower = filePath.toLowerCase();
-  if (
-    lower.endsWith(".md") ||
-    lower.endsWith(".markdown") ||
-    lower.endsWith(".mdx") ||
-    lower.endsWith(".qmd")
-  ) {
-    return "markdown";
-  }
-  if (lower.endsWith(".pdf")) {
-    return "pdf";
-  }
-  if (lower.endsWith(".svg")) {
-    return "svg";
-  }
-  if (
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".webp") ||
-    lower.endsWith(".bmp")
-  ) {
-    return "raster_image";
-  }
-  return "text";
 }
 
 export function getTargetKey(target: ArtifactTarget | null): string | null {

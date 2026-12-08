@@ -10,10 +10,10 @@ import type {
   SourceHint,
   ThreadId,
 } from "@agent-feedback/protocol";
+import { inferMediaTypeFromPath } from "@agent-feedback/protocol";
 import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {
-  inferMediaTypeFromPath,
   isImagePath,
   isMarkdownPath,
   isPdfPath,

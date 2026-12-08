@@ -11,10 +11,10 @@ import type {
 } from "@agent-feedback/protocol";
 import {
   type FeedbackTransport,
+  inferMediaTypeFromPath,
   TransportError,
   type Unsubscribe,
 } from "@agent-feedback/protocol";
-import { inferMediaTypeFromPath } from "../core/store.js";
 
 let version = 0;
 

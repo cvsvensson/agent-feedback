@@ -9,11 +9,15 @@ import type {
   FeedbackDetail,
   GitDiffFileSummary,
   LineSpan,
-  MediaType,
   SafeRelativePath,
   TextQuote,
 } from "@agent-feedback/protocol";
-import { effectiveSelector } from "@agent-feedback/protocol";
+import {
+  computeLineRanges,
+  effectiveSelector,
+  extractTextQuote,
+  inferMediaTypeFromPath,
+} from "@agent-feedback/protocol";
 
 export interface UriLike {
   scheme: string;
@@ -50,10 +54,6 @@ export interface CommentThreadTarget {
   gitQuery?: string;
   span: LineSpan | null;
 }
-
-const DEFAULT_QUOTE_CONTEXT_CHARS = 150;
-const MARKDOWN_EXTENSIONS = new Set(["md", "qmd", "mdx"]);
-const RASTER_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
 function isWindowsStylePath(candidate: string): boolean {
   return /^[a-zA-Z]:[\\/]/.test(candidate) || candidate.startsWith("\\\\");
@@ -178,31 +178,6 @@ export function joinWorkspaceRelPath(
   const useWin32 = isWindowsStylePath(workspaceRoot);
   const pathImpl = useWin32 ? path.win32 : path.posix;
   return pathImpl.join(workspaceRoot, ...relPath.split("/"));
-}
-
-/**
- * Infers `MediaType` from file extension matching `crates/feedback-app/src/paths.rs`.
- */
-export function inferMediaTypeFromPath(relPath: string): MediaType {
-  const base = relPath.split("/").pop() ?? relPath;
-  const dotIdx = base.lastIndexOf(".");
-  if (dotIdx <= 0 || dotIdx === base.length - 1) {
-    return "text";
-  }
-  const ext = base.slice(dotIdx + 1).toLowerCase();
-  if (MARKDOWN_EXTENSIONS.has(ext)) {
-    return "markdown";
-  }
-  if (ext === "pdf") {
-    return "pdf";
-  }
-  if (ext === "svg") {
-    return "svg";
-  }
-  if (RASTER_IMAGE_EXTENSIONS.has(ext)) {
-    return "raster_image";
-  }
-  return "text";
 }
 
 export function isMarkdownPath(relPath: string): boolean {
@@ -396,73 +371,25 @@ export function lineSpanToRange(
   };
 }
 
-function computeLineOffsets(source: string): Array<{ start: number; end: number }> {
-  const ranges: Array<{ start: number; end: number }> = [];
-  let pos = 0;
-  const len = source.length;
-
-  while (pos < len) {
-    const nl = source.indexOf("\n", pos);
-    if (nl === -1) {
-      ranges.push({ start: pos, end: len });
-      break;
-    }
-    const contentEnd = nl > pos && source.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
-    ranges.push({ start: pos, end: contentEnd });
-    pos = nl + 1;
-  }
-
-  if (ranges.length === 0) {
-    ranges.push({ start: 0, end: 0 });
-  }
-  return ranges;
-}
-
 /**
- * Extracts `{ exact, prefix, suffix }` in UTF-16 indices matching `LineSpan` semantics.
+ * Quotes `span` in an editor's text. An editor can select the empty line after a trailing
+ * newline, which is not a line of the text, so the span is clamped to the text's lines.
  */
-export function extractQuoteFromText(
-  documentText: string,
-  span: LineSpan,
-  contextChars = DEFAULT_QUOTE_CONTEXT_CHARS
-): TextQuote {
-  const lines = computeLineOffsets(documentText);
-  const startLineIdx = Math.max(
-    0,
-    Math.min(lines.length - 1, span.start_line - 1)
-  );
-  const endLineIdx = Math.max(
-    startLineIdx,
-    Math.min(lines.length - 1, span.end_line - 1)
-  );
-
-  const sLine = lines[startLineIdx];
-  const eLine = lines[endLineIdx];
-
-  const startOffset =
-    span.start_col != null
-      ? Math.min(sLine.end, sLine.start + Math.max(0, span.start_col))
-      : sLine.start;
-  const endOffset =
-    span.end_col != null
-      ? Math.min(eLine.end, eLine.start + Math.max(0, span.end_col))
-      : eLine.end;
-
-  const safeStart = Math.min(startOffset, endOffset);
-  const safeEnd = Math.max(startOffset, endOffset);
-
-  const exact = documentText.slice(safeStart, safeEnd);
-
-  const prefixSliceStart = Math.max(0, safeStart - contextChars * 2);
-  const prefixChars = Array.from(documentText.slice(prefixSliceStart, safeStart));
-  const prefix = prefixChars.slice(-contextChars).join("");
-
-  const suffixChars = Array.from(
-    documentText.slice(safeEnd, safeEnd + contextChars * 2)
-  );
-  const suffix = suffixChars.slice(0, contextChars).join("");
-
-  return { exact, prefix, suffix };
+export function quoteEditorText(text: string, span: LineSpan): TextQuote {
+  const lineCount = computeLineRanges(text).length;
+  if (lineCount === 0) {
+    return { exact: "", prefix: "", suffix: "" };
+  }
+  if (span.end_line <= lineCount) {
+    return extractTextQuote(text, span);
+  }
+  const start_line = Math.min(span.start_line, lineCount);
+  return extractTextQuote(text, {
+    start_line,
+    end_line: lineCount,
+    start_col: start_line === span.start_line ? span.start_col : null,
+    end_col: null,
+  });
 }
 
 function inferDiffSideAndBasis(
@@ -587,7 +514,7 @@ export function uriAndRangeToAnchor(input: {
   const span = input.range ? rangeToLineSpan(input.range) : null;
   const quote: TextQuote =
     span && input.documentText !== undefined
-      ? extractQuoteFromText(input.documentText, span)
+      ? quoteEditorText(input.documentText, span)
       : { exact: "", prefix: "", suffix: "" };
 
   if (input.uri.scheme === "file") {

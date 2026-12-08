@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import type { FeedbackDetail } from "@agent-feedback/protocol";
 import {
   detailToCommentTarget,
-  extractQuoteFromText,
-  inferMediaTypeFromPath,
   lineSpanToRange,
   normalizeToWorkspaceRelativePath,
   parseGitUriQuery,
+  quoteEditorText,
   rangeToLineSpan,
   resolveSafeWorkspaceAbsPath,
   uriAndRangeToAnchor,
@@ -42,16 +41,6 @@ test("resolveSafeWorkspaceAbsPath rejects traversal and absolute escapes", () =>
   assert.equal(resolveSafeWorkspaceAbsPath("/repo", "/etc/passwd"), null);
   assert.equal(resolveSafeWorkspaceAbsPath("/repo", "src\\main.rs"), null);
   assert.equal(resolveSafeWorkspaceAbsPath("/repo", "C:foo.txt"), null);
-});
-
-test("inferMediaTypeFromPath classifies all supported artifact extensions", () => {
-  assert.equal(inferMediaTypeFromPath("README.md"), "markdown");
-  assert.equal(inferMediaTypeFromPath("paper.qmd"), "markdown");
-  assert.equal(inferMediaTypeFromPath("paper.pdf"), "pdf");
-  assert.equal(inferMediaTypeFromPath("diagram.svg"), "svg");
-  assert.equal(inferMediaTypeFromPath("chart.PNG"), "raster_image");
-  assert.equal(inferMediaTypeFromPath("photo.webp"), "raster_image");
-  assert.equal(inferMediaTypeFromPath("src/lib.rs"), "text");
 });
 
 test("rangeToLineSpan and lineSpanToRange handle collapsed, inline, multi-line, and triple-click spans", () => {
@@ -105,24 +94,11 @@ test("rangeToLineSpan and lineSpanToRange handle collapsed, inline, multi-line, 
   );
 });
 
-test("extractQuoteFromText handles CRLF, LF, and UTF-16 columns", () => {
-  const doc = "first line\r\nconst 🚀 = 42;\r\nlast line";
-  // "🚀" takes 2 UTF-16 code units; "const " is length 6
-  const span = { start_line: 2, end_line: 2, start_col: 6, end_col: 8 };
-  const quote = extractQuoteFromText(doc, span, 8);
-  assert.equal(quote.exact, "🚀");
-  assert.equal(quote.prefix, "\r\nconst ");
-  assert.equal(quote.suffix, " = 42;\r\n");
-
-  const multi = extractQuoteFromText("alpha\nbeta\ngamma", {
-    start_line: 1,
-    end_line: 2,
-    start_col: null,
-    end_col: null,
-  });
-  assert.equal(multi.exact, "alpha\nbeta");
-  assert.equal(multi.prefix, "");
-  assert.equal(multi.suffix, "\ngamma");
+test("quoteEditorText clamps a selection on the empty line after a trailing newline", () => {
+  const text = "alpha\nbeta\n";
+  assert.equal(quoteEditorText(text, { start_line: 3, end_line: 3 }).exact, "beta");
+  assert.equal(quoteEditorText(text, { start_line: 2, end_line: 3, start_col: 1 }).exact, "eta");
+  assert.equal(quoteEditorText("", { start_line: 1, end_line: 1 }).exact, "");
 });
 
 test("parseGitUriQuery parses VS Code git URI query JSON", () => {

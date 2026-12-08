@@ -35,8 +35,8 @@ import type { WorkspaceSession } from "./session";
 import {
   type DiffTabContext,
   detailToCommentTarget,
-  extractQuoteFromText,
   lineSpanToRange,
+  quoteEditorText,
   rangeToLineSpan,
   uriAndRangeToAnchor,
   uriToWorkspaceRelativePath,
@@ -712,7 +712,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     }
 
     const span = rangeToLineSpan(editor.selection);
-    const quote = extractQuoteFromText(editor.document.getText(), span);
+    const quote = quoteEditorText(editor.document.getText(), span);
     this.pendingSelection = {
       uri: editor.document.uri.toString(),
       span,
@@ -790,7 +790,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         : { start_line: 1, end_line: 1, start_col: null, end_col: null };
     const quote = selectionHint
       ? selectionHint.quote
-      : extractQuoteFromText(doc.getText(), span);
+      : quoteEditorText(doc.getText(), span);
 
     try {
       const created = await this.createFromNativeThread(

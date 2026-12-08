@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import type { FeedbackDetail, SourceHint } from "@agent-feedback/protocol";
-import { extractTextQuote } from "../core/selection.js";
+import { extractTextQuote } from "@agent-feedback/protocol";
 import type { ViewerCallbacks } from "@agent-feedback/protocol";
 import { clampImagePanToViewport, imageViewerFactory } from "./image/index.js";
 import { markdownViewerFactory } from "./markdown/index.js";
