@@ -8,7 +8,7 @@ use feedback_domain::{
 };
 
 use crate::error::ResolverError;
-use crate::pipeline::SourceResolver;
+use crate::pipeline::{ArtifactScratch, SourceResolver};
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path,
     normalize_char_stream, normalize_text, score_affix_context, MAX_RESOLVER_FILES,
@@ -23,7 +23,7 @@ const MIN_TRIGRAM_DICE: f64 = 0.65;
 /// How far the best match must score above the next one to be taken.
 const AMBIGUITY_MARGIN: f64 = 0.05;
 
-/// Priority 30 fallback quote matcher using normalized substring & sliding-window
+/// Fallback quote matcher using normalized substring & sliding-window
 /// character-trigram similarity across workspace text sources (`.tex`, `.typ`, `.md`, `.qmd`, `.rst`).
 ///
 /// It gives at most one hint, and none when the quote is short or matches more than one place
@@ -42,14 +42,12 @@ impl SourceResolver for HeuristicTextResolver {
         "heuristic"
     }
 
-    fn priority(&self) -> u8 {
-        30
-    }
 
     fn resolve(
         &self,
         workspace_root: &Path,
         anchor: &ArtifactAnchor,
+        _scratch: &ArtifactScratch,
     ) -> Result<Vec<SourceHint>, ResolverError> {
         let (raw_query, raw_prefix, raw_suffix) = match &anchor.selector {
             AnchorSelector::PdfText { quote, .. }

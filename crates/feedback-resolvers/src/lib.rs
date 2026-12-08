@@ -28,6 +28,6 @@ pub use pdf_annots::{
     visit_pdf_page_texts, ExtractedPdfAnnotation,
     PdfAnnotationSubtype, MAX_ANNOTATIONS_PER_PDF, MAX_PDF_BYTES,
 };
-pub use pipeline::{ResolverPipeline, SourceResolver};
+pub use pipeline::{ArtifactScratch, ResolverPipeline, SourceResolver};
 pub use synctex::{SyncTeXResolver, SyncTexIndex, SyncTexNode, SyncTexNodeKind};
 pub use typst_resolver::{ParsedTypstFile, TypstResolver};

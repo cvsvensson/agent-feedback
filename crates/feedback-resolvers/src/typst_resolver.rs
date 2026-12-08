@@ -83,7 +83,7 @@ impl ParsedTypstFile {
     }
 }
 
-/// CST-based Typst inverse-search resolver (Priority 20, `SourceConfidence::High`).
+/// CST-based Typst inverse-search resolver (`SourceConfidence::High`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypstResolver;
 
@@ -98,19 +98,8 @@ impl SourceResolver for TypstResolver {
         "typst"
     }
 
-    fn priority(&self) -> u8 {
-        20
-    }
 
     fn resolve(
-        &self,
-        workspace_root: &Path,
-        anchor: &ArtifactAnchor,
-    ) -> Result<Vec<SourceHint>, ResolverError> {
-        self.resolve_in(workspace_root, anchor, &ArtifactScratch::default())
-    }
-
-    fn resolve_in(
         &self,
         workspace_root: &Path,
         anchor: &ArtifactAnchor,

@@ -8,7 +8,6 @@ license.workspace = true
 feedback-domain.workspace = true
 flate2.workspace = true
 lopdf.workspace = true
-lru.workspace = true
 parking_lot.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true

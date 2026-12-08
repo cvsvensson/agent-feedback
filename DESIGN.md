@@ -263,12 +263,12 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 ## 5. Source Tracing (`crates/feedback-resolvers`)
 
 1. **Coordinate Math (`NormRect` $\to$ PDF `bp`):** Maps visual `[0, 1]` top-left coordinates on 1-based page with `ViewportInfo { width: W, height: H, rotation_deg }` through `0°/90°/180°/270°` unrotation into canonical PDF points; converts TeX scaled points via $1\text{ bp} = \frac{72.27}{72} \times 65536\text{ sp} = 65781.76\text{ sp}$.
-2. **Resolver Pipeline (`SourceResolver`):**
-   - `MarkdownDomResolver` (`Deterministic`, Priority 10): Reads `data-source-line` / `data-source-end-line` from rendered Markdown AST.
-   - `SyncTeXResolver` (`Deterministic`, Priority 10): Pure-Rust `.synctex.gz` parser (`flate2`); never runs the `synctex` CLI.
-   - `TypstResolver` (`typst-syntax` CST + `#include` graph, Priority 20; optional `typst-exact` feature).
-   - `MarkdownQuartoResolver` (`.md`/`.qmd` AST + normalized quote matcher, Priority 20).
-   - `HeuristicTextResolver` (trigram + sliding-window quote matcher across workspace text sources, Priority 30). It gives at most one hint, and none for quotes under 20 characters or 3 words or when two places match about equally well.
+2. **Resolver Pipeline (`SourceResolver`):** resolvers run in three tiers, and a tier runs only when the ones before it found no hint.
+   - `MarkdownDomResolver` (`Deterministic`, tier 1): Reads `data-source-line` / `data-source-end-line` from rendered Markdown AST.
+   - `SyncTeXResolver` (`Deterministic`, tier 1): Pure-Rust `.synctex.gz` parser (`flate2`); never runs the `synctex` CLI.
+   - `TypstResolver` (`typst-syntax` CST + `#include` graph, tier 2; optional `typst-exact` feature).
+   - `MarkdownQuartoResolver` (`.md`/`.qmd` AST + normalized quote matcher, tier 2).
+   - `HeuristicTextResolver` (trigram + sliding-window quote matcher across workspace text sources, tier 3). It gives at most one hint, and none for quotes under 20 characters or 3 words or when two places match about equally well.
 3. **External PDF Annotations (`pdf_annots.rs` + `feedback-app` `pdf_sync.rs`):** On reads and watcher events, workspace PDFs are scanned with `lopdf` for shown markup annotations (notes, text markup, shapes, ink; Hidden/NoView skipped); each becomes an Incoming `open` thread with origin `pdf_annotation`. Its id comes from the annotation's `/NM` name when present (otherwise position and text), so edits and moves map to the same thread; reader replies (`/IRT`) become further comments. A changed annotation rewrites the imported comments and makes the thread Incoming again. Deleted imports stay gone. PDFs over 64 MiB, more than 2000 annotations, parse failures and parser panics are skipped without failing the listing; each annotation text entry is read up to 16 KiB. Loading decompresses each object or cross-reference stream up to 8 MiB (lopdf bounds each stream, not their sum). Page text for quotes and nearby text comes from at most 64 MiB of decompressed content streams and font CMaps per PDF, each CMap also counting the map lopdf expands it into (one entry per code of each range, holding its destination), at most 65536 UTF-16 units of such entries per page, and 1 MiB of text per page; fonts past the CMap bound are not read, and past the other bounds the annotations are still imported, without page text.
 4. **Bounded Reads:** resolvers read at most 64 MiB per file (sources, sidecars, SyncTeX after decompression) and visit at most 4096 files per walk or Typst include graph. Paths named by workspace content are checked lexically against the workspace root before the filesystem is touched, and UNC paths are rejected.
 

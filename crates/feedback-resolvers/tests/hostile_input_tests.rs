@@ -5,7 +5,9 @@ use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, Geometry2D, MediaType, SafeRelativePath,
     ViewportInfo,
 };
-use feedback_resolvers::{parse_markdown_blocks, HeadingPath, SourceResolver, SyncTeXResolver};
+use feedback_resolvers::{
+    parse_markdown_blocks, ArtifactScratch, HeadingPath, SourceResolver, SyncTeXResolver,
+};
 use tempfile::TempDir;
 
 #[test]
@@ -59,7 +61,10 @@ fn synctex_sidecar_linked_from_outside_the_workspace_is_not_read() {
     };
     let sidecar = ws.path().join("doc.synctex");
     fs::write(&sidecar, synctex).unwrap();
-    assert!(!SyncTeXResolver::new().resolve(ws.path(), &anchor).unwrap().is_empty());
+    assert!(!SyncTeXResolver::new()
+        .resolve(ws.path(), &anchor, &ArtifactScratch::default())
+        .unwrap()
+        .is_empty());
 
     fs::remove_file(&sidecar).unwrap();
     let target = outside.path().join("doc.synctex");
@@ -67,7 +72,10 @@ fn synctex_sidecar_linked_from_outside_the_workspace_is_not_read() {
     if !link_file(&target, &sidecar) {
         return; // Creating symlinks needs a privilege on Windows.
     }
-    assert!(SyncTeXResolver::new().resolve(ws.path(), &anchor).unwrap().is_empty());
+    assert!(SyncTeXResolver::new()
+        .resolve(ws.path(), &anchor, &ArtifactScratch::default())
+        .unwrap()
+        .is_empty());
 }
 
 fn link_file(target: &Path, link: &Path) -> bool {

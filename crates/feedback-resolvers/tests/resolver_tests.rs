@@ -7,7 +7,7 @@ use feedback_domain::{
     TextQuote, ViewportInfo,
 };
 use feedback_resolvers::{
-    bp_to_sp, sample_points_for_geometry, sp_to_bp, unrotate_norm_point, unrotate_norm_rect,
+    ArtifactScratch, bp_to_sp, sample_points_for_geometry, sp_to_bp, unrotate_norm_point, unrotate_norm_rect,
     parse_markdown_blocks, HeuristicTextResolver, MarkdownDomResolver, MarkdownQuartoResolver, PdfPointBp,
     ResolverPipeline, SourceResolver, SyncTeXResolver, TypstResolver, TEX_SP_PER_BP,
 };
@@ -136,7 +136,7 @@ fn synctex_resolver_never_runs_commands_from_a_crafted_synctex_file() {
             outline_path: Vec::new(),
         },
     };
-    SyncTeXResolver::new().resolve(tmp.path(), &anchor).unwrap();
+    SyncTeXResolver::new().resolve(tmp.path(), &anchor, &ArtifactScratch::default()).unwrap();
     assert!(!tmp.path().join("injected.txt").exists());
 }
 
@@ -173,7 +173,7 @@ fn synctex_resolver_maps_sample_pdf_text_and_figure_to_sample_tex() {
             outline_path: vec!["1 Introduction".into()],
         },
     };
-    let hints = resolver.resolve(&workspace, &heading_anchor).unwrap();
+    let hints = resolver.resolve(&workspace, &heading_anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].path.as_str(), "sample.tex");
     assert_eq!(hints[0].lines, LineSpan::new(10, 10));
@@ -204,7 +204,9 @@ fn synctex_resolver_maps_sample_pdf_text_and_figure_to_sample_tex() {
             outline_path: vec!["1.1 Methodology".into()],
         },
     };
-    let fig_hints = resolver.resolve(&workspace, &figure_anchor).unwrap();
+    let fig_hints = resolver
+        .resolve(&workspace, &figure_anchor, &ArtifactScratch::default())
+        .unwrap();
     assert_eq!(fig_hints.len(), 1);
     assert_eq!(fig_hints[0].path.as_str(), "sample.tex");
     assert_eq!(fig_hints[0].lines, LineSpan::new(24, 24));
@@ -232,7 +234,9 @@ fn synctex_resolver_maps_sample_pdf_text_and_figure_to_sample_tex() {
             outline_path: Vec::new(),
         },
     };
-    let cap_hints = resolver.resolve(&workspace, &caption_anchor).unwrap();
+    let cap_hints = resolver
+        .resolve(&workspace, &caption_anchor, &ArtifactScratch::default())
+        .unwrap();
     assert_eq!(cap_hints.len(), 1);
     assert_eq!(cap_hints[0].lines, LineSpan::new(27, 27));
 
@@ -260,7 +264,9 @@ fn synctex_resolver_maps_sample_pdf_text_and_figure_to_sample_tex() {
             outline_path: Vec::new(),
         },
     };
-    let rot_hints = resolver.resolve(&workspace, &rotated_anchor).unwrap();
+    let rot_hints = resolver
+        .resolve(&workspace, &rotated_anchor, &ArtifactScratch::default())
+        .unwrap();
     assert_eq!(rot_hints.len(), 1);
     assert_eq!(rot_hints[0].lines, LineSpan::new(10, 10));
 
@@ -309,7 +315,7 @@ fn typst_resolver_matches_quotes_with_inline_code_and_figure_captions() {
             outline_path: vec!["1.2 Verification Loop".into()],
         },
     };
-    let hints = resolver.resolve(dir.path(), &quote_anchor).unwrap();
+    let hints = resolver.resolve(dir.path(), &quote_anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].path.as_str(), "sample.typ");
     assert_eq!(hints[0].lines, LineSpan::new(27, 27));
@@ -340,7 +346,7 @@ fn typst_resolver_matches_quotes_with_inline_code_and_figure_captions() {
             outline_path: vec!["1.1 Methodology".into()],
         },
     };
-    let fig_hints = resolver.resolve(dir.path(), &fig_anchor).unwrap();
+    let fig_hints = resolver.resolve(dir.path(), &fig_anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(fig_hints.len(), 1);
     assert_eq!(fig_hints[0].path.as_str(), "sample.typ");
     assert_eq!(fig_hints[0].lines, LineSpan::new(18, 23));
@@ -391,7 +397,9 @@ fn typst_resolver_matches_quotes_with_inline_code_and_figure_captions() {
             outline_path: Vec::new(),
         },
     };
-    let inc_hints = resolver.resolve(multi_dir.path(), &inc_anchor).unwrap();
+    let inc_hints = resolver
+        .resolve(multi_dir.path(), &inc_anchor, &ArtifactScratch::default())
+        .unwrap();
     assert_eq!(inc_hints.len(), 1);
     assert_eq!(inc_hints[0].path.as_str(), "src/sec2.typ");
     assert_eq!(inc_hints[0].lines, LineSpan::new(3, 3));
@@ -423,7 +431,7 @@ fn markdown_quarto_and_dom_resolvers_strip_frontmatter_and_citations() {
             source_lines: Some(LineSpan::new(7, 7)),
         },
     };
-    let dom_hints = dom.resolve(&fx, &md_dom_anchor).unwrap();
+    let dom_hints = dom.resolve(&fx, &md_dom_anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(dom_hints.len(), 1);
     assert_eq!(dom_hints[0].lines, LineSpan::new(7, 7));
     assert_eq!(dom_hints[0].confidence, SourceConfidence::Deterministic);
@@ -453,7 +461,7 @@ fn markdown_quarto_and_dom_resolvers_strip_frontmatter_and_citations() {
             source_lines: None,
         },
     };
-    let md_hints = quarto.resolve(&fx, &md_no_lines_anchor).unwrap();
+    let md_hints = quarto.resolve(&fx, &md_no_lines_anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(md_hints.len(), 1);
     assert_eq!(md_hints[0].path.as_str(), "sample.md");
     assert_eq!(md_hints[0].lines, LineSpan::new(23, 23));
@@ -493,7 +501,9 @@ fn markdown_quarto_and_dom_resolvers_strip_frontmatter_and_citations() {
             outline_path: vec!["Results".into()],
         },
     };
-    let qmd_hints = quarto.resolve(qmd_dir.path(), &pdf_to_qmd_anchor).unwrap();
+    let qmd_hints = quarto
+        .resolve(qmd_dir.path(), &pdf_to_qmd_anchor, &ArtifactScratch::default())
+        .unwrap();
     assert_eq!(qmd_hints.len(), 1);
     assert_eq!(qmd_hints[0].path.as_str(), "report.qmd");
     assert_eq!(qmd_hints[0].lines, LineSpan::new(8, 8));
@@ -525,7 +535,7 @@ fn markdown_block_ordinal_counts_blocks_across_the_document() {
         },
     };
     let hints = MarkdownQuartoResolver::new()
-        .resolve(dir.path(), &anchor)
+        .resolve(dir.path(), &anchor, &ArtifactScratch::default())
         .unwrap();
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].lines, LineSpan::new(5, 5));
@@ -553,7 +563,7 @@ fn markdown_blocks_skip_leading_front_matter_only() {
 }
 
 #[test]
-fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() {
+fn heuristic_resolver_and_pipeline_handle_external_and_non_stem_sources() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("compiled.pdf"), b"%PDF-1.4\n").unwrap();
     fs::write(
@@ -599,10 +609,6 @@ fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() 
     assert_eq!(hints[0].confidence, SourceConfidence::Heuristic);
     assert_eq!(hints[0].resolver, "heuristic");
 
-    // Repeat call hits cache cleanly.
-    let cached_hints = pipeline.resolve_hints(dir.path(), &anchor);
-    assert_eq!(cached_hints, hints);
-
     // 2) External PDF with unrelated text returns `[]` cleanly.
     let heuristic = HeuristicTextResolver::new();
     let external_anchor = ArtifactAnchor {
@@ -632,7 +638,10 @@ fn heuristic_resolver_and_pipeline_cache_handle_external_and_non_stem_sources() 
             outline_path: Vec::new(),
         },
     };
-    assert!(heuristic.resolve(dir.path(), &external_anchor).unwrap().is_empty());
+    assert!(heuristic
+        .resolve(dir.path(), &external_anchor, &ArtifactScratch::default())
+        .unwrap()
+        .is_empty());
     assert!(pipeline.resolve_hints(dir.path(), &external_anchor).is_empty());
 }
 
@@ -678,9 +687,10 @@ fn heuristic_resolver_gives_no_hint_on_weak_evidence() {
     let heuristic = HeuristicTextResolver::new();
 
     // A short heading-like quote that an unrelated file happens to contain.
-    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote("1 Introduction")).unwrap(), vec![]);
+    let scratch = ArtifactScratch::default();
+    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote("1 Introduction"), &scratch).unwrap(), vec![]);
     // A long quote found equally well in two files.
-    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote(sentence)).unwrap(), vec![]);
+    assert_eq!(heuristic.resolve(dir.path(), &pdf_quote(sentence), &scratch).unwrap(), vec![]);
 }
 
 #[test]
@@ -836,13 +846,13 @@ fn pdf_annots_extracts_sticky_notes_utf16be_highlights_and_handles_rotations() {
 
     let synctex = SyncTeXResolver::new();
     let fx = fixtures_dir();
-    let sticky_hints = synctex.resolve(&fx, &sticky.anchor).unwrap();
+    let sticky_hints = synctex.resolve(&fx, &sticky.anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(sticky_hints.len(), 1);
     assert_eq!(sticky_hints[0].path.as_str(), "sample.tex");
     assert_eq!(sticky_hints[0].lines, LineSpan::new(24, 24));
     assert_eq!(sticky_hints[0].confidence, SourceConfidence::Deterministic);
 
-    let hl_hints = synctex.resolve(&fx, &hl.anchor).unwrap();
+    let hl_hints = synctex.resolve(&fx, &hl.anchor, &ArtifactScratch::default()).unwrap();
     assert_eq!(hl_hints.len(), 1);
     assert_eq!(hl_hints[0].path.as_str(), "sample.tex");
     assert_eq!(hl_hints[0].lines, LineSpan::new(10, 10));

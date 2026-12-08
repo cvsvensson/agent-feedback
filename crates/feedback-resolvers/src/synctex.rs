@@ -397,7 +397,7 @@ fn parse_synctex_record(
     })
 }
 
-/// Deterministic SyncTeX inverse-search resolver (Priority 10).
+/// Deterministic SyncTeX inverse-search resolver.
 ///
 /// Parses `.synctex.gz`/`.synctex` sidecars in process; never runs the `synctex` CLI, whose
 /// `-x` command substitutes `Input:` paths from the (untrusted) sidecar into a shell command.
@@ -415,19 +415,8 @@ impl SourceResolver for SyncTeXResolver {
         "synctex"
     }
 
-    fn priority(&self) -> u8 {
-        10
-    }
 
     fn resolve(
-        &self,
-        workspace_root: &Path,
-        anchor: &ArtifactAnchor,
-    ) -> Result<Vec<SourceHint>, ResolverError> {
-        self.resolve_in(workspace_root, anchor, &ArtifactScratch::default())
-    }
-
-    fn resolve_in(
         &self,
         workspace_root: &Path,
         anchor: &ArtifactAnchor,

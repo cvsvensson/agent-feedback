@@ -12,14 +12,14 @@ use regex::Regex;
 
 use crate::error::ResolverError;
 use crate::heading_path::HeadingPath;
-use crate::pipeline::SourceResolver;
+use crate::pipeline::{ArtifactScratch, SourceResolver};
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path,
     normalize_char_stream, normalize_text, read_bounded_to_string, resolve_jailed_path,
     score_affix_context,
 };
 
-/// Priority 10 deterministic resolver reading `data-source-line` / `source_lines`
+/// Deterministic resolver reading `data-source-line` / `source_lines`
 /// directly from `AnchorSelector::MarkdownBlock` (`DESIGN.md §5`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MarkdownDomResolver;
@@ -35,14 +35,12 @@ impl SourceResolver for MarkdownDomResolver {
         "markdown_dom"
     }
 
-    fn priority(&self) -> u8 {
-        10
-    }
 
     fn resolve(
         &self,
         _workspace_root: &Path,
         anchor: &ArtifactAnchor,
+        _scratch: &ArtifactScratch,
     ) -> Result<Vec<SourceHint>, ResolverError> {
         let ArtifactTarget::WorkspaceFile {
             path,
@@ -71,7 +69,7 @@ impl SourceResolver for MarkdownDomResolver {
     }
 }
 
-/// Priority 20 Markdown & Quarto (`.md` / `.qmd`) inverse-search resolver.
+/// Markdown & Quarto (`.md` / `.qmd`) inverse-search resolver.
 ///
 /// Strips YAML frontmatter and Pandoc `[@cite]` tokens while maintaining exact
 /// 1-based line numbers for both `MarkdownBlock` and compiled-PDF `PdfText` anchors.
@@ -89,14 +87,12 @@ impl SourceResolver for MarkdownQuartoResolver {
         "markdown_quarto"
     }
 
-    fn priority(&self) -> u8 {
-        20
-    }
 
     fn resolve(
         &self,
         workspace_root: &Path,
         anchor: &ArtifactAnchor,
+        _scratch: &ArtifactScratch,
     ) -> Result<Vec<SourceHint>, ResolverError> {
         let canonical_root = canonicalize_workspace_root(workspace_root)?;
 
