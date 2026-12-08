@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { FeedbackDetail, FeedbackItem } from "./generated/index.js";
 import {
-  formatAllOpenPromptForAgent,
   formatCliBinaryInvocation,
+  formatMultiWorkspaceOpenPromptForAgent,
   formatThreadPromptForAgent,
 } from "./prompt.ts";
 
@@ -173,17 +173,13 @@ test("the all-open prompt groups by file, gives instructions once, and notes dri
     }
   );
 
-  const prompt = formatAllOpenPromptForAgent([moved, pdf, other], { workspaceName: "Demo" });
+  const prompt = formatMultiWorkspaceOpenPromptForAgent([{ workspaceName: "Demo", details: [moved, pdf, other] }]);
 
   assert.equal(prompt.match(/### `src\/lib\.rs`/g)?.length, 1);
   assert.equal(prompt.match(/resolve_feedback/g)?.length, 1);
   assert.ok(prompt.includes("[11111111] lines 14-16\nThe commented text has changed since the comment was made.\n```\nfn alpha() {\n    todo!()"));
   assert.ok(prompt.indexOf("[22222222] line 30") < prompt.indexOf("### `docs/paper.pdf`"));
   assert.ok(prompt.includes("[33333333] page 3, source: `docs/paper.tex:88-92`\n"));
-  assert.equal(
-    formatAllOpenPromptForAgent([], { workspaceName: "Demo" }),
-    "No open feedback comments in workspace `Demo`."
-  );
 });
 
 test("only open comments that are not Incoming can be copied", () => {
@@ -199,11 +195,11 @@ test("only open comments that are not Incoming can be copied", () => {
 
   assert.throws(() => formatThreadPromptForAgent(incoming, { workspaceName: "Demo" }));
   assert.throws(() => formatThreadPromptForAgent(resolved, { workspaceName: "Demo" }));
-  const prompt = formatAllOpenPromptForAgent([incoming, used, resolved], { workspaceName: "Demo" });
+  const prompt = formatMultiWorkspaceOpenPromptForAgent([{ workspaceName: "Demo", details: [incoming, used, resolved] }]);
   assert.ok(prompt.includes("[66666666] whole file, from a PDF annotation the user wants addressed\n"));
   assert.ok(!prompt.includes("[55555555]") && !prompt.includes("[77777777]"));
   assert.equal(
-    formatAllOpenPromptForAgent([incoming, resolved], { workspaceName: "Demo" }),
+    formatMultiWorkspaceOpenPromptForAgent([{ workspaceName: "Demo", details: [incoming, resolved] }]),
     "No open feedback comments."
   );
 });

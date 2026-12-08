@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import type { FeedbackDetail } from "./generated/index.js";
-import { formatAllOpenPromptForAgent, formatThreadPromptForAgent } from "./prompt.ts";
+import { formatMultiWorkspaceOpenPromptForAgent, formatThreadPromptForAgent } from "./prompt.ts";
 
 const golden = new URL("../../../fixtures/golden/", import.meta.url);
 const options = { workspaceName: "demo", workspaceRoot: "<workspace>" };
@@ -18,7 +18,7 @@ test("prompts for the demo threads match fixtures/golden/prompts.txt", () => {
   const sections = open.map(
     (d) => `=== ${d.item.id.slice(0, 8)}\n${formatThreadPromptForAgent(d, options)}`
   );
-  sections.push(`=== all open\n${formatAllOpenPromptForAgent(open, options)}`);
+  sections.push(`=== all open\n${formatMultiWorkspaceOpenPromptForAgent([{ ...options, details: open }])}`);
   const actual = sections.join("\n\n") + "\n";
 
   const expectedUrl = new URL("prompts.txt", golden);

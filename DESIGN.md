@@ -291,7 +291,7 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 - **Transports (`packages/feedback-protocol`):**
   - `FeedbackTransport` exposes `readArtifact`, `readArtifactBytes?`, `uploadBlob`, `blobUrl`, `readBlobBytes?`, `listFeedback`, `getFeedback`, `createFeedback`, `replyFeedback`, `resolveFeedback`, `reopenFeedback`, `deleteFeedback`, `refreshFeedback?`, `adoptFeedback`, `dismissFeedback`, `showChange?`, `subscribe`.
   - Implementations: `HttpWsTransport` (`agent-feedback open`) and `VsCodeWebviewTransport` (`postMessage` relayed to `--stdio-rpc`; also delegates copy, stepping and source-hint navigation to the extension).
-- **3 Lazy-Loaded `ViewerPlugin`s (`src/viewers/<kind>/`):**
+- **3 Lazy-Loaded viewers (`ViewerDescriptor`s) (`src/viewers/<kind>/`):**
   - `PdfViewer` (`pdfjs-dist` `<canvas>` + `TextLayer`; fits page width by default, tracks the current page while scrolling; PNG crop capture for regions).
   - `ImageSvgViewer` (`<img>`/`<canvas>` stage with zoom; left-drag pans when zoomed; PNG crop capture).
   - `MarkdownViewer` (rendered preview with `data-source-line` blocks and a `Raw` mode, a line table of the source; math is shown as TeX source).
@@ -354,7 +354,7 @@ AgentFeedback/
 │   ├── feedback-server/            # Layer 3: Axum HTTP+WS (`open`) + `--stdio-rpc` JSON-RPC 2.0
 │   └── agent-feedback/             # Layer 4: Unified CLI entrypoint (`clap`) + `init-skill`
 └── packages/
-    ├── feedback-protocol/          # Generated TS types + FeedbackTransport & ViewerPlugin contracts
+    ├── feedback-protocol/          # Generated TS types + FeedbackTransport & ViewerDescriptor contracts
     ├── feedback-ui/                # Chrome-free single-document canvas & 3 lazy ViewerPlugins (`esbuild`)
     └── vscode-extension/           # Thin VS Code adapter (CommentController + CustomEditors + stdio-rpc)
 ```

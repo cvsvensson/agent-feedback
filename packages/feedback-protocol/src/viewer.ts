@@ -83,9 +83,6 @@ export interface ViewerDescriptor {
   load(): Promise<ViewerFactory>;
 }
 
-/** Canonical alias for `ViewerDescriptor` (`DESIGN.md §6.1`). */
-export type ViewerPlugin = ViewerDescriptor;
-
 /**
  * Generic, priority-ordered viewer registry (`AGENTS.md §3`).
  * Routes `ArtifactTarget`s polymorphically without format-specific `if/else` chains.

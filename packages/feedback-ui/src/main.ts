@@ -14,65 +14,44 @@ async function bootDocumentViewer(): Promise<void> {
     document.getElementById("root") ??
     document.body;
 
+  let transport: HttpWsTransport | VsCodeWebviewTransport;
+  let serverInfo: DocumentServerInfo | undefined;
+  let failure = "Failed to connect to AgentFeedback server";
   if (detectVsCodeWebviewContext()) {
-    let vsCodeTransport: VsCodeWebviewTransport;
     try {
-      vsCodeTransport = new VsCodeWebviewTransport();
+      transport = new VsCodeWebviewTransport();
     } catch (err) {
       mountApp(root);
       console.error("Failed to initialize VsCodeWebviewTransport:", err);
       return;
     }
-
-    let serverInfo: DocumentServerInfo | undefined;
-    let startupError: string | null = null;
-    if (!vsCodeTransport.initialTarget) {
-      try {
-        serverInfo = await vsCodeTransport.fetchServerInfo();
-      } catch (err) {
-        startupError =
-          err instanceof TransportError
-            ? `${err.code}: ${err.message}`
-            : err instanceof Error
-              ? err.message
-              : "Failed to query server info from VS Code extension host";
-      }
-    } else {
-      serverInfo = {
-        workspace_name: vsCodeTransport.workspaceName,
-      };
+    // A webview opened on one document already knows all it needs from the server.
+    if (transport.initialTarget) {
+      serverInfo = { workspace_name: transport.workspaceName };
     }
-
-    mountApp(root, {
-      transport: vsCodeTransport,
-      serverInfo,
-      initialTarget:
-        vsCodeTransport.initialTarget ?? serverInfo?.initial_target ?? null,
-      startupError,
-    });
-    return;
+    failure = "Failed to query server info from VS Code extension host";
+  } else {
+    transport = new HttpWsTransport();
   }
 
-  const transport = new HttpWsTransport();
-
-  let serverInfo: DocumentServerInfo | undefined;
   let startupError: string | null = null;
-  try {
-    serverInfo = await transport.fetchServerInfo();
-  } catch (err) {
-    startupError =
-      err instanceof TransportError
-        ? `${err.code}: ${err.message}`
-        : err instanceof Error
-          ? err.message
-          : "Failed to connect to AgentFeedback server";
+  if (!serverInfo) {
+    try {
+      serverInfo = await transport.fetchServerInfo();
+    } catch (err) {
+      startupError =
+        err instanceof TransportError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : failure;
+    }
   }
 
   mountApp(root, {
     transport,
     serverInfo,
-    initialTarget:
-      transport.initialTarget ?? serverInfo?.initial_target ?? null,
+    initialTarget: transport.initialTarget ?? serverInfo?.initial_target ?? null,
     startupError,
   });
 }

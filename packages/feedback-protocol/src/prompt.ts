@@ -320,14 +320,3 @@ export function formatThreadPromptForAgent(
   }
   return formatMultiWorkspaceOpenPromptForAgent([{ ...options, details: [detail] }]);
 }
-
-/** The open threads of one workspace as one prompt, grouped by file. */
-export function formatAllOpenPromptForAgent(
-  details: readonly FeedbackDetail[],
-  options: PromptFormatOptions
-): string {
-  if (details.length === 0) {
-    return `No open feedback comments in workspace ${formatWorkspaceContext(options)}.`;
-  }
-  return formatMultiWorkspaceOpenPromptForAgent([{ ...options, details }]);
-}
