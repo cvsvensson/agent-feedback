@@ -331,7 +331,7 @@ async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
                     .unwrap()
                     .to_str()
                     .unwrap(),
-                "default-src 'none'; style-src 'unsafe-inline'"
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox"
             );
             assert!(body_text(raw_resp).await.contains("<svg>"));
         }

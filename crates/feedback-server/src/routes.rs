@@ -180,7 +180,7 @@ async fn get_raw(
             (CONTENT_TYPE, mime),
             (
                 CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'",
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             ),
             (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
