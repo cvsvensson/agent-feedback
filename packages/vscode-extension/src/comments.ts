@@ -6,6 +6,7 @@ import type {
   GitDiffFileSummary,
   HostEvent,
   LineSpan,
+  ListFeedbackQuery,
   ListFeedbackResponse,
   SafeRelativePath,
   StatusCounts,
@@ -412,25 +413,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   }
 
   async fetchOpenDetails(session: WorkspaceSession): Promise<FeedbackDetail[]> {
-    const openSummaries: FeedbackSummary[] = [];
-    const limit = 200;
-    let offset = 0;
-
-    while (true) {
-      const page = await session.rpc.request<ListFeedbackResponse>(
-        "feedback.list",
-        { status: ["open"], limit, offset }
-      );
-      openSummaries.push(...page.items);
-      if (
-        page.items.length === 0 ||
-        openSummaries.length >= page.total_matched ||
-        page.items.length < limit
-      ) {
-        break;
-      }
-      offset += page.items.length;
-    }
+    const { items: openSummaries } = await this.fetchAllSummaries(session, {
+      status: ["open"],
+    });
 
     if (openSummaries.length === 0) {
       return [];
@@ -526,7 +511,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     forceRefresh = false
   ): Promise<void> {
     try {
-      const { counts, items } = await this.fetchAllSummaries(session);
+      const { counts, items } = await this.fetchAllSummaries(session, {
+        include_incoming: true,
+      });
       session.counts = counts;
       this.options.onCountsUpdated();
 
@@ -1419,36 +1406,21 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   }
 
   private async fetchAllSummaries(
-    session: WorkspaceSession
+    session: WorkspaceSession,
+    query: ListFeedbackQuery
   ): Promise<{ counts: StatusCounts; items: FeedbackSummary[] }> {
     const limit = 200;
-    let offset = 0;
-    const allItems: FeedbackSummary[] = [];
-    let counts: StatusCounts = {
-      open: 0,
-      resolved: 0,
-      awaiting_review: 0,
-      total: 0,
-    };
-
+    const items: FeedbackSummary[] = [];
     while (true) {
       const page = await session.rpc.request<ListFeedbackResponse>(
         "feedback.list",
-        { limit, offset, include_incoming: true }
+        { ...query, limit, offset: items.length }
       );
-      counts = page.counts;
-      allItems.push(...page.items);
-      if (
-        page.items.length === 0 ||
-        allItems.length >= page.total_matched ||
-        page.items.length < limit
-      ) {
-        break;
+      items.push(...page.items);
+      if (page.items.length < limit || items.length >= page.total_matched) {
+        return { counts: page.counts, items };
       }
-      offset += page.items.length;
     }
-
-    return { counts, items: allItems };
   }
 
   private async findKnownDiff(
