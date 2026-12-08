@@ -1,5 +1,5 @@
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MediaType, SafeRelativePath,
@@ -9,12 +9,15 @@ use typst_syntax::{parse, LinkedNode, SyntaxKind};
 
 use crate::error::ResolverError;
 use crate::heading_path::HeadingPath;
-use crate::pipeline::SourceResolver;
+use crate::pipeline::{ArtifactScratch, SourceResolver};
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
     normalize_char_stream, normalize_text, read_bounded_to_string, resolve_jailed_path,
     score_affix_context, strip_caption_prefix, MAX_RESOLVER_FILES,
 };
+
+/// Most Typst source bytes parsed for one document, across all the files it includes.
+const MAX_TYPST_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 struct TypstFigure {
@@ -104,6 +107,15 @@ impl SourceResolver for TypstResolver {
         workspace_root: &Path,
         anchor: &ArtifactAnchor,
     ) -> Result<Vec<SourceHint>, ResolverError> {
+        self.resolve_in(workspace_root, anchor, &ArtifactScratch::default())
+    }
+
+    fn resolve_in(
+        &self,
+        workspace_root: &Path,
+        anchor: &ArtifactAnchor,
+        scratch: &ArtifactScratch,
+    ) -> Result<Vec<SourceHint>, ResolverError> {
         let ArtifactTarget::WorkspaceFile {
             path,
             media_type: MediaType::Pdf,
@@ -119,32 +131,24 @@ impl SourceResolver for TypstResolver {
             Err(_) => return Ok(Vec::new()),
         };
 
-        let files = discover_typst_files(&canonical_root, &pdf_abs)?;
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let parsed: Vec<ParsedTypstFile> = files
-            .into_iter()
-            .filter_map(|(rel, abs)| {
-                let src = read_bounded_to_string(&abs)?;
-                Some(ParsedTypstFile::parse(rel, &src))
-            })
-            .collect();
-
-        Ok(match_anchor_in_typst(&parsed, &anchor.selector))
+        let parsed = scratch.typst.get_or_init(|| {
+            discover_typst_files(&canonical_root, &pdf_abs)
+                .into_iter()
+                .map(|(rel, src)| ParsedTypstFile::parse(rel, &src))
+                .collect()
+        });
+        Ok(match_anchor_in_typst(parsed, &anchor.selector))
     }
 }
 
-fn discover_typst_files(
-    canonical_root: &Path,
-    pdf_abs: &Path,
-) -> Result<Vec<(SafeRelativePath, PathBuf)>, ResolverError> {
+/// The Typst sources of the document compiled to `pdf_abs`: its entry file and what that
+/// includes, up to [`MAX_TYPST_SOURCE_BYTES`] in all.
+fn discover_typst_files(canonical_root: &Path, pdf_abs: &Path) -> Vec<(SafeRelativePath, String)> {
     let Some(pdf_dir) = pdf_abs.parent() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let Some(stem) = pdf_abs.file_stem().and_then(|s| s.to_str()) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
 
     let mut seeds: Vec<SafeRelativePath> = Vec::new();
@@ -157,15 +161,13 @@ fn discover_typst_files(
 
     // Check `typst.toml` entrypoint in `pdf_dir` or `canonical_root`.
     for dir in [pdf_dir, canonical_root] {
-        let manifest_path = dir.join("typst.toml");
-        if manifest_path.is_file() {
-            if let Some(raw) = read_bounded_to_string(&manifest_path) {
-                if let Some(entry) = extract_typst_toml_entrypoint(&raw) {
-                    if let Some(rel) = jail_external_or_rel_path(canonical_root, dir, &entry) {
-                        if !seeds.contains(&rel) {
-                            seeds.push(rel);
-                        }
-                    }
+        let manifest = jail_external_or_rel_path(canonical_root, dir, "typst.toml")
+            .and_then(|rel| resolve_jailed_path(canonical_root, &rel).ok())
+            .and_then(|abs| read_bounded_to_string(&abs));
+        if let Some(entry) = manifest.as_deref().and_then(extract_typst_toml_entrypoint) {
+            if let Some(rel) = jail_external_or_rel_path(canonical_root, dir, &entry) {
+                if !seeds.contains(&rel) {
+                    seeds.push(rel);
                 }
             }
         }
@@ -185,6 +187,7 @@ fn discover_typst_files(
     let mut visited: HashSet<SafeRelativePath> = HashSet::new();
     let mut queue: VecDeque<SafeRelativePath> = seeds.into_iter().collect();
     let mut ordered = Vec::new();
+    let mut total_bytes = 0;
 
     while let Some(rel) = queue.pop_front() {
         if visited.len() >= MAX_RESOLVER_FILES {
@@ -202,6 +205,10 @@ fn discover_typst_files(
         let Some(src) = read_bounded_to_string(&abs) else {
             continue;
         };
+        if total_bytes + src.len() > MAX_TYPST_SOURCE_BYTES {
+            continue;
+        }
+        total_bytes += src.len();
         let parent_dir = abs.parent().unwrap_or(canonical_root);
         for inc in extract_typst_includes(&src) {
             if let Some(inc_rel) = jail_external_or_rel_path(canonical_root, parent_dir, &inc) {
@@ -210,10 +217,10 @@ fn discover_typst_files(
                 }
             }
         }
-        ordered.push((rel, abs));
+        ordered.push((rel, src));
     }
 
-    Ok(ordered)
+    ordered
 }
 
 fn extract_typst_toml_entrypoint(raw: &str) -> Option<String> {

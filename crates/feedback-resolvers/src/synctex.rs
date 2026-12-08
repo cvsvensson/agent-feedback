@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MediaType, SafeRelativePath,
@@ -13,7 +14,7 @@ use crate::coords::{
     sample_points_for_geometry, sp_to_bp, unrotate_norm_rect, PdfPointBp, PdfRectBp,
 };
 use crate::error::ResolverError;
-use crate::pipeline::SourceResolver;
+use crate::pipeline::{ArtifactScratch, SourceResolver};
 use crate::util::{
     canonicalize_workspace_root, jail_external_or_rel_path, read_bounded, resolve_jailed_path,
     MAX_RESOLVER_FILE_BYTES,
@@ -40,7 +41,7 @@ impl SyncTexNodeKind {
 
 #[derive(Debug, Clone)]
 pub struct SyncTexNode {
-    pub file_path: SafeRelativePath,
+    pub file_path: Arc<SafeRelativePath>,
     pub line: u32,
     pub kind: SyncTexNodeKind,
     pub depth: u16,
@@ -115,7 +116,7 @@ impl SyncTexIndex {
         canonical_root: &Path,
         pdf_dir: &Path,
     ) -> Self {
-        let mut inputs: HashMap<u32, SafeRelativePath> = HashMap::new();
+        let mut inputs: HashMap<u32, Arc<SafeRelativePath>> = HashMap::new();
         let mut unit: f64 = 1.0;
         let mut magnification: f64 = 1000.0;
         let mut x_offset_raw: f64 = 0.0;
@@ -148,7 +149,7 @@ impl SyncTexIndex {
                             if let Some(rel) =
                                 jail_external_or_rel_path(canonical_root, pdf_dir, path_str)
                             {
-                                inputs.insert(tag, rel);
+                                inputs.insert(tag, Arc::new(rel));
                             }
                         }
                     }
@@ -353,7 +354,7 @@ fn parse_synctex_record(
     sp_factor: f64,
     x_offset_raw: f64,
     y_offset_raw: f64,
-    inputs: &HashMap<u32, SafeRelativePath>,
+    inputs: &HashMap<u32, Arc<SafeRelativePath>>,
 ) -> Option<SyncTexNode> {
     let mut sections = rest.split(':');
     let src_part = sections.next()?;
@@ -423,6 +424,15 @@ impl SourceResolver for SyncTeXResolver {
         workspace_root: &Path,
         anchor: &ArtifactAnchor,
     ) -> Result<Vec<SourceHint>, ResolverError> {
+        self.resolve_in(workspace_root, anchor, &ArtifactScratch::default())
+    }
+
+    fn resolve_in(
+        &self,
+        workspace_root: &Path,
+        anchor: &ArtifactAnchor,
+        scratch: &ArtifactScratch,
+    ) -> Result<Vec<SourceHint>, ResolverError> {
         let ArtifactTarget::WorkspaceFile {
             path,
             media_type: MediaType::Pdf,
@@ -439,8 +449,13 @@ impl SourceResolver for SyncTeXResolver {
         };
         let pdf_dir = pdf_abs.parent().unwrap_or(&canonical_root);
 
-        match load_synctex_index(&canonical_root, &pdf_abs, pdf_dir)? {
-            Some(index) => resolve_with_index(&index, &anchor.selector),
+        let index = scratch.synctex.get_or_init(|| {
+            load_synctex_index(&canonical_root, &pdf_abs, pdf_dir)
+                .ok()
+                .flatten()
+        });
+        match index {
+            Some(index) => resolve_with_index(index, &anchor.selector),
             None => Ok(Vec::new()),
         }
     }
@@ -451,14 +466,11 @@ pub fn load_synctex_index(
     pdf_abs: &Path,
     pdf_dir: &Path,
 ) -> Result<Option<SyncTexIndex>, ResolverError> {
-    let Some(sidecar) = find_synctex_sidecar(pdf_abs) else {
+    let Some((sidecar, gzipped)) = find_synctex_sidecar(canonical_root, pdf_abs) else {
         return Ok(None);
     };
 
-    let content = if sidecar
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
-    {
+    let bytes = if gzipped {
         let file = File::open(&sidecar)?;
         let mut decoder = GzDecoder::new(file).take(MAX_RESOLVER_FILE_BYTES + 1);
         let mut bytes = Vec::new();
@@ -469,30 +481,33 @@ pub fn load_synctex_index(
                 message: "synctex.gz exceeds decompressed size limit".to_string(),
             });
         }
-        String::from_utf8_lossy(&bytes).into_owned()
+        bytes
     } else {
-        let bytes = read_bounded(&sidecar).ok_or_else(|| ResolverError::Parse {
+        read_bounded(&sidecar).ok_or_else(|| ResolverError::Parse {
             path: sidecar.display().to_string(),
             message: "synctex file is unreadable or exceeds the size limit".to_string(),
-        })?;
-        String::from_utf8_lossy(&bytes).into_owned()
+        })?
     };
+    let content = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
 
     Ok(Some(SyncTexIndex::parse(&content, canonical_root, pdf_dir)))
 }
 
-fn find_synctex_sidecar(pdf_abs: &Path) -> Option<PathBuf> {
+/// The SyncTeX file next to `pdf_abs` inside the workspace, and whether it is gzipped.
+fn find_synctex_sidecar(canonical_root: &Path, pdf_abs: &Path) -> Option<(PathBuf, bool)> {
     let dir = pdf_abs.parent()?;
     let stem = pdf_abs.file_stem()?.to_str()?;
     let file_name = pdf_abs.file_name()?.to_str()?;
 
-    let candidates = [
-        dir.join(format!("{stem}.synctex.gz")),
-        dir.join(format!("{stem}.synctex")),
-        dir.join(format!("{file_name}.synctex.gz")),
-        dir.join(format!("{file_name}.synctex")),
-    ];
-    candidates.into_iter().find(|p| p.is_file())
+    [stem, file_name]
+        .into_iter()
+        .flat_map(|base| [(format!("{base}.synctex.gz"), true), (format!("{base}.synctex"), false)])
+        .find_map(|(name, gzipped)| {
+            let rel = jail_external_or_rel_path(canonical_root, dir, &name)?;
+            let abs = resolve_jailed_path(canonical_root, &rel).ok()?;
+            abs.is_file().then_some((abs, gzipped))
+        })
 }
 
 fn resolve_with_index(
@@ -509,7 +524,7 @@ fn resolve_with_index(
                     let overlapping = index.nodes_overlapping_rect(seg.page, bp_rect);
                     if !overlapping.is_empty() {
                         for node in overlapping {
-                            hits.push((node.file_path.clone(), node.line));
+                            hits.push(((*node.file_path).clone(), node.line));
                         }
                     } else {
                         let w = bp_rect.x_max - bp_rect.x_min;
@@ -523,10 +538,10 @@ fn resolve_with_index(
                             y: yc,
                         };
                         if let Some(n) = index.hit_test_point(seg.page, start_pt) {
-                            hits.push((n.file_path.clone(), n.line));
+                            hits.push(((*n.file_path).clone(), n.line));
                         }
                         if let Some(n) = index.hit_test_point(seg.page, end_pt) {
-                            hits.push((n.file_path.clone(), n.line));
+                            hits.push(((*n.file_path).clone(), n.line));
                         }
                     }
                 }
@@ -541,7 +556,7 @@ fn resolve_with_index(
             let pts = sample_points_for_geometry(geometry, viewport)?;
             for pt in pts {
                 if let Some(node) = index.hit_test_point(*page, pt) {
-                    hits.push((node.file_path.clone(), node.line));
+                    hits.push(((*node.file_path).clone(), node.line));
                 }
             }
         }
