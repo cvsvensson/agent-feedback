@@ -9,6 +9,7 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
 use crate::build::{build_ui, npm_binary, workspace_root};
+use crate::notices;
 
 const EXTENSION_ID: &str = "agent-feedback-vscode";
 const EXTENSION_PUBLISHER: &str = "agent-feedback";
@@ -62,6 +63,12 @@ pub fn run() -> Result<()> {
     let dist_bin = dist_dir.join(bin_name);
     copy_executable(&built_bin, &dist_bin)?;
 
+    let notices = dist_dir.join("THIRD_PARTY_NOTICES");
+    let notice_count = notices::write(&root, &notices)?;
+    let license = dist_dir.join("LICENSE");
+    fs::copy(root.join("LICENSE"), &license)?;
+    println!("xtask dist: THIRD_PARTY_NOTICES covers {notice_count} components");
+
     let target_release_bin = root.join("target/release").join(bin_name);
     if let Some(parent) = target_release_bin.parent() {
         let _ = fs::create_dir_all(parent);
@@ -77,7 +84,7 @@ pub fn run() -> Result<()> {
     let ext_version = read_extension_version(&ext_dir)?;
     let vsix_path = dist_dir.join(format!("{EXTENSION_ID}.vsix"));
     let stamp = build_stamp(&root)?;
-    package_vsix(&ext_dir, &vsix_path, &ext_version, &stamp)?;
+    package_vsix(&ext_dir, &vsix_path, &ext_version, &stamp, &[&license, &notices])?;
     println!("xtask dist: build {stamp}");
 
     let vsix_bytes = fs::metadata(&vsix_path)?.len();
@@ -235,7 +242,14 @@ fn stamped_package_json(path: &Path, stamp: &str) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(&pkg)?)
 }
 
-fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str, stamp: &str) -> Result<()> {
+/// `top_level_files` are packaged next to `package.json` under their own file names.
+fn package_vsix(
+    ext_dir: &Path,
+    vsix_path: &Path,
+    ext_version: &str,
+    stamp: &str,
+    top_level_files: &[&Path],
+) -> Result<()> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
     for required_file in ["package.json", "README.md"] {
@@ -244,6 +258,10 @@ fn package_vsix(ext_dir: &Path, vsix_path: &Path, ext_version: &str, stamp: &str
             bail!("missing required extension file `{}`", abs.display());
         }
         entries.push((format!("extension/{required_file}"), abs));
+    }
+    for path in top_level_files {
+        let name = path.file_name().context("top-level file has no name")?;
+        entries.push((format!("extension/{}", name.to_string_lossy()), path.to_path_buf()));
     }
 
     for required_dir in ["dist", "media", "bin"] {
@@ -369,6 +387,7 @@ fn render_vsix_manifest(ext_version: &str) -> String {
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />
   </Assets>
 </PackageManifest>
 "#

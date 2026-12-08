@@ -5,6 +5,7 @@ mod build;
 mod codegen;
 mod demo;
 mod dist;
+mod notices;
 
 use clap::{Parser, Subcommand};
 
