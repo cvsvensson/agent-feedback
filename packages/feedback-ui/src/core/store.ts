@@ -16,7 +16,6 @@ import type {
   FeedbackTransport,
   HostReviewState,
   StepDirection,
-  TransportCapabilities,
   Unsubscribe,
 } from "@agent-feedback/protocol";
 import { TransportError } from "@agent-feedback/protocol";
@@ -25,7 +24,6 @@ export interface DocumentServerInfo {
   workspace_root?: string;
   workspace_name?: string;
   initial_target?: string | ArtifactTarget | null;
-  capabilities?: TransportCapabilities;
 }
 
 type ThreadOrder = { item: Pick<FeedbackDetail["item"], "id" | "created_at"> };
@@ -64,7 +62,6 @@ export interface DocumentViewerState {
   draftAnchor: DraftAnchorInput | null;
   viewerModeByPath: Record<string, string>;
   hasExplicitInitialTarget: boolean;
-  capabilities: TransportCapabilities;
   error: string | null;
 }
 
@@ -242,7 +239,6 @@ export class DocumentViewerStore {
       draftAnchor: null,
       viewerModeByPath: {},
       hasExplicitInitialTarget: false,
-      capabilities: { ...transport.capabilities },
       error: null,
     };
   }
@@ -423,8 +419,6 @@ export class DocumentViewerStore {
           options.serverInfo.workspace_name ?? this.state.workspaceName,
         workspaceRoot:
           options.serverInfo.workspace_root ?? this.state.workspaceRoot,
-        capabilities:
-          options.serverInfo.capabilities ?? this.state.capabilities,
       });
     }
 

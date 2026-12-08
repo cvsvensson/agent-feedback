@@ -299,9 +299,7 @@ async fn info_files_artifacts_raw_blobs_and_static_ui_work() {
     // GET /api/info
     let info: Value = body_json(send_req(&router, api_get("/api/info", &token)).await).await;
     assert_eq!(info["initial_target"], "code.rs");
-    assert_eq!(info["capabilities"]["supportsBlobUpload"], true);
-    assert_eq!(info["capabilities"]["supportsResolve"], true);
-    assert_eq!(info["capabilities"]["supportsRefresh"], true);
+    assert_eq!(info["protocol_version"], feedback_domain::PROTOCOL_VERSION);
 
     // GET /api/files
     let files: Vec<WorkspaceFileEntry> =

@@ -23,7 +23,6 @@ import type {
   FeedbackTransport,
   ListWorkspaceFilesQuery,
   RefreshFeedbackInput,
-  TransportCapabilities,
   TransportErrorCode,
   Unsubscribe,
   UploadBlobMeta,
@@ -172,13 +171,6 @@ export function discoverAuthFromLocation(opts?: {
 }
 
 export class HttpWsTransport implements FeedbackTransport {
-  capabilities: TransportCapabilities = {
-    supportsBlobUpload: true,
-    supportsResolve: true,
-    supportsRefresh: true,
-    isReadOnly: false,
-  };
-
   readonly initialTarget: string | null;
   private readonly baseUrl: string;
   private readonly wsBaseUrl: string;
@@ -254,12 +246,8 @@ export class HttpWsTransport implements FeedbackTransport {
     );
   }
 
-  async fetchServerInfo(): Promise<DocumentServerInfo> {
-    const info = await this.requestJson<DocumentServerInfo>("GET", "/api/info");
-    if (info.capabilities) {
-      this.capabilities = { ...info.capabilities };
-    }
-    return info;
+  fetchServerInfo(): Promise<DocumentServerInfo> {
+    return this.requestJson<DocumentServerInfo>("GET", "/api/info");
   }
 
   async listWorkspaceFiles(

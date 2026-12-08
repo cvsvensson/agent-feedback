@@ -827,7 +827,6 @@ export const pdfViewerFactory: ViewerFactory = {
       geometry: Geometry2D,
       clickCoords?: PopoverAnchorCoords
     ): void {
-      if (props.readonly) return;
       const pageRec = pages.get(pageNum);
       if (!pageRec) return;
 

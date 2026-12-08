@@ -32,12 +32,6 @@ test("VsCodeWebviewTransport sends webview.ready, maps VS Code CSS variables, co
     __AGENT_FEEDBACK_VSCODE_INIT__: {
       target,
       workspaceName: "PaperRepo",
-      capabilities: {
-        supportsBlobUpload: true,
-        supportsResolve: true,
-        supportsRefresh: true,
-        isReadOnly: false,
-      },
     },
   };
 

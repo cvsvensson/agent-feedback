@@ -49,12 +49,6 @@ export function stubThread(
  * would have after the call. `on` overrides any method, and `calls` records every call.
  */
 export class StubTransport implements FeedbackTransport {
-  readonly capabilities = {
-    supportsBlobUpload: true,
-    supportsResolve: true,
-    supportsRefresh: true,
-    isReadOnly: false,
-  };
   readonly calls: Array<{ method: string; args: any[] }> = [];
   readonly files: Map<string, string>;
   readonly threads: Map<ThreadId, FeedbackDetail>;

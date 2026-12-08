@@ -268,7 +268,6 @@ export function mountApp(
       content: state.content,
       threads: store.getVisibleTargetThreads(),
       selectedThreadId: state.selectedThreadId,
-      readonly: state.capabilities.isReadOnly,
       viewMode: store.getViewerMode(path),
       callbacks: viewerCallbacks,
     };

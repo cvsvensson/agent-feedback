@@ -470,7 +470,7 @@ fn cli_stdio_rpc_serves_ndjson_and_exits_cleanly_on_eof() {
     reader.read_line(&mut line1).unwrap();
     let resp1: Value = serde_json::from_str(&line1).unwrap();
     assert_eq!(resp1["id"], 1);
-    assert_eq!(resp1["result"]["capabilities"]["supportsBlobUpload"], true);
+    assert!(resp1["result"]["protocol_version"].is_u64());
 
     let req2 = serde_json::to_string(&json!({
         "jsonrpc": "2.0",

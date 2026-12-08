@@ -18,7 +18,7 @@ use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, FeedbackStatus, HostEvent,
     IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SelectorKind, Sha256Hex,
+    ResolveFeedbackRequest, SelectorKind, Sha256Hex, PROTOCOL_VERSION,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -43,16 +43,18 @@ pub struct ApiInfoResponse {
     pub workspace_root: String,
     pub workspace_name: String,
     pub initial_target: Option<String>,
-    pub capabilities: ApiCapabilities,
+    pub protocol_version: u32,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiCapabilities {
-    pub supports_blob_upload: bool,
-    pub supports_resolve: bool,
-    pub supports_refresh: bool,
-    pub is_read_only: bool,
+impl ApiInfoResponse {
+    pub fn new(service: &FeedbackService, initial_target: Option<&str>) -> Self {
+        Self {
+            workspace_root: service.workspace_root().to_string_lossy().into_owned(),
+            workspace_name: service.workspace_name(),
+            initial_target: initial_target.map(str::to_owned),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -125,17 +127,7 @@ where
 }
 
 async fn get_info(State(state): State<AppState>) -> Json<ApiInfoResponse> {
-    Json(ApiInfoResponse {
-        workspace_root: state.service.workspace_root().to_string_lossy().into_owned(),
-        workspace_name: state.service.workspace_name(),
-        initial_target: state.initial_target.clone(),
-        capabilities: ApiCapabilities {
-            supports_blob_upload: true,
-            supports_resolve: true,
-            supports_refresh: true,
-            is_read_only: false,
-        },
-    })
+    Json(ApiInfoResponse::new(&state.service, state.initial_target.as_deref()))
 }
 
 async fn list_files(

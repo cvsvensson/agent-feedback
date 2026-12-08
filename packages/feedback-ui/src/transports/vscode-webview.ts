@@ -28,7 +28,6 @@ import type {
   WebviewToHostMessage,
   ListWorkspaceFilesQuery,
   RefreshFeedbackInput,
-  TransportCapabilities,
   TransportErrorCode,
   Unsubscribe,
   UploadBlobMeta,
@@ -45,7 +44,6 @@ export interface VsCodeApiLike {
 export interface VsCodeWebviewInit {
   target?: ArtifactTarget | null;
   workspaceName?: string;
-  capabilities?: Partial<TransportCapabilities>;
 }
 
 export interface WebviewWindowLike {
@@ -229,7 +227,6 @@ export function detectVsCodeWebviewContext(
 
 export class VsCodeWebviewTransport implements FeedbackTransport {
 
-  capabilities: TransportCapabilities;
   readonly initialTarget: ArtifactTarget | null;
   readonly workspaceName: string;
 
@@ -292,12 +289,6 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     this.vscodeApi = api;
     this.initialTarget = init.target ?? null;
     this.workspaceName = init.workspaceName ?? "Workspace";
-    this.capabilities = {
-      supportsBlobUpload: init.capabilities?.supportsBlobUpload ?? true,
-      supportsResolve: init.capabilities?.supportsResolve ?? true,
-      supportsRefresh: init.capabilities?.supportsRefresh ?? true,
-      isReadOnly: init.capabilities?.isReadOnly ?? false,
-    };
 
     applyVsCodeThemeTokens(this.doc);
     if (
@@ -393,12 +384,8 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     });
   }
 
-  async fetchServerInfo(): Promise<DocumentServerInfo> {
-    const info = await this.rpc<DocumentServerInfo>("server.info", {});
-    if (info.capabilities) {
-      this.capabilities = { ...info.capabilities };
-    }
-    return info;
+  fetchServerInfo(): Promise<DocumentServerInfo> {
+    return this.rpc<DocumentServerInfo>("server.info", {});
   }
 
   async listWorkspaceFiles(

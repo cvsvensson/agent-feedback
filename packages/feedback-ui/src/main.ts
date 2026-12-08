@@ -40,7 +40,6 @@ async function bootDocumentViewer(): Promise<void> {
     } else {
       serverInfo = {
         workspace_name: vsCodeTransport.workspaceName,
-        capabilities: vsCodeTransport.capabilities,
       };
     }
 

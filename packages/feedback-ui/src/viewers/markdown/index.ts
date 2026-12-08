@@ -297,7 +297,7 @@ export const markdownViewerFactory: ViewerFactory = {
     const holdsText = () => activeDraft !== null && draftBody.trim().length > 0;
 
     function startWholeDocDraft(): void {
-      if (props.readonly || holdsText()) return;
+      if (holdsText()) return;
       const draft: DraftAnchorInput = {
         target: props.target,
         selector: { kind: "whole_artifact" },
@@ -313,7 +313,7 @@ export const markdownViewerFactory: ViewerFactory = {
       customQuote?: { exact: string; prefix: string; suffix: string },
       customEndLine?: number
     ): void {
-      if (props.readonly || holdsText()) return;
+      if (holdsText()) return;
       const info = getMarkdownContent(props);
       const sourceLines: LineSpan = {
         start_line: block.startLine,
@@ -620,7 +620,6 @@ export const markdownViewerFactory: ViewerFactory = {
               anchorLabel: "Document",
               expanded: isSelected,
               selected: isSelected,
-              readonly: props.readonly,
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
               callbacks: props.callbacks,
@@ -733,7 +732,6 @@ export const markdownViewerFactory: ViewerFactory = {
             anchorLabel: anchorLbl,
             expanded: isSelected,
             selected: isSelected,
-            readonly: props.readonly,
             initialReplyText: replyDrafts.get(detail.item.id) ?? "",
             onReplyTextChange: (t) => replyDrafts.set(detail.item.id, t),
             callbacks: props.callbacks,
@@ -768,7 +766,6 @@ export const markdownViewerFactory: ViewerFactory = {
             blockKind: block.blockKind,
           },
           onContextMenu: (e: MouseEvent) => {
-            if (props.readonly) return;
             e.preventDefault();
             e.stopPropagation();
             const selSnap = getCurrentMarkdownSelection();
@@ -832,7 +829,7 @@ export const markdownViewerFactory: ViewerFactory = {
     }
 
     const onStageContextMenu = (e: MouseEvent) => {
-      if (props.readonly || viewMode !== "preview") return;
+      if (viewMode !== "preview") return;
       if ((e.target as HTMLElement | null)?.closest("[data-block-ordinal], .af-inline-thread-card, .af-inline-composer")) {
         return;
       }

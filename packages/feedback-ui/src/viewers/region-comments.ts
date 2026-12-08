@@ -158,7 +158,6 @@ export function createRegionComments(host: RegionCommentsHost) {
       anchorLabel: host.anchorLabel?.(detail),
       expanded: true,
       selected: true,
-      readonly: props.readonly,
       floating: true,
       initialReplyText: replyDrafts.get(id) ?? "",
       onReplyTextChange: (t) => replyDrafts.set(id, t),
@@ -202,7 +201,6 @@ export function createRegionComments(host: RegionCommentsHost) {
 
   function startWholeFileDraft(): void {
     const props = host.props();
-    if (props.readonly) return;
     openDraft({ target: props.target, selector: { kind: "whole_artifact" } }, null, CORNER);
   }
 
@@ -218,7 +216,7 @@ export function createRegionComments(host: RegionCommentsHost) {
   }
 
   function arm(): void {
-    if (host.props().readonly || holdsText()) return;
+    if (holdsText()) return;
     try {
       window.getSelection()?.removeAllRanges?.();
     } catch {
@@ -291,7 +289,7 @@ export function createRegionComments(host: RegionCommentsHost) {
     },
     /** Starts drawing a region on `page` if the press asks for one (armed, or Shift held). */
     beginRegion(e: MouseEvent, page: number | null): boolean {
-      if (e.button !== 0 || host.props().readonly || !(armed || e.shiftKey) || holdsText()) return false;
+      if (e.button !== 0 || !(armed || e.shiftKey) || holdsText()) return false;
       const bounds = host.surfaceBounds(page);
       if (!bounds) return false;
       e.preventDefault();
@@ -387,7 +385,6 @@ export function createRegionComments(host: RegionCommentsHost) {
       addComment: (click: PopoverAnchorCoords) => void,
       copyText = ""
     ): void {
-      if (host.props().readonly) return;
       if ((e.target as HTMLElement | null)?.closest?.(".af-popover-card")) return;
       e.preventDefault();
       if (armed) {

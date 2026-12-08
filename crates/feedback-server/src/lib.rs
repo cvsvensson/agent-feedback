@@ -9,6 +9,6 @@ pub mod stdio_rpc;
 
 pub use auth::generate_session_token;
 pub use error::{ApiError, ApiErrorBody, ApiErrorEnvelope};
-pub use routes::{build_router, ApiCapabilities, ApiInfoResponse, AppState};
+pub use routes::{build_router, ApiInfoResponse, AppState};
 pub use server::{build_server_router, FeedbackServer, RunningServer, ServerConfig};
 pub use stdio_rpc::{run_stdio_rpc, run_stdio_rpc_on, StdioRpcConfig};

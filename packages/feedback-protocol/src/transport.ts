@@ -52,13 +52,6 @@ export class TransportError extends Error {
   }
 }
 
-export interface TransportCapabilities {
-  supportsBlobUpload: boolean;
-  supportsResolve: boolean;
-  supportsRefresh: boolean;
-  isReadOnly: boolean;
-}
-
 export type Unsubscribe = () => void;
 
 export interface ListWorkspaceFilesQuery {
@@ -87,8 +80,6 @@ export interface RefreshFeedbackInput {
  * - `VsCodeWebviewTransport` (`vscode-extension` via `--stdio-rpc`)
  */
 export interface FeedbackTransport {
-  readonly capabilities: TransportCapabilities;
-
   // Artifact discovery & reading
   listWorkspaceFiles(
     query?: ListWorkspaceFilesQuery

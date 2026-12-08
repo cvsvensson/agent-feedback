@@ -237,10 +237,7 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
     let mut rpc = JsonLineProcess::spawn(ws.path(), &["serve", "--stdio-rpc"]);
 
     let info_resp = rpc.request(json!(1), "server.info", json!({}));
-    assert_eq!(
-        info_resp["result"]["capabilities"]["supportsBlobUpload"],
-        true
-    );
+    assert!(info_resp["result"]["protocol_version"].is_u64());
 
     // Give the workspace notify watcher a brief moment to register directory watches.
     thread::sleep(Duration::from_millis(120));

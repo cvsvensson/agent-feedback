@@ -21,7 +21,7 @@ use tokio::sync::{broadcast, Mutex};
 use tracing::warn;
 
 use crate::error::ApiError;
-use crate::routes::ApiCapabilities;
+use crate::routes::ApiInfoResponse;
 
 /// Configuration for [`run_stdio_rpc`] and [`run_stdio_rpc_on`].
 #[derive(Debug, Clone)]
@@ -416,20 +416,7 @@ fn dispatch_rpc(
     params: Value,
 ) -> Result<Value, JsonRpcError> {
     match method {
-        "server.info" => {
-            let caps = ApiCapabilities {
-                supports_blob_upload: true,
-                supports_resolve: true,
-                supports_refresh: true,
-                is_read_only: false,
-            };
-            to_value(json!({
-                "workspace_root": service.workspace_root().to_string_lossy(),
-                "workspace_name": service.workspace_name(),
-                "initial_target": initial_target,
-                "capabilities": caps,
-            }))
-        }
+        "server.info" => to_value(ApiInfoResponse::new(service, initial_target)),
         "files.list" => {
             let args: FilesListParams = parse_optional_params(params)?;
             let files = service

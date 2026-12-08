@@ -194,7 +194,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
     }
 
     function openDraftForSpan(span: LineSpan): void {
-      if (props.readonly) return;
       selectedSpan = span;
       const draft = buildDraftForSpan(span);
       activeDraft = draft;
@@ -204,7 +203,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
     }
 
     function startWholeFileDraft(): void {
-      if (props.readonly) return;
       selectedSpan = null;
       const draft: DraftAnchorInput = {
         target: props.target,
@@ -246,7 +244,7 @@ export const markdownRawViewerFactory: ViewerFactory = {
             className: "af-code-gutter",
             title: `Line ${lineNum} (click or drag to comment)`,
             onMouseDown: (e: MouseEvent) => {
-              if (e.button !== 0 || props.readonly) return;
+              if (e.button !== 0) return;
               e.preventDefault();
               if (e.shiftKey && anchorLine !== null) {
                 const sel = extendLineSelection(anchorLine, lineNum, true);
@@ -291,7 +289,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
             className: "af-code-row",
             dataset: { line: String(lineNum) },
             onContextMenu: (e: MouseEvent) => {
-              if (props.readonly) return;
               e.preventDefault();
               const sel =
                 typeof window !== "undefined" ? window.getSelection() : null;
@@ -431,7 +428,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
               anchorLabel: "File",
               expanded: isSelected,
               selected: isSelected,
-              readonly: props.readonly,
               initialReplyText: replyDrafts.get(detail.item.id) ?? "",
               onReplyTextChange: (text) =>
                 replyDrafts.set(detail.item.id, text),
@@ -494,7 +490,6 @@ export const markdownRawViewerFactory: ViewerFactory = {
                 anchorLabel: anchorLbl,
                 expanded: isSelected,
                 selected: isSelected,
-                readonly: props.readonly,
                 initialReplyText: replyDrafts.get(detail.item.id) ?? "",
                 onReplyTextChange: (text) =>
                   replyDrafts.set(detail.item.id, text),

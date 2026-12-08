@@ -13,6 +13,10 @@ use crate::item::{AuthorKind, FeedbackItem, FeedbackStatus};
 use crate::primitives::{BlobRef, LineSpan, SafeRelativePath, Sha256Hex, ThreadId};
 use crate::provenance::ThreadOrigin;
 
+/// Version of the HTTP and stdio RPC protocol, reported by `server.info`. Raised when a change
+/// breaks existing clients.
+pub const PROTOCOL_VERSION: u32 = 1;
+
 /// Maximum number of characters included in `FeedbackSummary::quote_excerpt`.
 pub const SUMMARY_QUOTE_MAX_CHARS: usize = 200;
 

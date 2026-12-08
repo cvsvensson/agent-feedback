@@ -69,12 +69,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, and structured er
           JSON.stringify({
             workspace_name: "Repo",
             initial_target: "README.md",
-            capabilities: {
-              supportsBlobUpload: true,
-              supportsResolve: true,
-              supportsRefresh: true,
-              isReadOnly: false,
-            },
           }),
           { status: 200 }
         );
@@ -197,7 +191,6 @@ test("HttpWsTransport supports v3 endpoints, blobs, raw bytes, and structured er
 
   const info = await transport.fetchServerInfo();
   assert.equal(info.workspace_name, "Repo");
-  assert.equal(transport.capabilities.supportsBlobUpload, true);
 
   assert.equal(
     transport.blobUrl(blobSha),

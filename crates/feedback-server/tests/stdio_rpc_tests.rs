@@ -133,8 +133,8 @@ async fn stdio_rpc_correlates_requests_blobs_lifecycle_and_pushes_host_events() 
     let info_resp = rpc.call(json!(1), "server.info", json!({})).await;
     assert_eq!(info_resp["result"]["initial_target"], "src.rs");
     assert_eq!(
-        info_resp["result"]["capabilities"]["supportsBlobUpload"],
-        true
+        info_resp["result"]["protocol_version"],
+        feedback_domain::PROTOCOL_VERSION
     );
 
     // 2. files.list

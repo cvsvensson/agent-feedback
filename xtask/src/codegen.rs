@@ -14,7 +14,7 @@ use feedback_domain::{
     PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, ShowChangeResponse,
     SourceConfidence, SourceHint, StatusCounts, TextBaseline, TextQuote, ThreadId, ThreadOrigin,
-    ThreadRef, ViewportInfo, WorkspaceFileEntry,
+    ThreadRef, ViewportInfo, WorkspaceFileEntry, PROTOCOL_VERSION,
 };
 use schemars::JsonSchema;
 use ts_rs::{Config, TypeVisitor, TS};
@@ -86,7 +86,9 @@ fn build_expected_files(root: &Path) -> Result<BTreeMap<PathBuf, String>> {
 
     let mut index_ts = String::new();
     index_ts.push_str(TS_HEADER);
-    index_ts.push_str("\n\n");
+    index_ts.push_str(&format!(
+        "\n\nexport const PROTOCOL_VERSION = {PROTOCOL_VERSION};\n\n"
+    ));
     for (ts_name, specifier) in &barrel_exports {
         index_ts.push_str(&format!(
             "export type {{ {ts_name} }} from \"{specifier}\";\n"

@@ -250,7 +250,6 @@ export interface ThreadCardOptions {
   anchorLabel?: string;
   expanded: boolean;
   selected: boolean;
-  readonly?: boolean;
   floating?: boolean;
   initialReplyText?: string;
   onReplyTextChange?: (text: string) => void;
@@ -489,7 +488,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
     };
 
     if (note) {
-      if (!opts.readonly && callbacks.onAdoptThread && callbacks.onDismissThread) {
+      if (callbacks.onAdoptThread && callbacks.onDismissThread) {
         actionButtons.push(
           el(
             "button",
@@ -513,7 +512,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           )
         );
       }
-    } else if (!opts.readonly && !isResolved) {
+    } else if (!isResolved) {
       if (callbacks.onReplyThread) {
         actionButtons.push(
           el(
@@ -568,7 +567,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         ) as HTMLButtonElement;
         actionButtons.push(copyBtn);
       }
-    } else if (!opts.readonly && isResolved) {
+    } else {
       if (item.awaiting_review && item.baseline && callbacks.onShowChange) {
         actionButtons.push(
           el(
@@ -630,26 +629,9 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           );
         }
       }
-    } else if (opts.readonly && !isResolved && callbacks.onCopyThreadPrompt) {
-      const copyBtn = el(
-        "button",
-        {
-          type: "button",
-          className: "af-btn af-btn-secondary af-btn-xs",
-          onClick: async () => {
-            await callbacks.onCopyThreadPrompt!(item.id);
-            copyBtn.textContent = "Copied \u2713";
-            setTimeout(() => {
-              copyBtn.textContent = "Copy";
-            }, 1500);
-          },
-        },
-        "Copy"
-      ) as HTMLButtonElement;
-      actionButtons.push(copyBtn);
     }
 
-    if (!note && !opts.readonly && !item.awaiting_review && callbacks.onDeleteThread) {
+    if (!note && !item.awaiting_review && callbacks.onDeleteThread) {
       actionButtons.push(
         el(
           "button",
@@ -719,7 +701,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           )
         : null,
       cropToggleEl,
-      !opts.readonly && !note
+      !note
         ? el(
             "div",
             { className: "af-inline-reply-box" },

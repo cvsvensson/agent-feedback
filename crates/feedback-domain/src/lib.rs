@@ -33,6 +33,6 @@ pub use protocol::{
     FeedbackSummary, GitDiffFileSummary, HostEvent, IncomingDecisionRequest, ListFeedbackQuery,
     ListFeedbackResponse, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, ShowChangeResponse, StatusCounts, ThreadRef, WorkspaceFileEntry,
-    SUMMARY_QUOTE_MAX_CHARS,
+    PROTOCOL_VERSION, SUMMARY_QUOTE_MAX_CHARS,
 };
 pub use provenance::ThreadOrigin;

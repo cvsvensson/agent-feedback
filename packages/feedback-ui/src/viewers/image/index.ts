@@ -343,7 +343,6 @@ export const imageViewerFactory: ViewerFactory = {
       geometry: Geometry2D,
       clickCoords?: PopoverAnchorCoords
     ): void {
-      if (props.readonly) return;
       const clamped = clampGeometry2D(geometry);
       regions.openRegionDraft(
         { page: null, geometry: clamped, viewport: currentViewport(), nearby_text: null },

@@ -58,7 +58,6 @@ export interface ViewerProps {
   content: ArtifactContent;
   threads: readonly FeedbackDetail[];
   selectedThreadId: ThreadId | null;
-  readonly?: boolean;
   viewMode?: string;
   callbacks: ViewerCallbacks;
 }
