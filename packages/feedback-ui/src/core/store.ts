@@ -432,7 +432,12 @@ export class DocumentViewerStore {
     }
   }
 
-  async refreshTargetThreads(): Promise<void> {
+  /**
+   * Reloads the threads on the current target. With `reuseUnchanged`, a thread whose etag is
+   * unchanged keeps its cached detail; callers pass it only when no artifact changed, since a
+   * detail's live resolution can change while its etag stays the same.
+   */
+  async refreshTargetThreads(reuseUnchanged = false): Promise<void> {
     const target = this.state.target;
     if (!target) return;
     const seq = ++this.refreshSeq;
@@ -447,7 +452,9 @@ export class DocumentViewerStore {
     const nextMap = new Map<ThreadId, FeedbackDetail>();
     if (response.items.length > 0) {
       const fetched = await Promise.all(
-        response.items.map(async ({ id }) => {
+        response.items.map(async ({ id, etag }) => {
+          const cached = this.state.threadsById.get(id);
+          if (reuseUnchanged && cached?.etag === etag) return cached;
           try {
             return await this.transport.getFeedback(id);
           } catch {
@@ -957,7 +964,8 @@ export class DocumentViewerStore {
               }
             }
           }
-          await this.refreshTargetThreads();
+          // An event without a thread can stand for missed events, artifact changes among them.
+          await this.refreshTargetThreads(Boolean(event.thread_id));
           if (!this.state.hasExplicitInitialTarget) {
             await this.refreshWorkspaceCatalog();
           }

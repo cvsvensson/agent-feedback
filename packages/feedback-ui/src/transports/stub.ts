@@ -137,7 +137,9 @@ export class StubTransport implements FeedbackTransport {
   async listFeedback(...args: unknown[]): Promise<ListFeedbackResponse> {
     return this.call("listFeedback", args, () => ({
       counts: { open: 0, resolved: 0, awaiting_review: 0, total: 0 },
-      items: [...this.threads.keys()].map((id) => ({ id }) as FeedbackSummary),
+      items: [...this.threads.values()].map(
+        ({ item, etag }) => ({ id: item.id, etag }) as FeedbackSummary
+      ),
       total_matched: this.threads.size,
     }));
   }

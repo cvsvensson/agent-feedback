@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { BlobRef, CreateFeedbackRequest } from "@agent-feedback/protocol";
+import type { BlobRef, CreateFeedbackRequest, FeedbackDetail } from "@agent-feedback/protocol";
 import {
   type DocumentUiEffect,
   DocumentViewerStore,
@@ -222,6 +222,25 @@ test("an Incoming thread is counted apart, shown only while selected, and become
   assert.equal(used?.item.incoming, false);
   assert.equal(store.getSnapshot().selectedThreadId, "b");
   assert.deepEqual(store.getDocumentCounts(), { open: 2, resolved: 0, awaiting_review: 0, incoming: 0, total: 2 });
+  store.dispose();
+});
+
+test("a store update keeps unchanged threads, an artifact change reloads their live resolution", async () => {
+  const a = stubThread("a", "notes.md");
+  const stub = new StubTransport({ "notes.md": "# Notes\n" }, [a, stubThread("b", "notes.md")]);
+  const store = new DocumentViewerStore(stub);
+  await store.boot({ initialTarget: "notes.md" });
+  const fetchesOfA = () => stub.calls.filter((c) => c.method === "getFeedback" && c.args[0] === "a").length;
+
+  const before = fetchesOfA();
+  await stub.update(stubThread("b", "notes.md", { status: "resolved" }));
+  assert.equal(store.getSnapshot().threadsById.get("b")?.item.status, "resolved");
+  assert.equal(fetchesOfA(), before);
+
+  const resolution: FeedbackDetail["resolution"] = { status: { kind: "shifted" }, confidence: "high" };
+  stub.threads.set("a", { ...a, resolution });
+  await stub.emit({ event: "artifact.changed", paths: ["notes.md"] });
+  assert.deepEqual(store.getSnapshot().threadsById.get("a")?.resolution, resolution);
   store.dispose();
 });
 
