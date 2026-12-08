@@ -108,6 +108,12 @@ fn build_vscode_extension(root: &Path) -> Result<()> {
     let npm_bin = npm_binary();
     println!("xtask dist: `{npm_bin} --workspace agent-feedback-vscode run build`");
 
+    // Cleared so the source map that `test:vscode` writes there never ends up in the package.
+    let ext_dist = root.join("packages/vscode-extension/dist");
+    if ext_dist.exists() {
+        fs::remove_dir_all(&ext_dist)?;
+    }
+
     let status = Command::new(npm_bin)
         .args(["--workspace", "agent-feedback-vscode", "run", "build"])
         .current_dir(root)
@@ -351,7 +357,6 @@ fn render_content_types_xml(entries: &[(String, PathBuf)]) -> String {
   <Default Extension=".mjs" ContentType="application/javascript" />
   <Default Extension=".css" ContentType="text/css" />
   <Default Extension=".html" ContentType="text/html" />
-  <Default Extension=".map" ContentType="application/json" />
   <Default Extension=".svg" ContentType="image/svg+xml" />
   <Default Extension=".png" ContentType="image/png" />
   <Default Extension=".txt" ContentType="text/plain" />

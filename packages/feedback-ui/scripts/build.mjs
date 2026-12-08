@@ -41,14 +41,14 @@ await Promise.all([
     target: 'es2022',
     outdir,
     minify: true,
-    sourcemap: true,
+    sourcemap: false,
   }),
   esbuild.build({
     entryPoints: { main: path.resolve('src/index.css') },
     bundle: true,
     outdir,
     minify: true,
-    sourcemap: true,
+    sourcemap: false,
   }),
 ]);
 
