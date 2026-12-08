@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use feedback_domain::{
     ArtifactTarget, AuthorKind, CommentMessage, DomainError, FeedbackItem, HostEvent, MediaType,
-    SafeRelativePath, Sha256Hex, ThreadOrigin,
+    SafeRelativePath, Sha256Hex, StoreAction, ThreadOrigin,
 };
 use feedback_resolvers::util::read_bounded;
 use feedback_resolvers::{
@@ -239,7 +239,7 @@ impl PdfSyncContext {
                 item.incoming = true;
                 item.validate()?;
                 match self.store.create(item) {
-                    Ok(saved) => (saved, "created"),
+                    Ok(saved) => (saved, StoreAction::Created),
                     // A concurrent sync persisted this deterministic thread first, or the
                     // user deleted it meanwhile.
                     Err(StoreError::Domain(DomainError::Validation(_)))
@@ -266,7 +266,7 @@ impl PdfSyncContext {
                         Ok(())
                     });
                 match saved {
-                    Ok(saved) => (saved, "updated"),
+                    Ok(saved) => (saved, StoreAction::Updated),
                     Err(StoreError::EtagConflict { .. }) => return Ok(false),
                     Err(err) => return Err(err.into()),
                 }
@@ -277,7 +277,7 @@ impl PdfSyncContext {
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(id),
             etag: Some(saved.etag),
-            action: Some(action.to_string()),
+            action,
         });
         Ok(true)
     }

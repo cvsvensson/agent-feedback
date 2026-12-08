@@ -13,7 +13,7 @@ use feedback_domain::{
     ListFeedbackQuery, ListFeedbackResponse, MarkdownBlockKind, MediaType, MessageId, NormRect,
     PdfPageHighlight, ProtocolWireSchema, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, SafeRelativePath, SelectorKind, Sha256Hex, ShowChangeResponse,
-    SourceConfidence, SourceHint, StatusCounts, TextBaseline, TextQuote, ThreadId, ThreadOrigin,
+    SourceConfidence, SourceHint, StatusCounts, StoreAction, TextBaseline, TextQuote, ThreadId, ThreadOrigin,
     ThreadRef, ViewportInfo, WorkspaceFileEntry, PROTOCOL_VERSION,
 };
 use schemars::JsonSchema;
@@ -197,6 +197,7 @@ impl<'a> TsCollector<'a> {
         self.register::<WorkspaceFileEntry>()?;
         self.register::<GitDiffFileSummary>()?;
         self.register::<ArtifactContent>()?;
+        self.register::<StoreAction>()?;
         self.register::<HostEvent>()?;
         self.register::<CreateFeedbackRequest>()?;
         self.register::<ReplyFeedbackRequest>()?;

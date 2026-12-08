@@ -74,7 +74,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 ### 2.1 Process & Transport Protocols
 1. **`agent-feedback serve --stdio-rpc`** (Primary editor protocol):
    - Speaks newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (diagnostics strictly to `stderr`); exits cleanly on `stdin` EOF.
-   - Watches the store's `threads/` directory (from the moment it exists), workspace files, and `.git/` via `notify` (~60 ms debounce with self-echo suppression) and pushes `{"jsonrpc":"2.0","method":"host.event","params":<HostEvent>}\n` lines serialized behind an async writer mutex.
+   - Watches the store's `threads/` directory (from the moment it exists), workspace files, and `.git/` via `notify` (~60 ms debounce with self-echo suppression) and pushes `{"jsonrpc":"2.0","method":"host.event","params":<HostEvent>}\n` lines serialized behind an async writer mutex. A `store.updated` event carries `action` (`StoreAction`: `created | updated | replied | resolved | reopened | adopted | deleted | refreshed`) and, unless it is a `refreshed` hint to reload everything, the `thread_id`.
    - RPC methods:
      - `server.info` -> `{ workspace_root, workspace_name, initial_target, protocol_version }`; integrations check `protocol_version` (`PROTOCOL_VERSION` in `feedback-domain`, exported to TypeScript by codegen), which is raised on breaking changes
      - `files.list` (`{ prefix? }`) -> `WorkspaceFileEntry[]`

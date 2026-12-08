@@ -305,8 +305,7 @@ pub enum HostEvent {
         thread_id: Option<ThreadId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         etag: Option<Sha256Hex>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<String>,
+        action: StoreAction,
     },
     #[serde(rename = "artifact.changed")]
     ArtifactChanged { paths: Vec<SafeRelativePath> },
@@ -315,6 +314,21 @@ pub enum HostEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         head_oid: Option<String>,
     },
+}
+
+/// What happened to the store in a [`HostEvent::StoreUpdated`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreAction {
+    Created,
+    Updated,
+    Replied,
+    Resolved,
+    Reopened,
+    Adopted,
+    Deleted,
+    /// Source hints were refreshed; without a `thread_id`, anything may have changed.
+    Refreshed,
 }
 
 /// Canonical transport request payload for creating a new feedback thread.

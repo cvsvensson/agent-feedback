@@ -12,7 +12,7 @@ use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     ArtifactTarget, BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
     HostEvent, IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest,
-    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex,
+    ReplyFeedbackRequest, ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, StoreAction,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -189,7 +189,7 @@ where
                     let sync_hint = HostEvent::StoreUpdated {
                         thread_id: None,
                         etag: None,
-                        action: Some("refreshed".to_string()),
+                        action: StoreAction::Refreshed,
                     };
                     let notif = JsonRpcNotification {
                         jsonrpc: "2.0",

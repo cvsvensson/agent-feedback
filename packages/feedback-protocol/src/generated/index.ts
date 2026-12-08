@@ -43,6 +43,7 @@ export type { ShowChangeResponse } from "./ShowChangeResponse.js";
 export type { SourceConfidence } from "./SourceConfidence.js";
 export type { SourceHint } from "./SourceHint.js";
 export type { StatusCounts } from "./StatusCounts.js";
+export type { StoreAction } from "./StoreAction.js";
 export type { TextBaseline } from "./TextBaseline.js";
 export type { TextQuote } from "./TextQuote.js";
 export type { ThreadId } from "./ThreadId.js";

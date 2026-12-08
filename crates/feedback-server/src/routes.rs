@@ -18,7 +18,7 @@ use feedback_app::{AppError, FeedbackService};
 use feedback_domain::{
     BlobUploadResponse, CreateFeedbackRequest, DeleteFeedbackRequest, FeedbackStatus, HostEvent,
     IncomingDecisionRequest, ListFeedbackQuery, ReopenFeedbackRequest, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SelectorKind, Sha256Hex, PROTOCOL_VERSION,
+    ResolveFeedbackRequest, SelectorKind, Sha256Hex, StoreAction, PROTOCOL_VERSION,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -352,7 +352,7 @@ async fn handle_ws_socket(mut socket: WebSocket, mut rx: broadcast::Receiver<Hos
                         let sync_hint = HostEvent::StoreUpdated {
                             thread_id: None,
                             etag: None,
-                            action: Some("refreshed".to_string()),
+                            action: StoreAction::Refreshed,
                         };
                         if let Ok(json) = serde_json::to_string(&sync_hint) {
                             if socket.send(Message::Text(json.into())).await.is_err() {

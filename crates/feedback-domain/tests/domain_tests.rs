@@ -753,10 +753,11 @@ fn summary_projection_status_counts_and_host_event_wire_format() {
     let event = HostEvent::StoreUpdated {
         thread_id: Some(item.id),
         etag: Some(etag2),
-        action: Some("updated".to_string()),
+        action: StoreAction::Updated,
     };
     let json = serde_json::to_string(&event).unwrap();
     assert!(json.contains(r#""event":"store.updated""#));
+    assert!(json.contains(r#""action":"updated""#));
     let decoded: HostEvent = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, event);
 }

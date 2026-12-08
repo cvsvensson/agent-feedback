@@ -6,7 +6,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use feedback_domain::{
-    DomainError, HostEvent, SafeRelativePath, Sha256Hex, ThreadId, IGNORED_WORKSPACE_DIRS,
+    DomainError, HostEvent, SafeRelativePath, Sha256Hex, StoreAction, ThreadId,
+    IGNORED_WORKSPACE_DIRS,
 };
 use feedback_store::{FeedbackStore, StoreError};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -162,7 +163,7 @@ fn run_debounce_loop(
             let _ = events_tx.send(HostEvent::StoreUpdated {
                 thread_id: None,
                 etag: None,
-                action: Some("updated".to_string()),
+                action: StoreAction::Updated,
             });
         }
         let until_batch = batch_deadline.map(|d| d.saturating_duration_since(Instant::now()));
@@ -272,7 +273,7 @@ fn process_event_batch(
                 let _ = events_tx.send(HostEvent::StoreUpdated {
                     thread_id: Some(thread_id),
                     etag: Some(stored.etag),
-                    action: Some("updated".to_string()),
+                    action: StoreAction::Updated,
                 });
             }
             Err(StoreError::Domain(DomainError::NotFound { .. })) => {
@@ -283,7 +284,7 @@ fn process_event_batch(
                 let _ = events_tx.send(HostEvent::StoreUpdated {
                     thread_id: Some(thread_id),
                     etag: None,
-                    action: Some("deleted".to_string()),
+                    action: StoreAction::Deleted,
                 });
             }
             Err(err) => {

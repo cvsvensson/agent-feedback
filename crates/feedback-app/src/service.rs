@@ -13,7 +13,7 @@ use feedback_domain::{
     GitDiffFileSummary, HostEvent, IncomingDecisionRequest, LineSpan, ListFeedbackQuery,
     ListFeedbackResponse, MediaType, ReopenFeedbackRequest, ReplyFeedbackRequest,
     ResolveFeedbackRequest, SafeRelativePath, Sha256Hex, ShowChangeResponse, SourceHint,
-    StatusCounts, TextBaseline, TextQuote, ThreadId, WorkspaceFileEntry,
+    StatusCounts, StoreAction, TextBaseline, TextQuote, ThreadId, WorkspaceFileEntry,
     DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_git::{reanchor, relocate_lines, CliGitProvider};
@@ -498,7 +498,7 @@ impl FeedbackService {
         item.baseline = self.save_baseline(&item, target_bytes)?;
 
         let saved = self.store.create(item)?;
-        self.record_and_broadcast(saved.item.id, Some(saved.etag.clone()), "created");
+        self.record_and_broadcast(saved.item.id, Some(saved.etag.clone()), StoreAction::Created);
         Ok(self.build_detail(saved.item, saved.etag))
     }
 
@@ -715,7 +715,8 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ReplyFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
-        self.transition(id_or_prefix, req.expected_etag.as_ref(), "replied", |item, now| {
+        let etag = req.expected_etag.as_ref();
+        self.transition(id_or_prefix, etag, StoreAction::Replied, |item, now| {
             item.reply(req.body.clone(), req.author, now)
         })
     }
@@ -725,7 +726,8 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ResolveFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
-        self.transition(id_or_prefix, req.expected_etag.as_ref(), "resolved", |item, now| {
+        let etag = req.expected_etag.as_ref();
+        self.transition(id_or_prefix, etag, StoreAction::Resolved, |item, now| {
             item.resolve(req.reply.clone(), req.author, now)
         })
     }
@@ -735,7 +737,8 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ReopenFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
-        self.transition(id_or_prefix, req.expected_etag.as_ref(), "reopened", |item, now| {
+        let etag = req.expected_etag.as_ref();
+        self.transition(id_or_prefix, etag, StoreAction::Reopened, |item, now| {
             item.reopen(req.reply.clone(), req.author, now)
         })
     }
@@ -744,7 +747,7 @@ impl FeedbackService {
         &self,
         id_or_prefix: &str,
         expected_etag: Option<&Sha256Hex>,
-        action: &str,
+        action: StoreAction,
         apply: impl Fn(&mut FeedbackItem, DateTime<Utc>) -> Result<(), DomainError>,
     ) -> Result<FeedbackDetail, AppError> {
         let id = self.get_visible(id_or_prefix)?.item.id;
@@ -786,7 +789,7 @@ impl FeedbackService {
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(id),
             etag: None,
-            action: Some("deleted".to_string()),
+            action: StoreAction::Deleted,
         });
         Ok(())
     }
@@ -815,7 +818,7 @@ impl FeedbackService {
                 item.incoming = false;
                 Ok(())
             })?;
-            self.record_and_broadcast(id, Some(saved.etag.clone()), "adopted");
+            self.record_and_broadcast(id, Some(saved.etag.clone()), StoreAction::Adopted);
             adopted.push(self.build_detail(saved.item, saved.etag));
         }
         Ok(adopted)
@@ -890,7 +893,7 @@ impl FeedbackService {
                     Err(err) => return Err(err),
                 };
                 any_updated = true;
-                self.record_and_broadcast(id, Some(saved.etag), "refreshed");
+                self.record_and_broadcast(id, Some(saved.etag), StoreAction::Refreshed);
             }
         }
 
@@ -898,7 +901,7 @@ impl FeedbackService {
             let _ = self.events_tx.send(HostEvent::StoreUpdated {
                 thread_id: requested_thread_id,
                 etag: None,
-                action: Some("refreshed".to_string()),
+                action: StoreAction::Refreshed,
             });
         }
 
@@ -1075,14 +1078,19 @@ impl FeedbackService {
         Ok(())
     }
 
-    fn record_and_broadcast(&self, thread_id: ThreadId, etag: Option<Sha256Hex>, action: &str) {
+    fn record_and_broadcast(
+        &self,
+        thread_id: ThreadId,
+        etag: Option<Sha256Hex>,
+        action: StoreAction,
+    ) {
         if let Some(ref etag_val) = etag {
             self.recent_writes.lock().record(thread_id, etag_val.clone());
         }
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(thread_id),
             etag,
-            action: Some(action.to_string()),
+            action,
         });
     }
 

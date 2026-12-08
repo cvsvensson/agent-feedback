@@ -1219,10 +1219,7 @@
           "type": "object",
           "properties": {
             "action": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "$ref": "#/$defs/StoreAction"
             },
             "etag": {
               "anyOf": [
@@ -1250,7 +1247,8 @@
             }
           },
           "required": [
-            "event"
+            "event",
+            "action"
           ]
         },
         {
@@ -1709,6 +1707,28 @@
         "open",
         "resolved",
         "total"
+      ]
+    },
+    "StoreAction": {
+      "description": "What happened to the store in a [`HostEvent::StoreUpdated`].",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "created",
+            "updated",
+            "replied",
+            "resolved",
+            "reopened",
+            "adopted",
+            "deleted"
+          ]
+        },
+        {
+          "description": "Source hints were refreshed; without a `thread_id`, anything may have changed.",
+          "type": "string",
+          "const": "refreshed"
+        }
       ]
     },
     "TextBaseline": {

@@ -69,7 +69,12 @@ export class StubTransport implements FeedbackTransport {
   /** Sets a thread's state and announces the change, as the server does. */
   update(detail: FeedbackDetail): Promise<void> {
     this.threads.set(detail.item.id, detail);
-    return this.emit({ event: "store.updated", thread_id: detail.item.id, etag: detail.etag });
+    return this.emit({
+      event: "store.updated",
+      thread_id: detail.item.id,
+      etag: detail.etag,
+      action: "updated",
+    });
   }
 
   private call<T>(method: keyof FeedbackTransport, args: unknown[], fallback: () => T): T {

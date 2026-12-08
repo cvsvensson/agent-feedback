@@ -15,7 +15,7 @@ use feedback_domain::{
     SafeRelativePath, SourceConfidence, SourceHint, TextQuote,
 };
 use feedback_domain::{
-    IncomingDecisionRequest, ListFeedbackResponse, ThreadId, ThreadOrigin, ThreadRef,
+    IncomingDecisionRequest, ListFeedbackResponse, StoreAction, ThreadId, ThreadOrigin, ThreadRef,
 };
 use feedback_store::{DiskFeedbackStore, FeedbackStore, StoreLayout};
 use pretty_assertions::assert_eq;
@@ -668,18 +668,18 @@ async fn watcher_broadcasts_external_store_writes_deletes_and_artifact_changes()
     assert!(saw_store, "expected StoreUpdated from external store write");
     assert!(saw_artifact, "expected ArtifactChanged from file modification");
 
-    // External physical delete must broadcast StoreUpdated { action: Some("deleted") }
+    // External physical delete must broadcast StoreUpdated { action: "deleted" }
     external_store.delete(ext_id, None).unwrap();
     let mut saw_delete = false;
     let delete_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < delete_deadline && !saw_delete {
         if let Ok(Ok(HostEvent::StoreUpdated {
             thread_id: Some(id),
-            action: Some(act),
+            action: StoreAction::Deleted,
             ..
         })) = tokio::time::timeout(Duration::from_millis(400), rx.recv()).await
         {
-            if id == ext_id && act == "deleted" {
+            if id == ext_id {
                 saw_delete = true;
             }
         }
@@ -1080,9 +1080,9 @@ async fn watcher_ingests_external_pdf_annotation_on_artifact_changed() {
             match ev {
                 HostEvent::StoreUpdated {
                     thread_id: Some(id),
-                    action: Some(act),
+                    action: StoreAction::Created,
                     ..
-                } if act == "created" => {
+                } => {
                     if !created_ids.contains(&id) {
                         created_ids.push(id);
                     }

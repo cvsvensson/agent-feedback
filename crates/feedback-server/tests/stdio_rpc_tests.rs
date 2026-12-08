@@ -8,7 +8,7 @@ use feedback_app::{FeedbackService, ServiceConfig};
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactContent, ArtifactTarget,
     BlobUploadResponse, FeedbackDetail, FeedbackStatus, HostEvent, LineSpan, ListFeedbackResponse,
-    MediaType, SafeRelativePath, TextQuote, WorkspaceFileEntry,
+    MediaType, SafeRelativePath, StoreAction, TextQuote, WorkspaceFileEntry,
 };
 use feedback_server::{run_stdio_rpc_on, StdioRpcConfig};
 use pretty_assertions::assert_eq;
@@ -233,11 +233,10 @@ async fn stdio_rpc_correlates_requests_blobs_lifecycle_and_pushes_host_events() 
     match created_event {
         HostEvent::StoreUpdated {
             thread_id: Some(id),
-            action: Some(act),
+            action: StoreAction::Created,
             ..
         } => {
             assert_eq!(id, created.item.id);
-            assert_eq!(act, "created");
         }
         other => panic!("expected StoreUpdated created event, got {other:?}"),
     }
