@@ -3,6 +3,7 @@
 
 pub mod coords;
 pub mod error;
+pub mod heading_path;
 pub mod heuristic;
 pub mod markdown_resolver;
 pub mod pdf_annots;
@@ -16,10 +17,11 @@ pub use coords::{
     PdfPointBp, PdfRectBp, TEX_SP_PER_BP,
 };
 pub use error::ResolverError;
+pub use heading_path::HeadingPath;
 pub use heuristic::HeuristicTextResolver;
 pub use markdown_resolver::{
     parse_markdown_blocks, MarkdownDomResolver, MarkdownQuartoResolver,
-    ParsedMarkdownBlock,
+    ParsedMarkdownBlock, SharedStr,
 };
 pub use pdf_annots::{
     extract_pdf_annotations_from_bytes, locate_pdf_quote,

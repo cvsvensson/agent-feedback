@@ -8,24 +8,25 @@ use feedback_domain::{
 use typst_syntax::{parse, LinkedNode, SyntaxKind};
 
 use crate::error::ResolverError;
+use crate::heading_path::HeadingPath;
 use crate::pipeline::SourceResolver;
 use crate::util::{
     bytes_to_line_span, canonicalize_workspace_root, jail_external_or_rel_path, line_byte_ranges,
-    normalize_char_stream, normalize_heading_title, normalize_text, read_bounded_to_string,
-    resolve_jailed_path, score_affix_context, strip_caption_prefix, MAX_RESOLVER_FILES,
+    normalize_char_stream, normalize_text, read_bounded_to_string, resolve_jailed_path,
+    score_affix_context, strip_caption_prefix, MAX_RESOLVER_FILES,
 };
 
 #[derive(Debug, Clone)]
 struct TypstFigure {
     caption_norm: String,
     lines: LineSpan,
-    heading_path: Vec<String>,
+    heading_path: HeadingPath,
 }
 
 #[derive(Debug, Clone)]
 struct TypstHeadingPoint {
     byte_offset: usize,
-    heading_path: Vec<String>,
+    heading_path: HeadingPath,
 }
 
 #[derive(Debug, Clone)]
@@ -45,7 +46,7 @@ impl ParsedTypstFile {
         let line_ranges = line_byte_ranges(source);
 
         let mut plain_chars: Vec<(usize, char)> = Vec::with_capacity(source.len());
-        let mut heading_stack: Vec<(usize, String)> = Vec::new();
+        let mut heading_stack: Vec<(usize, HeadingPath)> = Vec::new();
         let mut headings: Vec<TypstHeadingPoint> = Vec::new();
         let mut figures: Vec<TypstFigure> = Vec::new();
 
@@ -69,14 +70,13 @@ impl ParsedTypstFile {
         }
     }
 
-    fn heading_path_at_byte(&self, orig_byte: usize) -> &[String] {
+    fn heading_path_at_byte(&self, orig_byte: usize) -> HeadingPath {
         let idx = self
             .headings
             .partition_point(|h| h.byte_offset <= orig_byte);
-        match idx.checked_sub(1) {
-            Some(i) => &self.headings[i].heading_path,
-            None => &[],
-        }
+        idx.checked_sub(1)
+            .map(|i| self.headings[i].heading_path.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -253,7 +253,7 @@ fn walk_typst_node(
     node: &LinkedNode<'_>,
     line_ranges: &[(usize, usize)],
     plain_chars: &mut Vec<(usize, char)>,
-    heading_stack: &mut Vec<(usize, String)>,
+    heading_stack: &mut Vec<(usize, HeadingPath)>,
     headings: &mut Vec<TypstHeadingPoint>,
     figures: &mut Vec<TypstFigure>,
 ) {
@@ -287,12 +287,13 @@ fn walk_typst_node(
             {
                 heading_stack.pop();
             }
+            let parent = current_heading_path(heading_stack);
             if !title.is_empty() {
-                heading_stack.push((level, title));
+                heading_stack.push((level, parent.child(title)));
             }
             headings.push(TypstHeadingPoint {
                 byte_offset: node.offset(),
-                heading_path: heading_stack.iter().map(|(_, t)| t.clone()).collect(),
+                heading_path: current_heading_path(heading_stack),
             });
             plain_chars.extend(title_chars);
             plain_chars.push((node.offset() + node.len(), ' '));
@@ -301,8 +302,7 @@ fn walk_typst_node(
 
         SyntaxKind::FuncCall => {
             if is_figure_func_call(node) {
-                let heading_path: Vec<String> =
-                    heading_stack.iter().map(|(_, t)| t.clone()).collect();
+                let heading_path = current_heading_path(heading_stack);
                 let fig_lines =
                     bytes_to_line_span(line_ranges, node.offset(), node.offset() + node.len());
                 if let Some(caption_chars) = extract_figure_caption_chars(node) {
@@ -448,6 +448,10 @@ fn walk_typst_node(
     }
 }
 
+fn current_heading_path(heading_stack: &[(usize, HeadingPath)]) -> HeadingPath {
+    heading_stack.last().map(|(_, p)| p.clone()).unwrap_or_default()
+}
+
 fn collect_plain_chars(node: &LinkedNode<'_>, out: &mut Vec<(usize, char)>) {
     match node.kind() {
         SyntaxKind::LineComment
@@ -569,10 +573,9 @@ fn match_anchor_in_typst(files: &[ParsedTypstFile], selector: &AnchorSelector) -
                         &norm_prefix,
                         &norm_suffix,
                     );
-                    let heading_bonus = heading_match_bonus(
-                        file.heading_path_at_byte(orig_start),
-                        outline_path,
-                    );
+                    let heading_bonus = file
+                        .heading_path_at_byte(orig_start)
+                        .outline_match_bonus(outline_path);
                     let score = 0.75 * ctx_score + 0.25 * heading_bonus;
 
                     scored.push((
@@ -626,7 +629,7 @@ fn match_anchor_in_typst(files: &[ParsedTypstFile], selector: &AnchorSelector) -
                         } else {
                             0.4
                         };
-                        let heading_bonus = heading_match_bonus(&fig.heading_path, outline_path);
+                        let heading_bonus = fig.heading_path.outline_match_bonus(outline_path);
                         fig_hits.push((
                             exact_bonus + 0.3 * heading_bonus,
                             SourceHint {
@@ -669,28 +672,5 @@ fn match_anchor_in_typst(files: &[ParsedTypstFile], selector: &AnchorSelector) -
         }
 
         _ => Vec::new(),
-    }
-}
-
-fn heading_match_bonus(candidate: &[String], outline_path: &[String]) -> f64 {
-    if outline_path.is_empty() {
-        return 0.5;
-    }
-    let Some(target_last) = outline_path.last() else {
-        return 0.5;
-    };
-    let target_norm = normalize_heading_title(target_last);
-    if candidate
-        .last()
-        .is_some_and(|c| normalize_heading_title(c) == target_norm)
-    {
-        1.0
-    } else if candidate
-        .iter()
-        .any(|c| normalize_heading_title(c) == target_norm)
-    {
-        0.75
-    } else {
-        0.0
     }
 }
