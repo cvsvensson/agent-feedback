@@ -65,6 +65,7 @@ impl FeedbackItem {
                 author,
                 body,
                 created_at: now,
+                imported: false,
                 extra: Default::default(),
             }],
             baseline: None,
@@ -97,6 +98,7 @@ impl FeedbackItem {
             author,
             body,
             created_at: now,
+            imported: false,
             extra: Default::default(),
         });
         if self.status == FeedbackStatus::Resolved {
@@ -130,6 +132,7 @@ impl FeedbackItem {
                 author,
                 body: text,
                 created_at: now,
+                imported: false,
                 extra: Default::default(),
             });
         }
@@ -156,6 +159,7 @@ impl FeedbackItem {
                 author,
                 body: text,
                 created_at: now,
+                imported: false,
                 extra: Default::default(),
             });
         }

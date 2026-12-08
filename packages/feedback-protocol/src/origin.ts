@@ -1,4 +1,4 @@
-import type { AuthorKind, FeedbackDetail } from "./generated/index.js";
+import type { CommentMessage, FeedbackDetail } from "./generated/index.js";
 
 function annotationAuthor(detail: FeedbackDetail): string | null {
   const origin = detail.item.origin;
@@ -32,11 +32,11 @@ export function originTag(detail: FeedbackDetail): string | null {
 }
 
 /**
- * Name shown for a comment's author. Until a thread is kept, user comments are not
- * attributed to the user: they carry the annotation's author, or "PDF annotation".
+ * Name shown for a comment's author. Imported annotation text, and any user comment on an
+ * Incoming thread, carries the annotation's author or "PDF annotation", never the user.
  */
-export function commentAuthorName(detail: FeedbackDetail, author: AuthorKind): string {
-  if (author === "agent") return "Agent";
-  if (!detail.item.incoming) return "You";
+export function commentAuthorName(detail: FeedbackDetail, comment: CommentMessage): string {
+  if (comment.author === "agent") return "Agent";
+  if (!comment.imported && !detail.item.incoming) return "You";
   return annotationAuthor(detail) ?? "PDF annotation";
 }

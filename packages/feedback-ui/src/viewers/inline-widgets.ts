@@ -706,7 +706,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         "div",
         { className: "af-msg-list" },
         ...item.comments.map((m) =>
-          renderCommentEntry(m, commentAuthorName(detail, m.author))
+          renderCommentEntry(m, commentAuthorName(detail, m))
         )
       ),
       sourceHints.length > 0

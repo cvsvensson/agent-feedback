@@ -1,6 +1,7 @@
 import type {
   AnchorDriftStatus,
   AnchorSelector,
+  CommentMessage,
   DiffBasis,
   FeedbackDetail,
   Geometry2D,
@@ -225,7 +226,7 @@ function formatEntryLines(detail: FeedbackDetail): string[] {
     `[${detail.item.id.slice(0, 8)}] ${summary.location}`,
     formatSources(detail),
     detail.item.origin?.kind === "pdf_annotation"
-      ? "from a PDF annotation, confirmed by the user"
+      ? "from a PDF annotation the user wants addressed"
       : null,
   ]
     .filter((part) => part !== null)
@@ -247,9 +248,18 @@ function formatEntryLines(detail: FeedbackDetail): string[] {
     lines.push(...fencedBlock(summary.quote));
   }
   for (const comment of detail.item.comments) {
-    lines.push(...labelledText(comment.author === "agent" ? "Agent" : "User", comment.body));
+    lines.push(...labelledText(commentLabel(detail, comment), comment.body));
   }
   return lines;
+}
+
+function commentLabel(detail: FeedbackDetail, comment: CommentMessage): string {
+  if (comment.imported) {
+    const origin = detail.item.origin;
+    const author = origin?.kind === "pdf_annotation" ? origin.author?.trim() : undefined;
+    return author ? `PDF annotation (by ${formatInlineCode(author)})` : "PDF annotation";
+  }
+  return comment.author === "agent" ? "Agent" : "User";
 }
 
 function formatWorkspaceContext(options: PromptFormatOptions): string {

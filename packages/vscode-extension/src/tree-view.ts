@@ -96,7 +96,7 @@ function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   md.appendMarkdown("\n\n");
   for (const msg of detail.item.comments) {
     md.appendMarkdown("- **");
-    md.appendText(commentAuthorName(detail, msg.author));
+    md.appendText(commentAuthorName(detail, msg));
     md.appendMarkdown(":** ");
     md.appendText(msg.body);
     md.appendMarkdown("\n");

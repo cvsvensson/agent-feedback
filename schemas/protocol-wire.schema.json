@@ -729,6 +729,10 @@
         },
         "id": {
           "$ref": "#/$defs/MessageId"
+        },
+        "imported": {
+          "description": "Text of a PDF annotation, whose author the thread's `origin` names, rather than words\nwritten here; only the annotation import sets it (`DESIGN.md §3.5`).",
+          "type": "boolean"
         }
       },
       "required": [

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use feedback_app::DoctorReport;
 use feedback_domain::{
-    AnchorDriftStatus, AnchorSelector, FeedbackDetail, ListFeedbackResponse,
+    AnchorDriftStatus, AnchorSelector, CommentMessage, FeedbackDetail, ListFeedbackResponse,
     SelectorKind, ThreadOrigin,
 };
 use serde::Serialize;
@@ -196,7 +196,7 @@ pub fn print_detail(
             "  {}. [{}] {}: {}",
             idx + 1,
             msg.created_at.to_rfc3339(),
-            msg.author,
+            message_author_label(msg, &item.origin),
             comment_body(&msg.body)
         );
     }
@@ -399,6 +399,19 @@ fn origin_label(origin: &ThreadOrigin) -> String {
     }
 }
 
+fn message_author_label(msg: &CommentMessage, origin: &ThreadOrigin) -> String {
+    match (msg.imported, origin) {
+        (
+            true,
+            ThreadOrigin::PdfAnnotation {
+                author: Some(author),
+            },
+        ) => format!("PDF annotation (by {})", escape_controls(author)),
+        (true, _) => "PDF annotation".to_string(),
+        (false, _) => msg.author.to_string(),
+    }
+}
+
 fn single_line_excerpt(raw: &str) -> String {
     let collapsed = escape_controls(&raw.split_whitespace().collect::<Vec<_>>().join(" "));
     let mut chars = collapsed.chars();
@@ -446,6 +459,23 @@ mod tests {
             author: Some(forged.to_string()),
         });
         assert_eq!(author.lines().count(), 1);
+
+        let imported = serde_json::from_value::<CommentMessage>(serde_json::json!({
+            "id": "00000000-0000-4000-8000-000000000001",
+            "author": "user",
+            "body": "x",
+            "created_at": "2026-01-01T00:00:00Z",
+            "imported": true,
+        }))
+        .unwrap();
+        let label = message_author_label(
+            &imported,
+            &ThreadOrigin::PdfAnnotation {
+                author: Some(forged.to_string()),
+            },
+        );
+        assert!(label.starts_with("PDF annotation (by x"));
+        assert_eq!(label.lines().count(), 1);
 
         let body = comment_body(forged);
         let mut lines = body.lines();

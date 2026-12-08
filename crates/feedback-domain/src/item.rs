@@ -86,6 +86,10 @@ pub struct CommentMessage {
     pub author: AuthorKind,
     pub body: String,
     pub created_at: DateTime<Utc>,
+    /// Text of a PDF annotation, whose author the thread's `origin` names, rather than words
+    /// written here; only the annotation import sets it (`DESIGN.md §3.5`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
     /// Fields this version does not know, kept so that rewriting the comment preserves them.
     #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     #[schemars(skip)]

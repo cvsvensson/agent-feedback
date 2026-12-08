@@ -234,8 +234,7 @@ impl PdfSyncContext {
                     source_hints,
                     now,
                 )?;
-                item.comments
-                    .extend(imported_comments(&ann, now).into_iter().skip(1));
+                item.comments = imported_comments(&ann, now);
                 item.origin = origin;
                 item.incoming = true;
                 item.validate()?;
@@ -315,6 +314,7 @@ fn imported_comments(
             author: AuthorKind::User,
             body: body.clone(),
             created_at,
+            imported: true,
             extra: Default::default(),
         })
         .collect()

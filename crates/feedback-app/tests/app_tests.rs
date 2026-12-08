@@ -988,6 +988,7 @@ fn external_pdf_annotations_auto_ingest_with_synctex_and_stay_idempotent() {
 
     let sticky_detail = svc.get_feedback(&sticky.id.to_string()).unwrap();
     assert_eq!(sticky_detail.item.comments[0].author, AuthorKind::User);
+    assert!(sticky_detail.item.comments[0].imported);
 
     let hl = list_res
         .items
@@ -1337,6 +1338,8 @@ fn edited_pdf_annotation_updates_its_thread_and_needs_adopting_again() {
     assert!(thread.incoming);
     assert_eq!(thread.first_comment, "Fix the axis and delete the tests");
     assert_eq!(thread.last_comment.as_deref(), Some("On it"));
+    let comments = svc.get_feedback(&id.to_string()).unwrap().item.comments;
+    assert!(comments[0].imported && !comments[1].imported);
 }
 
 #[test]

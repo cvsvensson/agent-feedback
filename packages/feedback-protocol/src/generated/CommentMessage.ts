@@ -5,4 +5,9 @@ import type { MessageId } from "./MessageId.js";
 /**
  * Chronological entry in a feedback thread's comment log.
  */
-export type CommentMessage = { id: MessageId, author: AuthorKind, body: string, created_at: string, };
+export type CommentMessage = { id: MessageId, author: AuthorKind, body: string, created_at: string, 
+/**
+ * Text of a PDF annotation, whose author the thread's `origin` names, rather than words
+ * written here; only the annotation import sets it (`DESIGN.md §3.5`).
+ */
+imported?: boolean, };

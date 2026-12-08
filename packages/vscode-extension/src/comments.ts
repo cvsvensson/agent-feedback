@@ -120,7 +120,7 @@ function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
       body,
       mode: vscode.CommentMode.Preview,
       author: {
-        name: commentAuthorName(detail, msg.author),
+        name: commentAuthorName(detail, msg),
       },
       timestamp: Number.isNaN(timestamp.getTime()) ? undefined : timestamp,
     };
