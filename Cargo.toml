@@ -25,7 +25,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
 ts-rs = { version = "12.0", features = ["chrono-impl", "uuid-impl", "serde-compat"] }
-toml = "1.2"
+toml = "0.8"
 
 # Primitives & Crypto
 uuid = { version = "1", features = ["v4", "serde"] }
