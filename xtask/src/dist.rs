@@ -48,7 +48,11 @@ pub fn run() -> Result<()> {
         );
     }
 
+    // Cleared so a binary left from another build never ends up in the package.
     let ext_bin_dir = ext_dir.join("bin");
+    if ext_bin_dir.exists() {
+        fs::remove_dir_all(&ext_bin_dir)?;
+    }
     fs::create_dir_all(&ext_bin_dir)?;
     let ext_bin = ext_bin_dir.join(bin_name);
     copy_executable(&built_bin, &ext_bin)?;
