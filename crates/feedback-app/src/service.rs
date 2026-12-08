@@ -794,10 +794,26 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: DeleteFeedbackRequest,
     ) -> Result<(), AppError> {
-        let id = self.get_visible(id_or_prefix)?.item.id;
-        self.store
-            .delete(id, req.expected_etag.as_ref())
-            .map_err(|err| self.write_error(id, err))?;
+        let visible = self.get_visible(id_or_prefix)?;
+        let id = visible.item.id;
+        // An agent deletes only a thread it can see: checking the etag under the lock catches a
+        // scan that turned the thread Incoming after `get_visible`.
+        let mut etag = req
+            .expected_etag
+            .clone()
+            .or(self.hide_incoming.then_some(visible.etag));
+        loop {
+            match self.store.delete(id, etag.as_ref()) {
+                Err(feedback_store::StoreError::EtagConflict {
+                    actual_etag,
+                    current_item,
+                    ..
+                }) if req.expected_etag.is_none() && !current_item.incoming => {
+                    etag = Some(actual_etag);
+                }
+                result => break result.map_err(|err| self.write_error(id, err))?,
+            }
+        }
 
         self.recent_writes.lock().record_delete(id);
         let _ = self.events_tx.send(HostEvent::StoreUpdated {

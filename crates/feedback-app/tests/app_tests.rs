@@ -1565,6 +1565,46 @@ fn for_agents_a_write_to_a_thread_that_just_turned_incoming_finds_no_thread() {
     ));
 }
 
+#[test]
+fn for_agents_a_delete_without_etag_spares_a_thread_that_just_turned_incoming() {
+    let ws = TempDir::new().unwrap();
+    fs::write(ws.path().join("notes.md"), "# Notes\n").unwrap();
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    let shown = svc
+        .create_feedback(notes_thread("notes.md", "Tighten the intro"))
+        .unwrap();
+    let id = shown.item.id;
+    let agent = FeedbackService::open(test_config(ws.path()))
+        .unwrap()
+        .for_agents();
+    let layout = svc.store().layout();
+    fs::create_dir_all(layout.locks_dir()).unwrap();
+    let lock = fs::File::create(layout.thread_lock_path(id)).unwrap();
+    lock.lock().unwrap();
+
+    let deleted = std::thread::scope(|scope| {
+        let deleted =
+            scope.spawn(|| agent.delete_feedback(&id.to_string(), DeleteFeedbackRequest::default()));
+        // The agent has found the thread and waits for its lock while a scan changes it.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut incoming = shown.item.clone();
+        incoming.origin = ThreadOrigin::PdfAnnotation { author: None };
+        incoming.incoming = true;
+        fs::write(
+            layout.thread_path(id),
+            feedback_store::serialize_thread_pretty(&incoming).unwrap(),
+        )
+        .unwrap();
+        lock.unlock().unwrap();
+        deleted.join().unwrap()
+    });
+    assert!(matches!(
+        deleted,
+        Err(AppError::Domain(feedback_domain::DomainError::NotFound { .. }))
+    ));
+    assert!(svc.store().get(id).unwrap().item.incoming);
+}
+
 fn text_comment(svc: &FeedbackService, path: &str, lines: LineSpan) -> feedback_domain::FeedbackDetail {
     svc.create_feedback(CreateFeedbackRequest {
         anchor: ArtifactAnchor {
