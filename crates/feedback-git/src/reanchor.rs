@@ -8,14 +8,12 @@ use feedback_domain::{
     SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_resolvers::util::{
-    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, read_bounded,
-    read_bounded_to_string, tail_chars,
+    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, normalize_text,
+    read_bounded, read_bounded_to_string, tail_chars,
 };
 use feedback_resolvers::{
     locate_pdf_quote, parse_markdown_blocks, visit_pdf_page_texts, ParsedMarkdownBlock,
 };
-use regex::Regex;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::git::{parse_unified_diff, resolve_jailed_path, CliGitProvider, DiffHunk, DiffLineKind};
 
@@ -132,27 +130,6 @@ pub fn reanchor(
             }
         }
     }
-}
-
-/// Normalizes extracted PDF text or quotes symmetrically:
-/// NFKC ligature expansion (`ﬁ -> fi`), line-break de-hyphenation, and whitespace collapse.
-pub fn normalize_pdf_text(input: &str) -> String {
-    let nfkc: String = input
-        .nfkc()
-        .filter(|&c| c != '\u{00AD}' && c != '\u{200B}')
-        .collect();
-    let unified = if nfkc.contains('\r') {
-        nfkc.replace("\r\n", "\n").replace('\r', "\n")
-    } else {
-        nfkc
-    };
-    let dehyphenated = dehyphenate_line_breaks(&unified);
-    collapse_whitespace(&dehyphenated)
-}
-
-fn dehyphenate_line_breaks(text: &str) -> String {
-    let re = Regex::new(r"([[:alpha:]])-\s*\n\s*([[:alpha:]])").expect("valid dehyphenation regex");
-    re.replace_all(text, "$1$2").into_owned()
 }
 
 fn collapse_whitespace(text: &str) -> String {
@@ -1340,20 +1317,20 @@ fn reanchor_pdf_text(
     quote: &TextQuote,
     outline_path: &[String],
 ) -> AnchorResolution {
-    let norm_exact = normalize_pdf_text(&quote.exact);
+    let norm_exact = normalize_text(&quote.exact);
     if norm_exact.is_empty() {
         return detached("PdfText selector has empty normalized quote");
     }
 
     let orig_page = segments.first().map_or(1, |s| s.page);
-    let norm_prefix = normalize_pdf_text(&quote.prefix);
-    let norm_suffix = normalize_pdf_text(&quote.suffix);
+    let norm_prefix = normalize_text(&quote.prefix);
+    let norm_suffix = normalize_text(&quote.suffix);
 
     let mut has_pages = false;
     let mut matches: Vec<(f64, u32)> = Vec::new();
     let visited = visit_pdf_page_texts(bytes, |page_num, raw_text| {
         has_pages = true;
-        let page_text = normalize_pdf_text(raw_text);
+        let page_text = normalize_text(raw_text);
         let mut search_from = 0;
         while let Some(rel) = page_text[search_from..].find(&norm_exact) {
             let start = search_from + rel;
@@ -1510,12 +1487,12 @@ fn reanchor_spatial_workspace(
     outline_path: &[String],
 ) -> AnchorResolution {
     if let (Some(orig_page), Some(nearby)) = (page, nearby_text) {
-        let norm_nearby = normalize_pdf_text(nearby);
+        let norm_nearby = normalize_text(nearby);
         if !norm_nearby.is_empty() {
             let mut nearest: Option<u32> = None;
             let visited = visit_pdf_page_texts(bytes, |p, raw_text| {
                 let closer = nearest.is_none_or(|n| p.abs_diff(orig_page) < n.abs_diff(orig_page));
-                if closer && normalize_pdf_text(raw_text).contains(&norm_nearby) {
+                if closer && normalize_text(raw_text).contains(&norm_nearby) {
                     nearest = Some(p);
                 }
             });

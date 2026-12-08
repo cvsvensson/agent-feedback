@@ -1104,3 +1104,12 @@ fn resolver_reads_are_bounded() {
     assert!(read_bounded(&large).is_none());
     assert!(read_bounded(dir.path()).is_none());
 }
+#[test]
+fn normalize_text_expands_ligatures_joins_hyphenated_line_breaks_and_collapses_whitespace() {
+    use feedback_resolvers::util::normalize_text;
+    assert_eq!(
+        normalize_text("ﬁrst   normali-\nzation\tcheck"),
+        "first normalization check"
+    );
+    assert_eq!(normalize_text("Grö-\nße"), "Größe");
+}

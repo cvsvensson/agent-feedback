@@ -7,9 +7,7 @@ license.workspace = true
 [dependencies]
 feedback-domain.workspace = true
 feedback-resolvers.workspace = true
-regex.workspace = true
 thiserror.workspace = true
-unicode-normalization.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true

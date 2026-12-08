@@ -7,5 +7,5 @@ pub mod reanchor;
 pub use error::GitError;
 pub use git::CliGitProvider;
 pub use reanchor::{
-    normalize_pdf_text, reanchor, relocate_lines, CachedArtifactBytes,
+    reanchor, relocate_lines, CachedArtifactBytes,
 };

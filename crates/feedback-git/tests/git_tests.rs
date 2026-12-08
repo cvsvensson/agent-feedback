@@ -10,7 +10,8 @@ use feedback_domain::{
     LineSpan, MarkdownBlockKind, MediaType, NormRect, PdfPageHighlight, SafeRelativePath,
     Sha256Hex, TextQuote, ViewportInfo, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
-use feedback_git::{normalize_pdf_text, reanchor, CliGitProvider};
+use feedback_git::{reanchor, CliGitProvider};
+use feedback_resolvers::util::normalize_text;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -531,7 +532,7 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
 #[test]
 fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
     assert_eq!(
-        normalize_pdf_text("ﬁrst   normali-\nzation\tcheck"),
+        normalize_text("ﬁrst   normali-\nzation\tcheck"),
         "first normalization check"
     );
 
@@ -641,7 +642,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
     let parsed_doc = lopdf::Document::load_mem(&two_page_bytes).unwrap();
     let p2_text = parsed_doc.extract_text(&[2]).unwrap();
     assert!(
-        normalize_pdf_text(&p2_text).contains("Target final paragraph with ligature"),
+        normalize_text(&p2_text).contains("Target final paragraph with ligature"),
         "unexpected extracted page 2 text: {p2_text:?}"
     );
     fs::write(dir.path().join("shifted.pdf"), &two_page_bytes).unwrap();

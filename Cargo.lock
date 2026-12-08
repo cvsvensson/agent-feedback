@@ -802,10 +802,8 @@ dependencies = [
  "feedback-resolvers",
  "lopdf",
  "pretty_assertions",
- "regex",
  "tempfile",
  "thiserror",
- "unicode-normalization",
 ]
 
 [[package]]
