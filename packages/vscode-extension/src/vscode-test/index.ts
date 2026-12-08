@@ -108,6 +108,24 @@ function sectionOf(api: ExtensionTestSurface, id: string): ThreadSection | undef
   return undefined;
 }
 
+/** Runs `action`, confirming every modal warning with "Delete"; returns the warnings shown. */
+async function answeringModals(action: () => Thenable<unknown>): Promise<string[]> {
+  const prompts: string[] = [];
+  const window = vscode.window as { showWarningMessage: (...args: unknown[]) => unknown };
+  const original = window.showWarningMessage;
+  window.showWarningMessage = async (message: unknown, ...rest: unknown[]) => {
+    prompts.push(String(message));
+    const options = rest[0] as vscode.MessageOptions | undefined;
+    return options?.modal ? "Delete" : undefined;
+  };
+  try {
+    await action();
+  } finally {
+    window.showWarningMessage = original;
+  }
+  return prompts;
+}
+
 function tooltipText(item: vscode.TreeItem): string {
   const t = item.tooltip;
   // MarkdownString.appendText encodes spaces as &nbsp;.
@@ -397,9 +415,9 @@ const checks: Check[] = [
     },
   },
   {
-    name: "Reopen and Accept to-review comments; reopen a resolved one with a note",
+    name: "Reopen and Accept All to-review comments; reopen a resolved one with a note",
     checklist:
-      "Review: Reopen on sample.py:25 moves it to Open; Accept on the image one moves it to Resolved",
+      "Review: Reopen on sample.py:25 moves it to Open; Accept All on the To review header moves the image one to Resolved",
     async run(api) {
       const py = threadId(threadIn(api, "review", "sample.py:25"));
       const png = threadId(threadIn(api, "review", "sample.png"));
@@ -409,8 +427,8 @@ const checks: Check[] = [
       );
       await waitFor("sample.py:25 in Open", () => sectionOf(api, py) === "open");
       await vscode.commands.executeCommand(
-        "agentFeedback.acceptThread",
-        threadIn(api, "review", "sample.png").node
+        "agentFeedback.acceptAllReview",
+        sections(api).get("review")!.group.node
       );
       await waitFor("the image comment in Resolved", () => sectionOf(api, png) === "resolved");
       assert.equal(counts(api).review, 0);
@@ -447,7 +465,7 @@ const checks: Check[] = [
   {
     name: "Keep and Delete incoming annotations",
     checklist:
-      "Incoming: Keep as My Comments moves one to Open, labelled from PDF; Delete removes the other and it stays gone after Refresh",
+      "Incoming: Keep as My Comments moves one to Open, labelled from PDF; Delete on the Incoming header asks once and removes the other, which stays gone after Refresh",
     async run(api) {
       const [keep, drop] = sections(api).get("incoming")!.threads;
       assert.ok(keep && drop);
@@ -458,7 +476,13 @@ const checks: Check[] = [
       const kept = sections(api).get("open")!.threads.find((t) => threadId(t) === keepId)!;
       assert.ok(tooltipText(kept.item).includes("from PDF"), tooltipText(kept.item));
 
-      await vscode.commands.executeCommand("agentFeedback.dismissIncoming", drop.node);
+      const prompts = await answeringModals(() =>
+        vscode.commands.executeCommand(
+          "agentFeedback.dismissIncoming",
+          sections(api).get("incoming")!.group.node
+        )
+      );
+      assert.deepEqual(prompts, ["Delete 1 incoming comment?"]);
       await waitFor("the deleted annotation to disappear", () => sectionOf(api, dropId) === undefined);
       await vscode.commands.executeCommand("agentFeedback.refresh");
       assert.equal(sectionOf(api, dropId), undefined);
@@ -473,19 +497,9 @@ const checks: Check[] = [
       const resolved = idsIn(api, "resolved");
       assert.ok(resolved.length > 0);
       const others = [...idsIn(api, "open"), ...idsIn(api, "review"), ...idsIn(api, "incoming")];
-      const prompts: string[] = [];
-      const window = vscode.window as { showWarningMessage: (...args: unknown[]) => unknown };
-      const original = window.showWarningMessage;
-      window.showWarningMessage = async (message: unknown, ...rest: unknown[]) => {
-        prompts.push(String(message));
-        const options = rest[0] as vscode.MessageOptions | undefined;
-        return options?.modal ? "Delete" : undefined;
-      };
-      try {
-        await vscode.commands.executeCommand("agentFeedback.clearResolved");
-      } finally {
-        window.showWarningMessage = original;
-      }
+      const prompts = await answeringModals(() =>
+        vscode.commands.executeCommand("agentFeedback.clearResolved")
+      );
       assert.deepEqual(prompts, [`Delete ${resolved.length} resolved comments?`]);
       await waitFor("an empty Resolved section", () => counts(api).resolved === 0);
       for (const id of others) {

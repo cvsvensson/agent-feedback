@@ -69,6 +69,13 @@ const SECTION_TREE_STYLE: Record<
   resolved: { status: "Resolved", icon: "check" },
 };
 
+const GROUP_CONTEXT_VALUE: Record<ThreadSection, string> = {
+  incoming: "groupIncoming",
+  open: "groupOpen",
+  review: "groupReview",
+  resolved: "groupResolved",
+};
+
 function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   const fullLoc = formatThreadLocationLabel(detail, { fullPath: true });
   const shortId = detail.item.id.slice(0, 8);
@@ -140,12 +147,7 @@ export class FeedbackTreeDataProvider
           : vscode.TreeItemCollapsibleState.Collapsed
       );
       item.id = `group:${element.section}`;
-      item.contextValue =
-        element.section === "open"
-          ? "groupOpen"
-          : element.section === "resolved" && element.count > 0
-            ? "groupResolved"
-            : undefined;
+      item.contextValue = element.count > 0 ? GROUP_CONTEXT_VALUE[element.section] : undefined;
       const skipped = this.skippedBySource.get(item.id);
       if (skipped) item.description = `${skipped} changed, left as they are`;
       if (element.section === "incoming") {

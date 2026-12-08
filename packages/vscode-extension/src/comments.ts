@@ -19,6 +19,7 @@ import {
   originTag,
 } from "@agent-feedback/protocol";
 import {
+  acceptThreads,
   decideIncoming,
   deleteThreads,
   type IncomingDecision,
@@ -1007,9 +1008,16 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     );
   }
 
+  /** Accepts threads pinned to the content shown; returns how many changed and were left. */
+  acceptThreadsPinned(targets: readonly ThreadActionTarget[]): Promise<number> {
+    return this.forEachSession(targets, "feedback.resolve", (session, refs) =>
+      acceptThreads((m, params) => session.rpc.request(m, params), refs)
+    );
+  }
+
   private async forEachSession(
     targets: readonly (vscode.CommentThread | ThreadActionTarget)[],
-    method: IncomingDecision | "feedback.delete",
+    method: IncomingDecision | "feedback.delete" | "feedback.resolve",
     run: (session: WorkspaceSession, refs: ThreadRef[]) => Promise<IncomingDecisionResult>
   ): Promise<number> {
     const bySession = new Map<WorkspaceSession, ThreadId[]>();
@@ -1038,7 +1046,8 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         }
         skipped += result.skipped.length;
       } catch (err) {
-        const action = method === "feedback.adopt" ? "keep" : "delete";
+        const action =
+          method === "feedback.adopt" ? "keep" : method === "feedback.resolve" ? "accept" : "delete";
         this.options.onLog(`${method} failed: ${formatError(err)}`);
         void vscode.window.showErrorMessage(
           `Failed to ${action} feedback thread: ${formatError(err)}`

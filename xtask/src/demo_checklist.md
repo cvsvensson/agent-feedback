@@ -35,6 +35,6 @@ Open this folder with File → Open Folder… in a new VS Code window. Re-run `c
 
 ## Review, Incoming, Clear
 - Sidebar → To review → Show Change (diff icon) on the sample.py:25 item: a diff opens at line 25. Since the comment only a docstring (line 31) changed; the code still rounds to 4 digits. The image item has no Show Change.
-- Sidebar → To review → click the sample.py:25 item. The agent says it now rounds to 3 digits, but the file still says 4: click Reopen; it moves to Open. Click Accept on the image one; it moves to Resolved.
-- Sidebar → Incoming → Keep as My Comments on one item: it moves to Open and is labelled from PDF. Delete on the other: it disappears without asking and stays gone after Refresh (sidebar title bar).
+- Sidebar → To review → click the sample.py:25 item. The agent says it now rounds to 3 digits, but the file still says 4: click Reopen; it moves to Open. To review items have no Delete. Click Accept All on the To review header; the image one moves to Resolved.
+- Sidebar → Incoming → Keep as My Comments on one item: it moves to Open and is labelled from PDF. Delete on the Incoming header: one confirmation, then the other disappears and stays gone after Refresh (sidebar title bar).
 - Expand Resolved, click its Delete All Resolved Comments button (clear-all icon): one confirmation, then the section is empty.

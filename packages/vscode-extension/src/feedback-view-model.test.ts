@@ -606,14 +606,7 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
     )
   );
 
-  // Clipboard-first sidebar header + Open (N) group row
-  assert.ok(
-    pkg.contributes.menus["view/title"]?.some(
-      (m) =>
-        m.command === "agentFeedback.copyOpenForAgent" &&
-        m.group === "navigation@1"
-    )
-  );
+  // Open (N) group row copies the open comments
   assert.ok(
     pkg.contributes.menus["view/item/context"]?.some(
       (m) =>

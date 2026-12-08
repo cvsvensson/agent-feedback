@@ -24,6 +24,7 @@ import type { IncomingDecision } from "./incoming";
 import {
   FeedbackTreeDataProvider,
   type FeedbackTreeNode,
+  type FeedbackTreeGroupNode,
   type FeedbackTreeSourceNode,
   type FeedbackTreeThreadNode,
   openFeedbackThreadNode,
@@ -349,22 +350,28 @@ export function activate(
   };
 
   type IncomingTarget =
+    | FeedbackTreeGroupNode
     | FeedbackTreeSourceNode
     | FeedbackTreeThreadNode
     | vscode.CommentThread
     | undefined;
 
-  /** A source group is decided in one go (Dismiss after one confirmation); a single thread directly. */
+  /**
+   * The Incoming section or one of its sources is decided in one go (Delete after one
+   * confirmation); a single thread directly.
+   */
   const decideIncomingFromUi = async (
     target: IncomingTarget,
     method: IncomingDecision
   ): Promise<void> => {
     if (!target) return;
-    if ("kind" in target && target.kind === "source") {
+    if ("kind" in target && target.kind !== "thread") {
+      const key = target.kind === "source" ? target.key : `group:${target.section}`;
       if (method === "feedback.dismiss") {
         const n = target.items.length;
+        const under = target.kind === "source" ? ` under "${target.label}"` : "";
         const choice = await vscode.window.showWarningMessage(
-          `Delete ${n} comment${n === 1 ? "" : "s"} under "${target.label}"?`,
+          `Delete ${n} incoming comment${n === 1 ? "" : "s"}${under}?`,
           {
             modal: true,
             detail: "They are deleted for good and do not come back.",
@@ -374,7 +381,7 @@ export function activate(
         if (choice !== "Delete") return;
       }
       const skipped = await commentsManager.decideIncomingThreads(target.items, method);
-      treeProvider?.setSkipped(target.key, skipped);
+      treeProvider?.setSkipped(key, skipped);
       return;
     }
     const skipped = await commentsManager.decideIncomingThreads([target], method);
@@ -587,6 +594,13 @@ export function activate(
         commentsManager.deleteThread(target)
     ),
     vscode.commands.registerCommand("agentFeedback.clearResolved", clearResolved),
+    vscode.commands.registerCommand(
+      "agentFeedback.acceptAllReview",
+      async (group: FeedbackTreeGroupNode) => {
+        const skipped = await commentsManager.acceptThreadsPinned(group.items);
+        treeProvider?.setSkipped("group:review", skipped);
+      }
+    ),
     vscode.commands.registerCommand(
       "agentFeedback.useIncoming",
       (target: IncomingTarget) => decideIncomingFromUi(target, "feedback.adopt")

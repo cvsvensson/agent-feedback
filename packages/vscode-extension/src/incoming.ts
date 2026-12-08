@@ -78,3 +78,19 @@ export function deleteThreads(
     true
   );
 }
+
+/** Resolves each thread as the user, pinned to its etag; threads that changed since are skipped. */
+export function acceptThreads(
+  request: (method: "feedback.resolve", params: unknown) => Promise<unknown>,
+  threads: readonly ThreadRef[]
+): Promise<IncomingDecisionResult> {
+  return eachThread(
+    threads,
+    (thread) =>
+      request("feedback.resolve", {
+        id: thread.id,
+        request: { author: "user", expected_etag: thread.expected_etag ?? null },
+      }),
+    false
+  );
+}
