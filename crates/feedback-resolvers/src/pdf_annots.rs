@@ -1080,6 +1080,23 @@ fn transform_origin(m: [f64; 6]) -> (f64, f64) {
     (m[4], m[5])
 }
 
+/// Orders runs top to bottom, and left to right within a line: runs whose centres lie within
+/// 4pt below the line's first run. A "within 4pt" comparator is not transitive, which `sort_by`
+/// may reject with a panic, so lines are formed after a plain sort by height.
+fn sort_reading_order(runs: &mut [PositionedTextRun]) {
+    runs.sort_by(|a, b| b.bbox.center().1.total_cmp(&a.bbox.center().1));
+    let mut start = 0;
+    while start < runs.len() {
+        let line_y = runs[start].bbox.center().1;
+        let len = runs[start..]
+            .iter()
+            .take_while(|r| line_y - r.bbox.center().1 <= 4.0)
+            .count();
+        runs[start..start + len].sort_by(|a, b| a.bbox.llx.total_cmp(&b.bbox.llx));
+        start += len;
+    }
+}
+
 /// The page's text, decompressing at most `budget` bytes and charging what it decompresses.
 /// Empty when the budget runs out or the page holds more than [`MAX_PAGE_TEXT_BYTES`].
 fn build_page_text_index(doc: &Document, page_id: ObjectId, budget: &mut usize) -> PageTextIndex {
@@ -1091,19 +1108,7 @@ fn build_page_text_index(doc: &Document, page_id: ObjectId, budget: &mut usize) 
         };
     }
 
-    // Sort into approximate visual reading order (top-to-bottom descending `y`, then left-to-right `x`).
-    runs.sort_by(|a, b| {
-        let ay = a.bbox.center().1;
-        let by = b.bbox.center().1;
-        if (ay - by).abs() > 4.0 {
-            by.partial_cmp(&ay).unwrap_or(std::cmp::Ordering::Equal)
-        } else {
-            a.bbox
-                .llx
-                .partial_cmp(&b.bbox.llx)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }
-    });
+    sort_reading_order(&mut runs);
 
     let mut full_text = String::new();
     for run in &mut runs {
@@ -1796,4 +1801,33 @@ fn locate_quote(pdf: &[u8], page: u32, quote: &TextQuote, near_y: f64) -> Option
         viewport: viewport_for_page(effective_box, rotation_deg),
         rects,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(text: &str, x: f64, y: f64) -> PositionedTextRun {
+        PositionedTextRun {
+            text: text.to_string(),
+            bbox: PdfBox { llx: x, lly: y - 5.0, urx: x + 10.0, ury: y + 5.0 },
+            page_offset_start: 0,
+            page_offset_end: 0,
+        }
+    }
+
+    #[test]
+    fn reading_order_groups_jittered_runs_into_lines_without_panicking() {
+        // Heights 3pt apart chain into pairs that a "within 4pt" comparator cannot order.
+        let mut runs: Vec<PositionedTextRun> = (0..300)
+            .map(|i| run(&format!("{i}"), ((i * 37) % 300) as f64, 700.0 - 3.0 * (i % 50) as f64))
+            .collect();
+        runs.push(run("b", 50.0, 501.0));
+        runs.push(run("a", 10.0, 499.0));
+        sort_reading_order(&mut runs);
+        let ys: Vec<f64> = runs.iter().map(|r| r.bbox.center().1).collect();
+        assert!(ys.windows(2).all(|w| w[0] - w[1] > -4.0));
+        let last: Vec<&str> = runs[runs.len() - 2..].iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(last, ["a", "b"]);
+    }
 }
