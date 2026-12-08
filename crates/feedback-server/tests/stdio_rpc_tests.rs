@@ -78,10 +78,22 @@ impl RpcClient {
         }
     }
 
-    async fn next_event(&mut self) -> HostEvent {
-        if !self.buffered_events.is_empty() {
-            return self.buffered_events.remove(0);
+    /// Skips the watcher's catch-up `StoreUpdated` without a thread id, sent when it starts
+    /// watching the threads directory; when that happens depends on the platform's file events.
+    async fn next_thread_event(&mut self) -> HostEvent {
+        loop {
+            let event = if self.buffered_events.is_empty() {
+                self.read_event().await
+            } else {
+                self.buffered_events.remove(0)
+            };
+            if !matches!(event, HostEvent::StoreUpdated { thread_id: None, .. }) {
+                return event;
+            }
         }
+    }
+
+    async fn read_event(&mut self) -> HostEvent {
         loop {
             let line = tokio::time::timeout(Duration::from_secs(3), self.lines.next_line())
                 .await
@@ -229,7 +241,7 @@ async fn stdio_rpc_correlates_requests_blobs_lifecycle_and_pushes_host_events() 
     let created: FeedbackDetail = serde_json::from_value(create_resp["result"].clone()).unwrap();
     assert_eq!(created.item.status, FeedbackStatus::Open);
 
-    let created_event = rpc.next_event().await;
+    let created_event = rpc.next_thread_event().await;
     match created_event {
         HostEvent::StoreUpdated {
             thread_id: Some(id),
