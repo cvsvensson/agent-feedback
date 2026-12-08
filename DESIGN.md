@@ -29,7 +29,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
    - A thread resolved by the agent is `awaiting_review` until the user accepts it (resolves it as `user`) or reopens it; a thread the user resolves is accepted directly.
    - Replying as `user` on a `resolved` thread—or calling `reopen`—sets `status = "open"`.
    - Deleting (`delete`) physically removes the thread file from the store (§4.1).
-3. **Polymorphic Without Special-Casing:** Anchors factor cleanly into **what** (`ArtifactTarget`) and **where** (`AnchorSelector`), routed uniformly through `ViewerRegistry`, `FeedbackTransport`, `GitProvider`, `AnchorReconciler`, and `SourceResolver`.
+3. **Polymorphic Without Special-Casing:** Anchors factor cleanly into **what** (`ArtifactTarget`) and **where** (`AnchorSelector`), routed uniformly through `ViewerRegistry`, `FeedbackTransport`, `GitProvider`, and `SourceResolver`.
 4. **100% Pure-Rust Build:** Zero C/C++ FFI dependencies (`git2`, `openssl-sys`, `pdfium-render`, `synctex-sys`).
 5. **Immutable Anchors + Ephemeral Live Re-Anchoring:** Persisted thread JSON never mutates on unrelated file edits; drift (`AnchorResolution`) is computed dynamically on read.
 

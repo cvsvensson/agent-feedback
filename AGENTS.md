@@ -4,7 +4,7 @@
 
 ## 1. Strict Separation of Concerns & Layering
 - **`crates/feedback-domain` (Layer 0):** Pure domain types, structural validation (`ArtifactAnchor::validate`), coordinate helpers, and the 2-state `FeedbackStatus` (`open | resolved`) lifecycle with `AuthorKind` (`user | agent`). **Zero** filesystem, network, or process I/O.
-- **`crates/feedback-store`, `feedback-git`, `feedback-resolvers` (Layer 1):** Focused infrastructure behind explicit traits (`FeedbackStore`, `BlobStore`, `GitProvider`, `AnchorReconciler`, `SourceResolver`). Keep per-thread JSON persistence, advisory locks, content-addressed PNG blobs, Git CLI wrappers, and source-tracing resolvers isolated from HTTP/MCP/RPC/UI concerns.
+- **`crates/feedback-store`, `feedback-git`, `feedback-resolvers` (Layer 1):** Focused infrastructure behind explicit traits (`FeedbackStore`, `BlobStore`, `GitProvider`, `SourceResolver`). Add a trait only where a second implementation exists (a test stub counts) or for a planned extension point; otherwise use plain functions and types. Keep per-thread JSON persistence, advisory locks, content-addressed PNG blobs, Git CLI wrappers, and source-tracing resolvers isolated from HTTP/MCP/RPC/UI concerns.
 - **`crates/feedback-app` (Layer 2):** Application orchestration (`FeedbackService`), workspace artifact discovery, strict path jailing (`SafeRelativePath`), and the live `notify` event bus.
 - **`crates/feedback-server`, `feedback-mcp`, `crates/agent-feedback`, `packages/vscode-extension` (Layers 3–4):** Thin transport, CLI, and IDE adapters delegating all business rules to `FeedbackService`. Never duplicate state-machine or validation logic in adapters.
 

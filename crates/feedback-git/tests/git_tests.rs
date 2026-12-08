@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -9,7 +10,7 @@ use feedback_domain::{
     LineSpan, MarkdownBlockKind, MediaType, NormRect, PdfPageHighlight, SafeRelativePath,
     Sha256Hex, TextQuote, ViewportInfo, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
-use feedback_git::{normalize_pdf_text, reanchor_item, CliGitProvider};
+use feedback_git::{normalize_pdf_text, reanchor, CliGitProvider};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -213,7 +214,7 @@ fn reanchor_text_range_exact_shifted_modified_and_detached() {
     );
 
     // 1) Exact when file unchanged.
-    let res_exact = reanchor_item(dir.path(), &item, None);
+    let res_exact = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res_exact.status, AnchorDriftStatus::Exact);
 
     // 2) Shifted when 10 lines inserted above.
@@ -221,7 +222,7 @@ fn reanchor_text_range_exact_shifted_modified_and_detached() {
     shifted_lines.push(original.clone());
     fs::write(&file_path, shifted_lines.join("\n")).unwrap();
 
-    let res_shifted = reanchor_item(dir.path(), &item, None);
+    let res_shifted = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res_shifted.status, AnchorDriftStatus::Shifted);
     assert_eq!(
         res_shifted.resolved_selector,
@@ -236,7 +237,7 @@ fn reanchor_text_range_exact_shifted_modified_and_detached() {
     let modified = original.replace("    let doubled = x * 2;", "    let doubled = x * 3 + 5;");
     fs::write(&file_path, &modified).unwrap();
 
-    let res_modified = reanchor_item(dir.path(), &item, None);
+    let res_modified = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res_modified.status, AnchorDriftStatus::ModifiedInPlace);
     assert_eq!(
         res_modified.resolved_selector,
@@ -249,7 +250,7 @@ fn reanchor_text_range_exact_shifted_modified_and_detached() {
 
     // 4) Detached when target and surrounding bookends are deleted.
     fs::write(&file_path, "fn completely_different() {}\n").unwrap();
-    let res_detached = reanchor_item(dir.path(), &item, None);
+    let res_detached = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res_detached.status, AnchorDriftStatus::Detached);
     assert!(res_detached.resolved_selector.is_none());
 }
@@ -309,7 +310,7 @@ fn reanchor_markdown_block_shifts_ordinal_and_source_lines() {
     .join("\n");
     fs::write(&file_path, &md_v2).unwrap();
 
-    let res = reanchor_item(dir.path(), &item, None);
+    let res = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res.status, AnchorDriftStatus::Shifted);
     assert_eq!(
         res.resolved_selector,
@@ -351,12 +352,12 @@ fn reanchor_markdown_block_with_a_quote_of_some_words_in_the_block() {
         selector(2, LineSpan::new(5, 5)),
     );
 
-    let res = reanchor_item(dir.path(), &item, None);
+    let res = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res.status, AnchorDriftStatus::Exact);
     assert_eq!(res.resolved_selector, Some(selector(2, LineSpan::new(5, 5))));
 
     fs::write(&file_path, format!("Intro.\n\n{md_v1}")).unwrap();
-    let res = reanchor_item(dir.path(), &item, None);
+    let res = reanchor(dir.path(), &item, &mut HashMap::new());
     assert_eq!(res.status, AnchorDriftStatus::Shifted);
     assert_eq!(res.resolved_selector, Some(selector(3, LineSpan::new(7, 7))));
 }
@@ -405,13 +406,13 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
     );
 
     // 1) Exact while line 6 matches.
-    let res_exact = reanchor_item(repo.path(), &diff_item, Some(&git));
+    let res_exact = reanchor(repo.path(), &diff_item, &mut HashMap::new());
     assert_eq!(res_exact.status, AnchorDriftStatus::Exact);
 
     // 2) Shifted when lines inserted above fn b() in working tree.
     let shifted_src = "// extra 1\n// extra 2\nfn a() {\n    let x = 1;\n}\n\nfn b() {\n    let y = 99;\n}\n";
     fs::write(&file_path, shifted_src).unwrap();
-    let res_shifted = reanchor_item(repo.path(), &diff_item, Some(&git));
+    let res_shifted = reanchor(repo.path(), &diff_item, &mut HashMap::new());
     assert_eq!(res_shifted.status, AnchorDriftStatus::Shifted);
     if let Some(AnchorSelector::DiffRange { new_lines, .. }) = res_shifted.resolved_selector {
         assert_eq!(new_lines, Some(LineSpan::new(8, 8)));
@@ -424,7 +425,7 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
     run_git(repo.path(), &["commit", "-m", "commit y=99"]);
     let new_head = git.head_oid(repo.path()).unwrap();
 
-    let res_committed = reanchor_item(repo.path(), &diff_item, Some(&git));
+    let res_committed = reanchor(repo.path(), &diff_item, &mut HashMap::new());
     assert_eq!(
         res_committed.status,
         AnchorDriftStatus::CommittedInHead {
@@ -459,7 +460,7 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
         },
     );
     run_git(repo.path(), &["checkout", "--", "app.rs"]);
-    let res_reverted = reanchor_item(repo.path(), &revert_item, Some(&git));
+    let res_reverted = reanchor(repo.path(), &revert_item, &mut HashMap::new());
     assert_eq!(res_reverted.status, AnchorDriftStatus::Reverted);
 
     // 5) ModifiedInPlace on active diff and CommitRange -> Exact.
@@ -490,7 +491,7 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
             },
         },
     );
-    let res_mod_diff = reanchor_item(repo.path(), &mod_diff_item, Some(&git));
+    let res_mod_diff = reanchor(repo.path(), &mod_diff_item, &mut HashMap::new());
     assert_eq!(res_mod_diff.status, AnchorDriftStatus::ModifiedInPlace);
 
     let commit_range_item = make_item(
@@ -522,7 +523,7 @@ fn reanchor_diff_range_tracks_shifted_committed_in_head_and_reverted() {
         },
     );
     assert_eq!(
-        reanchor_item(repo.path(), &commit_range_item, Some(&git)).status,
+        reanchor(repo.path(), &commit_range_item, &mut HashMap::new()).status,
         AnchorDriftStatus::Exact
     );
 }
@@ -579,7 +580,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
             outline_path: vec!["1 Introduction".into()],
         },
     );
-    let res_exact = reanchor_item(dir.path(), &item_real, None);
+    let res_exact = reanchor(dir.path(), &item_real, &mut HashMap::new());
     assert_eq!(res_exact.status, AnchorDriftStatus::Exact);
 
     // Also test TextRange Ambiguous vs disambiguated Shifted when duplicate lines exist.
@@ -603,7 +604,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
             heading_or_symbol_path: Vec::new(),
         },
     );
-    let res_ambig = reanchor_item(dir.path(), &dup_item_no_ctx, None);
+    let res_ambig = reanchor(dir.path(), &dup_item_no_ctx, &mut HashMap::new());
     assert_eq!(res_ambig.status, AnchorDriftStatus::Ambiguous);
 
     let dup_item_with_ctx = make_item(
@@ -623,7 +624,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
             heading_or_symbol_path: Vec::new(),
         },
     );
-    let res_disambig = reanchor_item(dir.path(), &dup_item_with_ctx, None);
+    let res_disambig = reanchor(dir.path(), &dup_item_with_ctx, &mut HashMap::new());
     assert_eq!(res_disambig.status, AnchorDriftStatus::Shifted);
     if let Some(AnchorSelector::TextRange { lines, .. }) = res_disambig.resolved_selector {
         assert_eq!(lines, LineSpan::new(6, 6));
@@ -662,7 +663,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
             outline_path: Vec::new(),
         },
     );
-    let res_shifted = reanchor_item(dir.path(), &item_shifted, None);
+    let res_shifted = reanchor(dir.path(), &item_shifted, &mut HashMap::new());
     assert_eq!(res_shifted.status, AnchorDriftStatus::Shifted);
     if let Some(AnchorSelector::PdfText { segments, .. }) = res_shifted.resolved_selector {
         assert_eq!(segments[0].page, 2);
@@ -697,7 +698,7 @@ fn reanchor_pdf_text_normalizes_ligatures_and_detects_page_shift() {
             outline_path: Vec::new(),
         },
     );
-    let res_missing = reanchor_item(dir.path(), &item_missing, None);
+    let res_missing = reanchor(dir.path(), &item_missing, &mut HashMap::new());
     assert_eq!(res_missing.status, AnchorDriftStatus::Detached);
 }
 

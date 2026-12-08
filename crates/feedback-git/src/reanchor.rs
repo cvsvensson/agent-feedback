@@ -33,56 +33,24 @@ pub struct CachedArtifactBytes {
     pub sha256: Sha256Hex,
 }
 
-/// Stateful helper wrapping [`CliGitProvider`] for Wave R2 `feedback-app` integration.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct GitAnchorReconciler {
-    git: CliGitProvider,
-}
-
-impl GitAnchorReconciler {
-    pub fn new() -> Self {
-        Self {
-            git: CliGitProvider::new(),
-        }
-    }
-
-    pub fn resolve(
-        &self,
-        workspace_root: &Path,
-        item: &FeedbackItem,
-        file_cache: &mut HashMap<String, Option<CachedArtifactBytes>>,
-    ) -> AnchorResolution {
-        reanchor_item_with_cache(workspace_root, item, Some(&self.git), file_cache)
-    }
-}
-
-/// Computes live ephemeral drift detection and re-anchoring for a [`FeedbackItem`]
-/// (`DESIGN.md §4.2`) without mutating persisted thread state.
-pub fn reanchor_item(
+/// Computes live drift detection and re-anchoring for a [`FeedbackItem`] (`DESIGN.md §4.2`)
+/// without changing the stored thread. `file_cache` shares file reads across the threads of one
+/// listing.
+pub fn reanchor(
     workspace_root: &Path,
     item: &FeedbackItem,
-    git: Option<&CliGitProvider>,
-) -> AnchorResolution {
-    let mut cache = HashMap::new();
-    reanchor_item_with_cache(workspace_root, item, git, &mut cache)
-}
-
-/// Batch-friendly variant of [`reanchor_item`] sharing a file read cache across threads.
-pub fn reanchor_item_with_cache(
-    workspace_root: &Path,
-    item: &FeedbackItem,
-    git: Option<&CliGitProvider>,
     file_cache: &mut HashMap<String, Option<CachedArtifactBytes>>,
 ) -> AnchorResolution {
     match &item.anchor.target {
         ArtifactTarget::ExternalArtifact { .. } => {
             AnchorResolution::exact(item.anchor.selector.clone())
         }
-        ArtifactTarget::GitDiffEntry { .. } => {
-            let default_git = CliGitProvider::new();
-            let provider = git.unwrap_or(&default_git);
-            reanchor_git_diff(workspace_root, &item.anchor.target, &item.anchor.selector, provider)
-        }
+        ArtifactTarget::GitDiffEntry { .. } => reanchor_git_diff(
+            workspace_root,
+            &item.anchor.target,
+            &item.anchor.selector,
+            &CliGitProvider::new(),
+        ),
         ArtifactTarget::WorkspaceFile { path, sha256, .. } => {
             let Some(file) = load_cached_file(workspace_root, path, file_cache) else {
                 return detached(format!("workspace file `{path}` is missing or unreadable"));

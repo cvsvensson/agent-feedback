@@ -4,7 +4,6 @@ pub mod error;
 pub mod paths;
 mod pdf_sync;
 pub mod providers;
-pub mod reanchor;
 pub mod service;
 pub mod watcher;
 
@@ -14,6 +13,5 @@ pub use paths::{
     resolve_untrusted_workspace_path, url_encode,
 };
 pub use providers::{GitProvider, SourceHintProvider};
-pub use reanchor::AnchorReconciler;
 pub use service::{DoctorReport, FeedbackService, ServiceConfig};
 pub use watcher::WatcherHandle;

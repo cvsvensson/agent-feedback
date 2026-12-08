@@ -15,7 +15,7 @@ use feedback_domain::{
     StatusCounts, TextBaseline, TextQuote, ThreadId, WorkspaceFileEntry,
     DEFAULT_QUOTE_CONTEXT_CHARS,
 };
-use feedback_git::{relocate_lines, CliGitProvider, GitAnchorReconciler};
+use feedback_git::{reanchor, relocate_lines, CliGitProvider};
 use feedback_resolvers::util::{read_bounded, MAX_RESOLVER_FILE_BYTES};
 use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
@@ -33,7 +33,6 @@ use crate::paths::{
 };
 use crate::pdf_sync::{PdfScanStamp, PdfSyncContext};
 use crate::providers::{GitProvider, SourceHintProvider};
-use crate::reanchor::AnchorReconciler;
 use crate::watcher::{start_workspace_watcher, RecentWriteTracker, WatcherHandle};
 
 const DEFAULT_LIST_LIMIT: u32 = 200;
@@ -95,7 +94,6 @@ pub struct FeedbackService {
     canonical_workspace_root: PathBuf,
     store: Arc<dyn FeedbackStore>,
     blobs: Arc<dyn BlobStore>,
-    reconciler: Arc<dyn AnchorReconciler>,
     git_provider: Arc<dyn GitProvider>,
     hint_provider: Arc<dyn SourceHintProvider>,
     hide_incoming: bool,
@@ -136,7 +134,6 @@ impl FeedbackService {
             canonical_workspace_root,
             store: disk.clone(),
             blobs: disk,
-            reconciler: Arc::new(GitAnchorReconciler::new()),
             git_provider: Arc::new(CliGitProvider::new()),
             hint_provider: Arc::new(ResolverPipeline::default_pipeline()),
             hide_incoming: false,
@@ -710,15 +707,12 @@ impl FeedbackService {
             .skip(offset)
             .take(limit)
             .map(|stored| {
-                let resolution = self.reconciler.resolve(
-                    &self.canonical_workspace_root,
-                    &stored.item,
-                    &mut file_cache,
-                );
+                let resolution =
+                    reanchor(&self.canonical_workspace_root, &stored.item, &mut file_cache);
                 FeedbackSummary::from_item(
                     &stored.item,
                     stored.etag,
-                    resolution.as_ref(),
+                    Some(&resolution),
                     &blobs_dir,
                 )
             })
@@ -952,10 +946,7 @@ impl FeedbackService {
         let mut file_cache = HashMap::new();
         let detached_threads = threads
             .iter()
-            .filter_map(|stored| {
-                self.reconciler
-                    .resolve(&self.canonical_workspace_root, &stored.item, &mut file_cache)
-            })
+            .map(|stored| reanchor(&self.canonical_workspace_root, &stored.item, &mut file_cache))
             .filter(|res| matches!(res.status, feedback_domain::AnchorDriftStatus::Detached))
             .count();
         let corrupt_files: Vec<String> = self
@@ -1047,9 +1038,7 @@ impl FeedbackService {
 
     fn build_detail(&self, item: FeedbackItem, etag: Sha256Hex) -> FeedbackDetail {
         let mut cache = HashMap::new();
-        let resolution = self
-            .reconciler
-            .resolve(&self.canonical_workspace_root, &item, &mut cache);
+        let resolution = Some(reanchor(&self.canonical_workspace_root, &item, &mut cache));
         let blobs_dir = self.store.layout().blobs_dir();
         let path_of = |blob: Option<&BlobRef>| blob.map(|blob| blob_path(&blobs_dir, blob));
         FeedbackDetail {
