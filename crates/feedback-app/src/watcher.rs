@@ -95,7 +95,7 @@ pub(crate) fn start_workspace_watcher(
     recent_writes: Arc<Mutex<RecentWriteTracker>>,
     events_tx: broadcast::Sender<HostEvent>,
     debounce: Duration,
-    pdf_sync: Option<PdfSyncContext>,
+    pdf_sync: PdfSyncContext,
 ) -> Result<WatcherHandle, AppError> {
     let (tx, rx) = mpsc::channel::<WatcherMsg>();
     let event_tx = tx.clone();
@@ -126,7 +126,7 @@ pub(crate) fn start_workspace_watcher(
                 &recent_writes,
                 &events_tx,
                 debounce,
-                pdf_sync.as_ref(),
+                &pdf_sync,
             );
         })
         .map_err(|err| AppError::Internal(format!("failed to spawn watcher thread: {err}")))?;
@@ -147,7 +147,7 @@ fn run_debounce_loop(
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
     debounce: Duration,
-    pdf_sync: Option<&PdfSyncContext>,
+    pdf_sync: &PdfSyncContext,
 ) {
     let mut pending_paths: Vec<PathBuf> = Vec::new();
     let mut batch_deadline: Option<Instant> = None;
@@ -234,7 +234,7 @@ fn process_event_batch(
     store: &Arc<dyn FeedbackStore>,
     recent_writes: &Arc<Mutex<RecentWriteTracker>>,
     events_tx: &broadcast::Sender<HostEvent>,
-    pdf_sync: Option<&PdfSyncContext>,
+    pdf_sync: &PdfSyncContext,
 ) {
     let mut seen_threads = BTreeSet::new();
     let mut changed_artifacts = BTreeSet::new();
@@ -293,16 +293,14 @@ fn process_event_batch(
     }
 
     if !changed_artifacts.is_empty() {
-        if let Some(syncer) = pdf_sync {
-            for rel_path in &changed_artifacts {
-                if is_pdf_path(rel_path) {
-                    if let Err(err) = syncer.sync_pdf_path(rel_path, false) {
-                        warn!(
-                            path = %rel_path,
-                            error = %err,
-                            "failed to ingest native PDF annotations on watcher event"
-                        );
-                    }
+        for rel_path in &changed_artifacts {
+            if is_pdf_path(rel_path) {
+                if let Err(err) = pdf_sync.sync_pdf_path(rel_path, false) {
+                    warn!(
+                        path = %rel_path,
+                        error = %err,
+                        "failed to ingest native PDF annotations on watcher event"
+                    );
                 }
             }
         }

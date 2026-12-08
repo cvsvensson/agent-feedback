@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::fs;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use feedback_domain::{
     blob_path, extract_text_quote, resolve_short_id, AnchorSelector, ArtifactAnchor,
     ArtifactContent, ArtifactTarget, AuthorKind, BlobRef, CreateFeedbackRequest, DeleteFeedbackRequest, DiffBasis,
@@ -194,7 +195,7 @@ impl FeedbackService {
             Arc::clone(&self.recent_writes),
             self.events_tx.clone(),
             self.watch_debounce,
-            Some(self.pdf_sync_context()),
+            self.pdf_sync_context(),
         )
     }
 
@@ -243,19 +244,8 @@ impl FeedbackService {
     ) -> Result<Vec<WorkspaceFileEntry>, AppError> {
         let normalized_prefix = prefix.map(|p| p.trim().trim_start_matches("./"));
 
-        let mut counts_by_path: HashMap<String, (u32, u32, u32)> = HashMap::new();
-        for stored in self.counted_threads()? {
-            if let Some(target_path) = stored.item.anchor.target.path() {
-                let entry = counts_by_path
-                    .entry(target_path.as_str().to_string())
-                    .or_default();
-                match stored.item.status {
-                    FeedbackStatus::Open => entry.0 += 1,
-                    FeedbackStatus::Resolved => entry.1 += 1,
-                }
-                entry.2 += 1;
-            }
-        }
+        let counts_by_path =
+            self.thread_counts(|target| target.path().map(|path| path.as_str().to_string()))?;
 
         let in_prefix = |rel: &SafeRelativePath| {
             normalized_prefix.is_none_or(|pref| pref.is_empty() || rel.as_str().starts_with(pref))
@@ -300,22 +290,12 @@ impl FeedbackService {
             return Ok(diffs);
         }
 
-        let mut counts: HashMap<(String, DiffBasis), (u32, u32, u32)> = HashMap::new();
-        for stored in self.counted_threads()? {
-            if let ArtifactTarget::GitDiffEntry {
+        let counts = self.thread_counts(|target| match target {
+            ArtifactTarget::GitDiffEntry {
                 new_path, basis, ..
-            } = &stored.item.anchor.target
-            {
-                let entry = counts
-                    .entry((new_path.as_str().to_string(), basis.clone()))
-                    .or_default();
-                match stored.item.status {
-                    FeedbackStatus::Open => entry.0 += 1,
-                    FeedbackStatus::Resolved => entry.1 += 1,
-                }
-                entry.2 += 1;
-            }
-        }
+            } => Some((new_path.as_str().to_string(), basis.clone())),
+            _ => None,
+        })?;
 
         for diff in &mut diffs {
             if let Some((open, resolved, total)) = counts
@@ -735,17 +715,9 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ReplyFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
-        let id = self.get_visible(id_or_prefix)?.item.id;
-        let expected_etag = req.expected_etag.clone();
-
-        let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
-            let now = Utc::now().max(item.updated_at);
-            item.reply(req.body.clone(), req.author, now)?;
-            Ok(())
-        })?;
-
-        self.record_and_broadcast(id, Some(saved.etag.clone()), "replied");
-        Ok(self.build_detail(saved.item, saved.etag))
+        self.transition(id_or_prefix, req.expected_etag.as_ref(), "replied", |item, now| {
+            item.reply(req.body.clone(), req.author, now)
+        })
     }
 
     pub fn resolve_feedback(
@@ -753,17 +725,9 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ResolveFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
-        let id = self.get_visible(id_or_prefix)?.item.id;
-        let expected_etag = req.expected_etag.clone();
-
-        let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
-            let now = Utc::now().max(item.updated_at);
-            item.resolve(req.reply.clone(), req.author, now)?;
-            Ok(())
-        })?;
-
-        self.record_and_broadcast(id, Some(saved.etag.clone()), "resolved");
-        Ok(self.build_detail(saved.item, saved.etag))
+        self.transition(id_or_prefix, req.expected_etag.as_ref(), "resolved", |item, now| {
+            item.resolve(req.reply.clone(), req.author, now)
+        })
     }
 
     pub fn reopen_feedback(
@@ -771,16 +735,24 @@ impl FeedbackService {
         id_or_prefix: &str,
         req: ReopenFeedbackRequest,
     ) -> Result<FeedbackDetail, AppError> {
+        self.transition(id_or_prefix, req.expected_etag.as_ref(), "reopened", |item, now| {
+            item.reopen(req.reply.clone(), req.author, now)
+        })
+    }
+
+    fn transition(
+        &self,
+        id_or_prefix: &str,
+        expected_etag: Option<&Sha256Hex>,
+        action: &str,
+        apply: impl Fn(&mut FeedbackItem, DateTime<Utc>) -> Result<(), DomainError>,
+    ) -> Result<FeedbackDetail, AppError> {
         let id = self.get_visible(id_or_prefix)?.item.id;
-        let expected_etag = req.expected_etag.clone();
-
-        let saved = self.mutate_and_map(id, expected_etag.as_ref(), |item| {
+        let saved = self.mutate_and_map(id, expected_etag, |item| {
             let now = Utc::now().max(item.updated_at);
-            item.reopen(req.reply.clone(), req.author, now)?;
-            Ok(())
+            Ok(apply(item, now)?)
         })?;
-
-        self.record_and_broadcast(id, Some(saved.etag.clone()), "reopened");
+        self.record_and_broadcast(id, Some(saved.etag.clone()), action);
         Ok(self.build_detail(saved.item, saved.etag))
     }
 
@@ -1050,14 +1022,28 @@ impl FeedbackService {
         }
     }
 
-    /// Threads that count towards per-file open/resolved numbers: all but Incoming ones.
-    fn counted_threads(&self) -> Result<Vec<StoredThread>, AppError> {
-        Ok(self
-            .store
-            .list()?
-            .into_iter()
-            .filter(|stored| !stored.item.incoming)
-            .collect())
+    /// `(open, resolved, total)` thread counts grouped by `key` of each thread's target.
+    /// Incoming threads are not counted.
+    fn thread_counts<K: Eq + Hash>(
+        &self,
+        key: impl Fn(&ArtifactTarget) -> Option<K>,
+    ) -> Result<HashMap<K, (u32, u32, u32)>, AppError> {
+        let mut counts: HashMap<K, (u32, u32, u32)> = HashMap::new();
+        for stored in self.store.list()? {
+            if stored.item.incoming {
+                continue;
+            }
+            let Some(key) = key(&stored.item.anchor.target) else {
+                continue;
+            };
+            let entry = counts.entry(key).or_default();
+            match stored.item.status {
+                FeedbackStatus::Open => entry.0 += 1,
+                FeedbackStatus::Resolved => entry.1 += 1,
+            }
+            entry.2 += 1;
+        }
+        Ok(counts)
     }
 
     /// Loads a thread that this caller may see: Incoming threads do not exist for agents, so
@@ -1230,14 +1216,7 @@ fn normalize_path_filter(raw: Option<&str>) -> Result<Option<String>, AppError> 
 }
 
 fn thread_matches_path(item: &FeedbackItem, candidate: &str) -> bool {
-    let target_match = item
-        .anchor
-        .target
-        .path()
-        .is_some_and(|p| p.as_str() == candidate)
-        || item.anchor.target.matches_path(candidate);
-
-    target_match
+    item.anchor.target.matches_path(candidate)
         || item
             .source_hints
             .iter()
