@@ -19,17 +19,17 @@ cargo run -p xtask -- dist
 ```
 
 Then in VS Code / Antigravity:
-1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode.vsix` *(or press `F5` inside `packages/vscode-extension` for the Extension Development Host)*.
-2. The `.vsix` bundles the `agent-feedback` binary and viewer assets automatically (or set `agentFeedback.binaryPath` to override).
+1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode.vsix`.
+2. The `.vsix` bundles the `agent-feedback` binary and viewer assets (set `agentFeedback.binaryPath` in your user settings to use another binary).
 
 To try the extension, `cargo run -p xtask -- demo` creates `dist/demo-workspace/` with sample files, comments in every state and a `CHECKLIST.md` of what to look at; re-run it to reset.
 
 ### How to Comment
 - **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
-- **PDFs & Images/Plots:** Open any `.pdf` via **Open With... -> AgentFeedback PDF Viewer** (or click the **Annotate PDF in AgentFeedback** title bar icon) and open `.png`/`.jpg`/`.webp`/`.gif`/`.svg` via **Open With... -> AgentFeedback Image Annotator**. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
-- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Preview, Acrobat, Skim, Okular, Zotero) are imported as Incoming comments with SyncTeX / Typst `source_hints`; agents see them once you keep them.
-- **Markdown:** Click the **Open Annotated Preview** icon in the `.md` / `.qmd` / `.mdx` editor title bar to comment on rendered paragraphs, headings, tables, math, or code blocks.
-- **Feedback Sidebar & 1-Click Send to Agent (`➤`):** Browse open/resolved threads in the **Feedback** Activity Bar sidebar and click **`➤` (Send Open Feedback to Agent)** to dispatch threads directly to your AI coding agent or copy the handoff prompt (`agentFeedback.copyOpenForAgent`).
+- **PDFs & Images/Plots:** Open a `.pdf`, `.png`, `.jpg`, `.webp`, `.gif` or `.svg` with **Open in AgentFeedback** (editor title bar icon or Explorer context menu); **Open With...** works too. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
+- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Edge, Acrobat, Preview, Okular) are imported as Incoming comments with SyncTeX / Typst `source_hints`; agents see them once you keep them.
+- **Markdown:** Open a `.md` / `.qmd` / `.mdx` file with **Open in AgentFeedback** to comment on rendered paragraphs, headings, tables, math, or code blocks.
+- **Hand comments to the agent:** Open comments are copied as a prompt that you paste to your agent: click **Copy N open** in the status bar or the copy icon on the **Open** header of the **Feedback** sidebar, use **Copy** on a card or **Save & Copy** when writing a comment, or run **AgentFeedback: Copy Open Feedback Instructions**. Agents set up with MCP (below) can also read the comments directly.
 
 ---
 
@@ -87,3 +87,16 @@ agent-feedback init-skill --target generic       # SKILL.md
   agent-feedback delete <id>
   agent-feedback doctor           # shows where the workspace's comments are stored
   ```
+
+---
+
+## 4. Security Model
+
+Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Apart from the Git filters noted below, nothing in the workspace, including workspace settings, can make AgentFeedback run a program.
+
+## 5. Known Limitations
+
+- Clean/smudge filters set in a repository's own Git config can run when AgentFeedback calls `git status`.
+- Loading a PDF bounds each compressed stream (`lopdf`) but not their total.
+- A dragged comment card keeps its offset in screen pixels, so after zooming it can cover its region again.
+- Only Windows has been tested.
