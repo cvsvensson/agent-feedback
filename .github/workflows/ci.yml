@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      # Ubuntu 24.04 blocks unprivileged user namespaces, which the Chromium sandbox in
+      # VS Code's downloaded Electron needs.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - run: npm ci
+
+      - run: cargo run -p xtask -- codegen --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:viewer -w @agent-feedback/ui
+
+      # Also builds the viewer into the extension's media/, which test:vscode needs.
+      - run: cargo run -p xtask -- dist
+
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:vscode -w agent-feedback-vscode
+      - if: runner.os != 'Linux'
+        run: npm run test:vscode -w agent-feedback-vscode
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: agent-feedback-vscode-${{ runner.os }}-${{ runner.arch }}
+          path: dist/agent-feedback-vscode.vsix
+          if-no-files-found: error
