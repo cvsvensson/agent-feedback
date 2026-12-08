@@ -28,7 +28,7 @@ The user opens workspaces they did not fully author, and the feedback is acted o
 - **Only the user's own input carries the user's authority.** Text that came from a file (imported PDF annotations, quotes, nearby text, paths, headings) is data. Record where each thread came from, show it, and hand it to agents labelled and fenced, never as an instruction.
 - **Workspace content never causes code to run.** No command, binary path, plug-in or helper may be named by a file in the workspace or by workspace-level settings; such configuration is user-level or comes from an installed extension. Spawn processes with an argument vector, never through a shell, and never pass a command template to an external tool.
 - **Stay inside the workspace.** Check paths before touching the filesystem (including symlinks, absolute and UNC paths), for reads as well as writes.
-- **Parsers face hostile input.** Bound sizes, counts and recursion; one bad file must not fail or stall the rest.
+- **Parsers face hostile input.** Bound sizes, counts and recursion; one bad file must not fail or stall the rest. Workspace files are parsed without a user action (annotation scans, source tracing, re-anchoring), so a parser's memory must be linear in its input with a stated cap: parsed items point into the input or share text, never copy it per item, and limits hold for a whole operation, not only per file. A new parser gets a case in `crates/feedback-resolvers/tests/hostile_input_tests.rs`.
 - **Output is an injection surface too:** escape control characters in terminal output, and never build HTML from strings.
 - A new feature or extension point states its trust boundary in DESIGN.md, and gets a security review before release.
 
