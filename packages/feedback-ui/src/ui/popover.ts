@@ -8,10 +8,34 @@ export interface PopoverAnchorCoords {
   height?: number;
 }
 
+/**
+ * Where a dragged card sits relative to its anchor box, in screen pixels: its left edge from the
+ * box's right edge when the card lies wholly right of the box, else from its left edge; its top
+ * edge from the box's top edge when the card lies wholly above the box, else from its bottom
+ * edge. A card dragged clear of its box so stays clear when the box grows or shrinks with zoom.
+ */
 export interface PopoverDragOffset {
-  dx: number;
-  dy: number;
-  placement?: "above" | "below";
+  x: number;
+  y: number;
+  fromRight: boolean;
+  fromBottom: boolean;
+}
+
+/** The offset that places a `card` (viewport rect) where it is now relative to `anchor`. */
+export function dragOffsetFrom(
+  anchor: PopoverAnchorCoords,
+  card: { left: number; top: number; height: number }
+): PopoverDragOffset {
+  const right = anchor.left + Math.max(0, anchor.width ?? 0);
+  const bottom = anchor.top + Math.max(0, anchor.height ?? 0);
+  const fromRight = card.left >= right;
+  const fromBottom = card.top + card.height > anchor.top;
+  return {
+    x: card.left - (fromRight ? right : anchor.left),
+    y: card.top - (fromBottom ? bottom : anchor.top),
+    fromRight,
+    fromBottom,
+  };
 }
 
 export interface PositionedPopoverCoords {
@@ -31,7 +55,7 @@ export interface PositionPopoverOptions {
 /**
  * Positions a viewport-anchored floating popover (`position: fixed; z-index: 1000`)
  * smartly above or below the target rect using real rendered `offsetHeight` while
- * clearing the 32px top strip (`top >= 40px`) and preserving persistent `(dx, dy)` drag offsets.
+ * clearing the 32px top strip (`top >= 40px`); a `dragOffset` places it relative to the target instead.
  */
 export function positionFloatingPopover(
   popover: HTMLElement,
@@ -62,17 +86,14 @@ export function positionFloatingPopover(
   const targetBottom = targetTop + targetH;
 
   const maxLeft = Math.max(pad, viewportWidth - cardWidth - pad);
-  const baseLeft = Math.max(pad, Math.min(anchor.left, maxLeft));
+  let baseLeft = anchor.left;
 
   const maxBottom = Math.max(minTop, viewportHeight - pad);
   const spaceBelow = maxBottom - Math.max(minTop, targetBottom) - gap;
   const spaceAbove = Math.min(maxBottom, targetTop) - minTop - gap;
 
-  const lockedPlacement = options?.dragOffset?.placement;
   let placement: "above" | "below";
-  if (lockedPlacement) {
-    placement = lockedPlacement;
-  } else if (spaceBelow >= cardHeight) {
+  if (spaceBelow >= cardHeight) {
     placement = "below";
   } else if (spaceAbove >= cardHeight) {
     placement = "above";
@@ -93,12 +114,15 @@ export function positionFloatingPopover(
         : minTop;
   }
 
-  const dx = options?.dragOffset?.dx ?? 0;
-  const dy = options?.dragOffset?.dy ?? 0;
+  const drag = options?.dragOffset;
+  if (drag) {
+    baseLeft = (drag.fromRight ? anchor.left + Math.max(0, anchor.width ?? 0) : anchor.left) + drag.x;
+    baseTop = (drag.fromBottom ? targetBottom : targetTop) + drag.y;
+  }
   const maxTop = Math.max(minTop, maxBottom - cardHeight);
 
-  const left = Math.max(pad, Math.min(baseLeft + dx, maxLeft));
-  const top = Math.max(minTop, Math.min(baseTop + dy, maxTop));
+  const left = Math.max(pad, Math.min(baseLeft, maxLeft));
+  const top = Math.max(minTop, Math.min(baseTop, maxTop));
 
   const roundedLeft = Math.round(left);
   const roundedTop = Math.round(top);
@@ -113,9 +137,8 @@ const NON_DRAG_SELECTOR =
   "textarea, input, select, button, a, .af-comment-body, .af-source-hint-chip, [data-no-drag='true']";
 
 export interface CardDragOptions {
-  getDragOffset: () => PopoverDragOffset | null;
-  getCurrentPlacement: () => "above" | "below";
-  onDragOffsetChange: (offset: PopoverDragOffset) => void;
+  /** Called as the card is dragged, with where it should now sit (viewport rect). */
+  onCardMove: (card: { left: number; top: number; height: number }) => void;
 }
 
 /**
@@ -145,18 +168,15 @@ export function attachCardDragBehavior(
 
     const startClientX = e.clientX;
     const startClientY = e.clientY;
-    const initial = opts.getDragOffset();
-    const baseDx = initial?.dx ?? 0;
-    const baseDy = initial?.dy ?? 0;
-    const lockedPlacement = initial?.placement ?? opts.getCurrentPlacement();
+    const start = (target.closest(".af-popover-card") as HTMLElement).getBoundingClientRect();
 
     host.classList.add("is-dragging");
 
     const onWindowMouseMove = (moveEv: MouseEvent) => {
-      opts.onDragOffsetChange({
-        dx: baseDx + (moveEv.clientX - startClientX),
-        dy: baseDy + (moveEv.clientY - startClientY),
-        placement: lockedPlacement,
+      opts.onCardMove({
+        left: start.left + (moveEv.clientX - startClientX),
+        top: start.top + (moveEv.clientY - startClientY),
+        height: start.height,
       });
     };
 

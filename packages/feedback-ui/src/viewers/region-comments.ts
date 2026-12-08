@@ -22,6 +22,7 @@ import { markerSlug } from "../ui/format.js";
 import {
   attachCardDragBehavior,
   copyTextToClipboard,
+  dragOffsetFrom,
   openContextMenu,
   type PopoverAnchorCoords,
   type PopoverDragOffset,
@@ -77,7 +78,6 @@ export function createRegionComments(host: RegionCommentsHost) {
   let draftBody = "";
   const replyDrafts = new Map<ThreadId, string>();
   const dragOffsets = new Map<string, PopoverDragOffset>();
-  let placement: "above" | "below" = "below";
 
   const holdsText = (): boolean => draft !== null && draftBody.trim().length > 0;
 
@@ -104,15 +104,13 @@ export function createRegionComments(host: RegionCommentsHost) {
   function reposition(): void {
     const card = popoverHost.querySelector(".af-popover-card") as HTMLElement | null;
     if (!card) return;
-    placement = positionFloatingPopover(card, anchor(), { dragOffset: dragOffset() }).placement;
+    positionFloatingPopover(card, anchor(), { dragOffset: dragOffset() });
   }
 
   const detachCardDrag = attachCardDragBehavior(popoverHost, {
-    getDragOffset: dragOffset,
-    getCurrentPlacement: () => placement,
-    onDragOffsetChange: (offset) => {
+    onCardMove: (card) => {
       const key = dragKey();
-      if (key) dragOffsets.set(key, offset);
+      if (key) dragOffsets.set(key, dragOffsetFrom(anchor(), card));
       reposition();
     },
   });

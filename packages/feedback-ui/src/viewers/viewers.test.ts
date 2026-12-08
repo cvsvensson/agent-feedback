@@ -941,10 +941,18 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     assert.equal(popoverCard.style.position, "fixed");
     assert.ok(Number.parseInt(String(popoverCard.style.top), 10) >= 40);
 
-    // Dragging floating card stores persistent (dx, dy) that survives update()
+    // A dragged card keeps its place through update()
     const dragBar = popoverCard.querySelector(".af-floating-drag-bar")!;
     const beforeLeft = Number.parseInt(String(popoverCard.style.left), 10);
     const beforeTop = Number.parseInt(String(popoverCard.style.top), 10);
+    popoverCard.getBoundingClientRect = () => ({
+      left: beforeLeft,
+      top: beforeTop,
+      right: beforeLeft + 340,
+      bottom: beforeTop + popoverCard.offsetHeight,
+      width: 340,
+      height: popoverCard.offsetHeight,
+    });
     const popoverHost = miniContainer.querySelector(".af-popover-host")!;
     for (const fn of popoverHost.listeners.get("mousedown") ?? []) {
       fn({
@@ -967,7 +975,7 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
     assert.equal(draggedLeft, beforeLeft + 60);
     assert.equal(draggedTop, beforeTop + 45);
 
-    // Trigger live update() -> (dx, dy) drag offset MUST remain intact!
+    // After a live update() the drag offset is intact
     instance.update({
       target,
       content: {

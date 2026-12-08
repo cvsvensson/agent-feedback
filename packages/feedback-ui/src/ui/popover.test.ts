@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { positionFloatingPopover } from "./popover.js";
+import { dragOffsetFrom, positionFloatingPopover } from "./popover.js";
 
 function installViewport(width: number, height: number): () => void {
   const g = globalThis as Record<string, unknown>;
@@ -22,7 +22,7 @@ function makeFakePopover(w = 340, h = 220): HTMLElement {
   } as unknown as HTMLElement;
 }
 
-test("positionFloatingPopover measures offsetHeight for smart above/below placement (top >= 40) and preserves (dx, dy) drag offset", () => {
+test("positionFloatingPopover measures offsetHeight for smart above/below placement (top >= 40) and keeps a dragged card's side of its box", () => {
   const restore = installViewport(1000, 700);
   try {
     // 1. Box near upper area -> plenty of space below -> places below target rect without covering it
@@ -73,16 +73,19 @@ test("positionFloatingPopover measures offsetHeight for smart above/below placem
     assert.equal(pos4.left, 12);
     assert.ok(pos4.top >= 40);
 
-    // 5. Persistent (dx, dy) drag offset shifts position cleanly and keeps locked placement even if height grows
-    const cardDragged = makeFakePopover(340, 280);
+    // 5. A card dragged right of and above its box keeps its distance from those edges when the box grows
+    const cardDragged = makeFakePopover(300, 200);
+    const offset = dragOffsetFrom(
+      { left: 100, top: 300, width: 100, height: 50 },
+      { left: 220, top: 80, height: 200 }
+    );
     const pos5 = positionFloatingPopover(
       cardDragged,
-      { left: 100, top: 120, width: 200, height: 100 },
-      { dragOffset: { dx: 150, dy: -40, placement: "below" } }
+      { left: 50, top: 350, width: 200, height: 100 },
+      { dragOffset: offset }
     );
-    assert.equal(pos5.placement, "below");
-    assert.equal(pos5.left, 250);
-    assert.equal(pos5.top, 228 - 40);
+    assert.equal(pos5.left, 270);
+    assert.equal(pos5.top, 130);
   } finally {
     restore();
   }

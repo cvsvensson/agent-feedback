@@ -402,12 +402,19 @@ function boxUnmoved(before, after, when) {
   );
 }
 
-/** Where the open card sits relative to its selected marker (left edges; card top to marker bottom). */
+/**
+ * Where the open card sits relative to its selected marker: its left edge from the marker's right
+ * edge if it lies wholly right of it, else from its left edge; its top edge from the marker's top
+ * if it lies wholly above it, else from its bottom.
+ */
 async function cardFromMarker(ctx) {
   const o = await ctx.page.eval(() => {
     const card = __t.rect(__t.card());
     const marker = __t.rect(__t.shown(".af-spatial-box.is-selected")[0]);
-    return card && marker && { dx: card.left - marker.left, dy: card.top - marker.bottom };
+    return card && marker && {
+      dx: card.left - (card.left >= marker.right ? marker.right : marker.left),
+      dy: card.top - (card.bottom <= marker.top ? marker.top : marker.bottom),
+    };
   });
   expect(o, "no open card with a selected marker");
   return o;
@@ -994,6 +1001,23 @@ export const checks = [
       await ctx.page.drag(a.x, a.y, a.x - 60, a.y);
     });
     await cardFollows(ctx, offset, "Fit", () => stripControl(ctx, "Fit"));
+  }),
+  doc("sample.png", "a card dragged beside its marker stays clear of it when the image zooms in and out", "DESIGN §6.2 Thread Cards, ImageSvgViewer", async (ctx) => {
+    await clickLeftmostOpenTag(ctx);
+    await cardText(ctx);
+    const marker = await rectOf(ctx, ".af-spatial-box.is-selected");
+    const card = await rectOf(ctx, ".af-popover-card");
+    await dragCard(ctx, Math.round(marker.right + 16 - card.left), Math.round(marker.top - card.top));
+    // Each step zooms by about 1.12: the marker doubles in width, well past the 16 px gap, then shrinks.
+    for (const delta of [...Array(7).fill(-100), ...Array(10).fill(100)]) {
+      const what = delta < 0 ? "zooming in" : "zooming out";
+      const m = center(await rectOf(ctx, ".af-spatial-box.is-selected"));
+      await ctx.page.wheel(m.x, m.y, delta, { modifiers: CTRL });
+      await steady(ctx, "the card", () => cardFromMarker(ctx));
+      const [c, b] = await ctx.page.eval(() => [__t.rect(__t.card()), __t.rect(__t.shown(".af-spatial-box.is-selected")[0])]);
+      expect(c.left >= b.right, `after ${what} the card (left ${Math.round(c.left)}) overlaps its marker (right ${Math.round(b.right)})`);
+    }
+    await stripControl(ctx, "Fit");
   }),
   doc("sample.png", "Reply on a card adds the note to the comment, which stays open", "DESIGN §6.2 Thread Cards", async (ctx) => {
     await replyOnCard(ctx, "sample.png", "Viewer test: a reply on the image card.");
