@@ -56,10 +56,12 @@ pub fn run(args: DistArgs) -> Result<()> {
     copy_dir_clean(&ui_dist, &ext_media)
         .context("failed copying UI dist into packages/vscode-extension/media")?;
 
-    // 3. Build release agent-feedback binary into target/dist to avoid target/debug file locks.
-    build_release_binary(&root, triple)?;
+    // 3. Build release agent-feedback binaries into target/dist to avoid target/debug file locks.
+    // The extension's webviews load `media/`, so its binary leaves out the embedded viewer;
+    // the standalone binary serves the viewer over HTTP and keeps it.
+    build_release_binary(&root, triple, false)?;
 
-    // 4. Copy release binary into extension/bin, dist/, and best-effort target/release/.
+    // 4. Copy release binaries into extension/bin, dist/, and best-effort target/release/.
     let exe = match platform {
         Some(p) if p.starts_with("win32") => ".exe",
         None if cfg!(windows) => ".exe",
@@ -86,6 +88,8 @@ pub fn run(args: DistArgs) -> Result<()> {
     fs::create_dir_all(&ext_bin_dir)?;
     let ext_bin = ext_bin_dir.join(&bin_name);
     copy_executable(&built_bin, &ext_bin)?;
+
+    build_release_binary(&root, triple, true)?;
 
     let dist_dir = root.join("dist");
     fs::create_dir_all(&dist_dir)?;
@@ -169,18 +173,19 @@ fn build_vscode_extension(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_release_binary(root: &Path, triple: Option<&str>) -> Result<()> {
+fn build_release_binary(root: &Path, triple: Option<&str>, embed_ui: bool) -> Result<()> {
     let cargo_bin = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut args = vec![
         "build",
         "--release",
         "-p",
         "agent-feedback",
-        "--features",
-        "feedback-server/embed-ui",
         "--target-dir",
         "target/dist",
     ];
+    if embed_ui {
+        args.extend(["--features", "feedback-server/embed-ui"]);
+    }
     if let Some(triple) = triple {
         args.extend(["--target", triple]);
     }
