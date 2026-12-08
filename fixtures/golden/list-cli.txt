@@ -1,5 +1,6 @@
-Threads: 13 total (open: 9, resolved: 4) — showing 13 of 13
-[00000013] [open    ] [local] typst/sample.pdf (1 comment) — Say what goes wrong with line offsets.
+Threads: 14 total (open: 10, resolved: 4) — showing 14 of 14
+[00000014] [open    ] [local] typst/sample.pdf (1 comment) — Say what goes wrong with line offsets.
+[00000013] [open    ] [pdf_annotation by Ben] reviewed.pdf (2 comments) — Which compiled artifacts? Name them here.
 [00000012] [resolved] [local] sample.py (1 comment) — Check that both imports are used.
 [00000011] [resolved] [local] sample.md (2 comments) — Should the title say 'Architecture overview'?
 [00000010] [resolved] [local] sample.png (2 comments) — The y-axis has no labels.

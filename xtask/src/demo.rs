@@ -9,15 +9,17 @@ use anyhow::{bail, Context, Result};
 use feedback_app::{FeedbackService, ServiceConfig};
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, AuthorKind, BlobRef, CreateFeedbackRequest,
-    DiffBasis, DiffChangeKind, DiffSide, Geometry2D, LineSpan, ListFeedbackQuery,
+    DiffBasis, DiffChangeKind, DiffSide, Geometry2D, IncomingDecisionRequest, LineSpan,
+    ListFeedbackQuery,
     MarkdownBlockKind, MediaType, NormRect, PdfPageHighlight, ReplyFeedbackRequest,
-    ResolveFeedbackRequest, SafeRelativePath, StatusCounts, TextQuote, ViewportInfo,
+    ResolveFeedbackRequest, SafeRelativePath, StatusCounts, TextQuote, ThreadRef, ViewportInfo,
 };
 use feedback_store::{default_data_dir, StoreLayout};
 
 use crate::build::workspace_root;
 
 const CHECKLIST: &str = include_str!("demo_checklist.md");
+const KEPT_NOTE: &str = "Which compiled artifacts? Name them here.";
 const COPIED_FIXTURES: [&str; 6] = [
     "sample.py",
     "sample.md",
@@ -87,6 +89,7 @@ pub fn create(fixtures: &Path, folder: &Path, data_dir: &Path) -> Result<StatusC
     }
     let svc = FeedbackService::open(ServiceConfig::new(folder).with_data_dir(data_dir))?;
     seed(&svc, &fs::read(folder.join("sample.png"))?)?;
+    keep_annotation(&svc)?;
     Ok(svc
         .list_feedback(&ListFeedbackQuery {
             include_incoming: true,
@@ -133,7 +136,8 @@ fn git(folder: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// `sample.pdf` with comments by two other readers: a highlight, and a note with a reply.
+/// `sample.pdf` with comments by two other readers: a highlight, a note with a reply, and the
+/// note the demo keeps ([`KEPT_NOTE`]).
 fn annotated_pdf(sample_pdf: &[u8]) -> Result<Vec<u8>> {
     use lopdf::{dictionary, Document, Object};
 
@@ -173,8 +177,18 @@ fn annotated_pdf(sample_pdf: &[u8]) -> Result<Vec<u8>> {
         "NM" => Object::string_literal("demo-reply"),
         "IRT" => Object::Reference(note),
     });
-    doc.get_dictionary_mut(page_id)?
-        .set("Annots", vec![highlight.into(), note.into(), reply.into()]);
+    let kept = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![400.into(), 640.into(), 424.into(), 664.into()],
+        "Contents" => Object::string_literal(KEPT_NOTE),
+        "T" => Object::string_literal("Ben"),
+        "NM" => Object::string_literal("demo-kept-note"),
+    });
+    doc.get_dictionary_mut(page_id)?.set(
+        "Annots",
+        vec![highlight.into(), note.into(), reply.into(), kept.into()],
+    );
     let mut out = Vec::new();
     doc.save_to(&mut out)?;
     Ok(out)
@@ -323,6 +337,30 @@ fn seed(svc: &FeedbackService, png: &[u8]) -> Result<()> {
         "Check that both imports are used.",
     )?;
     resolve(svc, &imports, AuthorKind::User, None)?;
+    Ok(())
+}
+
+/// Keeps the imported [`KEPT_NOTE`] and answers it, so it is open alongside the user's own
+/// comments.
+fn keep_annotation(svc: &FeedbackService) -> Result<()> {
+    let incoming = svc.list_feedback(&ListFeedbackQuery {
+        include_incoming: true,
+        ..ListFeedbackQuery::default()
+    })?;
+    let id = incoming
+        .items
+        .iter()
+        .find(|s| s.incoming && s.first_comment == KEPT_NOTE)
+        .context("reviewed.pdf's kept note was not imported")?
+        .id
+        .to_string();
+    svc.adopt_feedback(&IncomingDecisionRequest {
+        threads: vec![ThreadRef {
+            id: id.clone(),
+            expected_etag: None,
+        }],
+    })?;
+    reply(svc, &id, AuthorKind::User, "Yes, name them in sample.tex.")?;
     Ok(())
 }
 
@@ -521,7 +559,7 @@ mod tests {
                 counts.awaiting_review,
                 counts.resolved
             ),
-            (2, 8, 2, 4)
+            (2, 9, 2, 4)
         );
     }
 }

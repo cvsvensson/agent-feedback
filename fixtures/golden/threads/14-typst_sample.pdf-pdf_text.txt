@@ -60,7 +60,7 @@
       }
     ],
     "created_at": "<time>",
-    "id": "00000013-0000-4000-8000-000000000013",
+    "id": "00000014-0000-4000-8000-000000000014",
     "schema_version": 1,
     "source_hints": [
       {
@@ -117,7 +117,7 @@
 }
 
 # CLI get --embed-images
-Thread 00000013 (00000013-0000-4000-8000-000000000013)
+Thread 00000014 (00000014-0000-4000-8000-000000000014)
 Status: open | ETag: <sha256>
 Created: <time> | Updated: <time>
 Origin: local

@@ -2,9 +2,9 @@
   "counts": {
     "awaiting_review": 2,
     "incoming": 0,
-    "open": 9,
+    "open": 10,
     "resolved": 4,
-    "total": 13
+    "total": 14
   },
   "items": [
     {
@@ -25,16 +25,47 @@
       "etag": "<sha256>",
       "first_comment": "Say what goes wrong with line offsets.",
       "has_snapshot": false,
-      "id": "00000013-0000-4000-8000-000000000013",
+      "id": "00000014-0000-4000-8000-000000000014",
       "origin": {
         "kind": "local"
       },
       "quote_excerpt": "Instead of storing\nfragile line offsets alone",
       "selector_kind": "pdf_text",
-      "short_id": "00000013",
+      "short_id": "00000014",
       "status": "open",
       "target_path": "typst/sample.pdf",
       "target_summary": "typst/sample.pdf",
+      "updated_at": "<time>"
+    },
+    {
+      "best_source_hint": {
+        "confidence": "heuristic",
+        "lines": {
+          "end_line": 13,
+          "start_line": 12
+        },
+        "path": "sample.tex",
+        "resolver": "heuristic"
+      },
+      "comment_count": 2,
+      "created_at": "<time>",
+      "drift_status": {
+        "kind": "exact"
+      },
+      "etag": "<sha256>",
+      "first_comment": "Which compiled artifacts? Name them here.",
+      "has_snapshot": false,
+      "id": "00000013-0000-4000-8000-000000000013",
+      "last_comment": "Yes, name them in sample.tex.",
+      "origin": {
+        "author": "Ben",
+        "kind": "pdf_annotation"
+      },
+      "selector_kind": "spatial_region",
+      "short_id": "00000013",
+      "status": "open",
+      "target_path": "reviewed.pdf",
+      "target_summary": "reviewed.pdf",
       "updated_at": "<time>"
     },
     {
@@ -330,5 +361,5 @@
       "updated_at": "<time>"
     }
   ],
-  "total_matched": 13
+  "total_matched": 14
 }

@@ -623,7 +623,7 @@ export const checks = [
     ["sample.md", ["2 open", "Resolved (1)"]],
     // The comment on the uncommitted change belongs to the diff, not to the file.
     ["sample.py", ["2 open", "1 to review", "Resolved (1)"]],
-    ["reviewed.pdf", ["2 incoming"]],
+    ["reviewed.pdf", ["1 open", "2 incoming"]],
   ].map(([file, labels]) =>
     doc(file, `top strip shows ${labels.join(", ")} and hides zero counts`, "checklist: strip; DESIGN §6.2 Single Top Strip", async (ctx) => {
       await open(ctx, file);
@@ -1078,19 +1078,15 @@ export const checks = [
     }, text);
     expect(brightness > 0.5, `the heading's area has brightness ${brightness.toFixed(2)} (0 black, 1 white)`);
   }),
-  doc("reviewed.pdf", "nothing is drawn until 2 incoming is used; then a grey dotted marker and a card that asks", "checklist: reviewed.pdf; DESIGN §6.2 Markers, Thread Cards", async (ctx) => {
+  doc("reviewed.pdf", "no Incoming marker is drawn until 2 incoming is used; then a grey dotted marker and a card that asks", "checklist: reviewed.pdf; DESIGN §6.2 Markers, Thread Cards", async (ctx) => {
     await open(ctx, "reviewed.pdf");
-    const markers = ".af-pdf-text-highlight, .af-spatial-box, .af-spatial-tag, .af-spatial-pin-group";
-    same(await ctx.page.eval((s) => __t.shown(s).length, markers), 0, "markers before 2 incoming is used");
+    const incoming = ".af-spatial-incoming";
+    same(await ctx.page.eval((s) => __t.shown(s).length, incoming), 0, "Incoming markers before 2 incoming is used");
     await clickButton(ctx, ".af-top-strip-right", "2 incoming");
     const text = await cardText(ctx);
     expect(text.includes("Annotation found in reviewed.pdf by Ana. Keep it as a comment?"), `card says "${text.slice(0, 120)}"`);
     expect(!/\bYou\b/.test(text), "the card attributes the annotation to the user");
-    const marker = await ctx.page.eval((s) => {
-      const m = __t.shown(s)[0];
-      return m && { cls: m.className.baseVal ?? m.className, dash: getComputedStyle(m).strokeDasharray };
-    }, markers);
-    expect(marker && marker.cls.includes("af-spatial-incoming"), `marker: ${JSON.stringify(marker)}`);
+    expect(await ctx.page.eval((s) => __t.shown(s).length > 0, incoming), "no Incoming marker after 2 incoming is used");
     const buttons = await ctx.page.eval(() => __t.shown(".af-thread-action-row button", __t.card()).map((b) => b.textContent.trim()));
     same(buttons, ["Keep", "Delete"], "card actions");
     await expectCardInsideViewport(ctx);
@@ -1100,10 +1096,10 @@ export const checks = [
     await ctx.page.eval(() => (window.__copied = []));
     const first = await cardText(ctx);
     await clickButton(ctx, ".af-popover-card", "Keep");
-    await stripIs(ctx, ["1 open", "1 incoming"]);
+    await stripIs(ctx, ["2 open", "1 incoming"]);
     const kept = (await threads(ctx, "reviewed.pdf")).filter((d) => !d.item.incoming);
-    same(kept.length, 1, "kept comments on the server");
-    expect(first.includes(kept[0].item.comments[0].body), "kept a different annotation than the card showed");
+    same(kept.length, 2, "kept comments on the server");
+    expect(kept.some((d) => first.includes(d.item.comments[0].body)), "kept a different annotation than the card showed");
     await ctx.page.waitFor("the from PDF tag", () => __t.shown(".af-origin-tag").some((t) => t.textContent === "from PDF"));
     await closeCard(ctx);
   }),
@@ -1112,11 +1108,11 @@ export const checks = [
     await cardText(ctx);
     expect(!(await ctx.page.eval(() => __t.buttonIn(__t.card(), "Copy"))), "an Incoming card offers Copy");
     await clickButton(ctx, ".af-popover-card", "Delete");
-    await stripIs(ctx, ["1 open"]);
+    await stripIs(ctx, ["2 open"]);
     await ctx.page.reload();
     await ctx.page.waitFor("reviewed.pdf to render", READY.pdf);
     await sleep(400);
-    await stripIs(ctx, ["1 open"]);
+    await stripIs(ctx, ["2 open"]);
     same((await threads(ctx, "reviewed.pdf")).filter((d) => d.item.incoming).length, 0, "Incoming left on the server");
     same(await ctx.page.eval(() => window.__copied), [], "clipboard writes");
   }),

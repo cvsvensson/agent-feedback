@@ -147,21 +147,19 @@ fn thread_file_name(n: usize, detail: &Value) -> String {
 }
 
 fn assert_no_incoming(seeded: &Seeded, surface: &str, output: &str) {
+    let service = seeded.service();
     for id in &seeded.incoming {
         assert!(
             !output.contains(&id[..8]),
             "{surface} shows Incoming thread {id}"
         );
-    }
-    for text in [
-        "Could this section open",
-        "Which batch sizes",
-        "pdf_annotation",
-    ] {
-        assert!(
-            !output.contains(text),
-            "{surface} shows Incoming text `{text}`"
-        );
+        for comment in service.get_feedback(id).unwrap().item.comments {
+            assert!(
+                !output.contains(&comment.body),
+                "{surface} shows Incoming text `{}`",
+                comment.body
+            );
+        }
     }
 }
 

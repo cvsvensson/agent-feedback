@@ -931,6 +931,95 @@
     "item": {
       "anchor": {
         "selector": {
+          "geometry": {
+            "h": 0.030303030303030276,
+            "kind": "rect",
+            "w": 0.039215686274509776,
+            "x": 0.6535947712418301,
+            "y": 0.16161616161616163
+          },
+          "kind": "spatial_region",
+          "nearby_text": "AgentFeedback anchors review comments deterministically across compiled artifacts. Instead of storing fragile line offsets alone, each anchor preserves both a s",
+          "page": 1,
+          "viewport": {
+            "height": 792.0,
+            "rotation_deg": 0,
+            "width": 612.0
+          }
+        },
+        "target": {
+          "git_head_oid": "<oid>",
+          "kind": "workspace_file",
+          "media_type": "pdf",
+          "path": "reviewed.pdf",
+          "sha256": "<sha256>"
+        }
+      },
+      "comments": [
+        {
+          "author": "user",
+          "body": "Which compiled artifacts? Name them here.",
+          "created_at": "<time>",
+          "id": "<uuid>",
+          "imported": true
+        },
+        {
+          "author": "user",
+          "body": "Yes, name them in sample.tex.",
+          "created_at": "<time>",
+          "id": "<uuid>"
+        }
+      ],
+      "created_at": "<time>",
+      "id": "00000013-0000-4000-8000-000000000013",
+      "origin": {
+        "author": "Ben",
+        "kind": "pdf_annotation"
+      },
+      "schema_version": 1,
+      "source_hints": [
+        {
+          "confidence": "heuristic",
+          "lines": {
+            "end_line": 13,
+            "start_line": 12
+          },
+          "path": "sample.tex",
+          "resolver": "heuristic"
+        }
+      ],
+      "status": "open",
+      "updated_at": "<time>"
+    },
+    "resolution": {
+      "confidence": "deterministic",
+      "resolved_selector": {
+        "geometry": {
+          "h": 0.030303030303030276,
+          "kind": "rect",
+          "w": 0.039215686274509776,
+          "x": 0.6535947712418301,
+          "y": 0.16161616161616163
+        },
+        "kind": "spatial_region",
+        "nearby_text": "AgentFeedback anchors review comments deterministically across compiled artifacts. Instead of storing fragile line offsets alone, each anchor preserves both a s",
+        "page": 1,
+        "viewport": {
+          "height": 792.0,
+          "rotation_deg": 0,
+          "width": 612.0
+        }
+      },
+      "status": {
+        "kind": "exact"
+      }
+    }
+  },
+  {
+    "etag": "<sha256>",
+    "item": {
+      "anchor": {
+        "selector": {
           "kind": "pdf_text",
           "quote": {
             "exact": "Instead of storing\nfragile line offsets alone",
@@ -987,7 +1076,7 @@
         }
       ],
       "created_at": "<time>",
-      "id": "00000013-0000-4000-8000-000000000013",
+      "id": "00000014-0000-4000-8000-000000000014",
       "schema_version": 1,
       "source_hints": [
         {

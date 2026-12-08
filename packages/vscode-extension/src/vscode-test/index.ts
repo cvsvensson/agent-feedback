@@ -184,16 +184,16 @@ const checks: Check[] = [
   {
     name: "sidebar and status bar after opening",
     checklist:
-      "Right after opening: sidebar Incoming (2) with reviewed.pdf (2), Open (8), To review (2), Resolved (2) collapsed; status bar; git status lists only sample.py",
+      "Right after opening: sidebar Incoming (2) with reviewed.pdf (2), Open (9), To review (2), Resolved (2) collapsed; status bar; git status lists only sample.py",
     async run(api) {
       await waitFor("the seeded comments in the sidebar", () => {
         const c = counts(api);
-        return c.open === 8 && c.incoming === 2 && c.review === 2 && c.resolved === 2;
+        return c.open === 9 && c.incoming === 2 && c.review === 2 && c.resolved === 2;
       });
       const s = sections(api);
       assert.deepEqual(
         api.sidebar().map((g) => g.item.label),
-        ["Incoming (2)", "Open (8)", "To review (2)", "Resolved (2)"]
+        ["Incoming (2)", "Open (9)", "To review (2)", "Resolved (2)"]
       );
       assert.deepEqual(
         s.get("incoming")!.group.children.map((c) => c.item.label),
@@ -203,7 +203,7 @@ const checks: Check[] = [
         s.get("resolved")!.group.item.collapsibleState,
         vscode.TreeItemCollapsibleState.Collapsed
       );
-      assert.equal(api.statusBarText(), "$(clippy) Copy 8 open · 2 to review · 2 incoming");
+      assert.equal(api.statusBarText(), "$(clippy) Copy 9 open · 2 to review · 2 incoming");
       assert.equal(gitStatus(), "M sample.py");
     },
   },
@@ -271,22 +271,22 @@ const checks: Check[] = [
   {
     name: "stepping next/previous",
     checklist:
-      "Stepping: Alt+] opens the first open comment (sample.py 21–23) with 1/8; Alt+] and Alt+[ move through the 8 open comments in the order they were written, opening the PDF and image viewers on their comments",
+      "Stepping: Alt+] opens the first open comment (sample.py 21–23) with 1/9; Alt+] and Alt+[ move through the 9 open comments in the order they were written, opening the PDF and image viewers on their comments",
     async run(api) {
       await closeAllEditors();
       const open = sections(api).get("open")!.threads;
       const order = open.map(threadId);
-      assert.equal(order.length, 8);
+      assert.equal(order.length, 9);
       assert.ok(String(open[0]!.item.label).startsWith("sample.py:21"));
       const viewers = new Set<string>();
       const step = async (command: string, i: number) => {
         toWebviews.length = 0;
         await vscode.commands.executeCommand(command);
-        await waitFor(`step ${i + 1}/8`, () => api.activeThreadId() === order[i]);
+        await waitFor(`step ${i + 1}/9`, () => api.activeThreadId() === order[i]);
         const native = api.editorThreads().find((t) => t.id === order[i]);
         if (native) {
           assert.ok(
-            native.thread.label?.startsWith(`${i + 1}/8 · AgentFeedback`),
+            native.thread.label?.startsWith(`${i + 1}/9 · AgentFeedback`),
             native.thread.label
           );
         }
@@ -295,22 +295,22 @@ const checks: Check[] = [
         if (file && viewType) {
           viewers.add(viewType);
           await waitFor(`the ${viewType} tab for ${file}`, () => isActiveCustomEditor(viewType, file));
-          await waitFor(`the viewer told to show ${i + 1}/8`, () =>
+          await waitFor(`the viewer told to show ${i + 1}/9`, () =>
             toWebviews.some(
               (m) =>
                 m.type === "webview.selectThread" &&
                 m.threadId === order[i] &&
                 m.reviewIndex === i + 1 &&
-                m.reviewTotal === 8
+                m.reviewTotal === 9
             )
           );
         }
       };
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 9; i++) {
         await step("agentFeedback.nextThread", i);
       }
       await step("agentFeedback.nextThread", 0);
-      await step("agentFeedback.prevThread", 7);
+      await step("agentFeedback.prevThread", 8);
       assert.deepEqual([...viewers].sort(), Object.values(VIEWER_FOR).sort(), "viewers stepped through");
       await closeAllEditors();
     },
@@ -318,7 +318,7 @@ const checks: Check[] = [
   {
     name: "copy open feedback for the agent",
     checklist:
-      "Copying for the agent: the status-bar copy gives a prompt for the 8 open comments; Incoming annotations are not included",
+      "Copying for the agent: the status-bar copy gives a prompt for the 9 open comments, the kept annotation labelled; Incoming annotations are not included",
     async run(api) {
       await closeAllEditors();
       const saved = await vscode.env.clipboard.readText();
@@ -330,14 +330,14 @@ const checks: Check[] = [
           prompt.startsWith("Feedback from the user on workspace `demo-workspace`"),
           prompt.slice(0, 200)
         );
-        assert.equal(itemCount(prompt), 8);
+        assert.equal(itemCount(prompt), 9);
         for (const id of idsIn(api, "open")) {
           assert.ok(prompt.includes(`[${id.slice(0, 8)}]`), `open thread ${id} missing`);
         }
         for (const id of idsIn(api, "incoming")) {
           assert.ok(!prompt.includes(id.slice(0, 8)), `incoming thread ${id} included`);
         }
-        assert.ok(!prompt.includes("reviewed.pdf"));
+        assert.ok(prompt.includes("from a PDF annotation the user wants addressed"));
       } finally {
         await vscode.env.clipboard.writeText(saved);
       }
