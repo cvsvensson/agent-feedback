@@ -137,10 +137,6 @@ fn artifact_key(workspace_root: &Path, target: &ArtifactTarget) -> Option<Artifa
             let effective_sha = Sha256Hex::hash_bytes(&composite);
             Some((effective_sha, path.clone()))
         }
-        ArtifactTarget::ExternalArtifact { sha256, .. } => {
-            let placeholder = SafeRelativePath::new("_external").ok()?;
-            Some((sha256.clone(), placeholder))
-        }
         ArtifactTarget::GitDiffEntry {
             new_path,
             new_sha256: Some(sha),

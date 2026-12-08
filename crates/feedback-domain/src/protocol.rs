@@ -94,8 +94,7 @@ pub struct FeedbackSummary {
     pub awaiting_review: bool,
     pub selector_kind: SelectorKind,
     pub target_summary: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_path: Option<SafeRelativePath>,
+    pub target_path: SafeRelativePath,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub best_source_hint: Option<SourceHint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,7 +169,7 @@ impl FeedbackSummary {
             awaiting_review: item.awaiting_review,
             selector_kind: item.anchor.selector.kind(),
             target_summary: item.anchor.target.summary_label(),
-            target_path: item.anchor.target.path().cloned(),
+            target_path: item.anchor.target.path().clone(),
             best_source_hint,
             quote_excerpt,
             has_snapshot,

@@ -245,7 +245,7 @@ impl FeedbackService {
         let normalized_prefix = prefix.map(|p| p.trim().trim_start_matches("./"));
 
         let counts_by_path =
-            self.thread_counts(|target| target.path().map(|path| path.as_str().to_string()))?;
+            self.thread_counts(|target| Some(target.path().as_str().to_string()))?;
 
         let in_prefix = |rel: &SafeRelativePath| {
             normalized_prefix.is_none_or(|pref| pref.is_empty() || rel.as_str().starts_with(pref))
@@ -359,9 +359,9 @@ impl FeedbackService {
                     }
                 }
             }
-            ArtifactTarget::GitDiffEntry { .. } | ArtifactTarget::ExternalArtifact { .. } => Err(
-                AppError::Unsupported("only workspace files can be read".to_string()),
-            ),
+            ArtifactTarget::GitDiffEntry { .. } => Err(AppError::Unsupported(
+                "only workspace files can be read".to_string(),
+            )),
         }
     }
 
@@ -558,7 +558,7 @@ impl FeedbackService {
         let Some((path, lines)) = item.commented_text_file() else {
             return Ok(None);
         };
-        let bytes = match target_bytes.filter(|_| item.anchor.target.path() == Some(path)) {
+        let bytes = match target_bytes.filter(|_| item.anchor.target.path() == path) {
             Some(bytes) => bytes,
             None => {
                 let Ok(abs_path) = self.resolve_jailed_path(path) else {

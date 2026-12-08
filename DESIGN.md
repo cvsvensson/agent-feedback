@@ -1,6 +1,6 @@
 # AgentFeedback — Architecture
 
-> **Summary:** A minimal, editor-independent commenting engine for attaching anchored feedback to arbitrary files (source code, Git diffs, rendered Markdown, compiled/external PDFs, and raster/SVG images) and handing them to an AI coding agent to fix. Powered by one pure-Rust binary (`agent-feedback`) exposing `--stdio-rpc`, loopback HTTP/WS (`open`), stdio MCP (`mcp`), and CLI parity, paired with a chrome-free single-document canvas (`packages/feedback-ui`) and a thin VS Code / Antigravity extension (`packages/vscode-extension`).
+> **Summary:** A minimal, editor-independent commenting engine for attaching anchored feedback to arbitrary files (source code, Git diffs, rendered Markdown, PDFs, and raster/SVG images) and handing them to an AI coding agent to fix. Powered by one pure-Rust binary (`agent-feedback`) exposing `--stdio-rpc`, loopback HTTP/WS (`open`), stdio MCP (`mcp`), and CLI parity, paired with a chrome-free single-document canvas (`packages/feedback-ui`) and a thin VS Code / Antigravity extension (`packages/vscode-extension`).
 
 ---
 
@@ -194,7 +194,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 - **`ArtifactTarget`:**
   - `WorkspaceFile { path, media_type, sha256?, git_head_oid? }` (`MediaType`: `text | markdown | pdf | raster_image | svg`)
   - `GitDiffEntry { new_path, old_path?, change_kind, basis, media_type, old_blob_oid?, new_blob_oid?, new_sha256? }` (`DiffBasis`: `WorkingTreeVsIndex | WorkingTreeVsHead | StagedVsHead | CommitRange`)
-  - `ExternalArtifact { display_name, original_path_hint?, media_type, sha256 }`
+  - Every target names a workspace path, so `FeedbackSummary.target_path` is always present. A file outside the workspace is reviewed by copying it in.
 - **`AnchorSelector`:**
   - `WholeArtifact`
   - `TextRange { lines, quote, heading_or_symbol_path }`

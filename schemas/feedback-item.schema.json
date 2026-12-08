@@ -425,37 +425,6 @@
             "basis",
             "media_type"
           ]
-        },
-        {
-          "description": "Standalone reference PDF or image outside repository source control.",
-          "type": "object",
-          "properties": {
-            "display_name": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "external_artifact"
-            },
-            "media_type": {
-              "$ref": "#/$defs/MediaType"
-            },
-            "original_path_hint": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "sha256": {
-              "$ref": "#/$defs/Sha256Hex"
-            }
-          },
-          "required": [
-            "kind",
-            "display_name",
-            "media_type",
-            "sha256"
-          ]
         }
       ]
     },

@@ -260,30 +260,20 @@ pub enum ArtifactTarget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_sha256: Option<Sha256Hex>,
     },
-    /// Standalone reference PDF or image outside repository source control.
-    ExternalArtifact {
-        display_name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        original_path_hint: Option<String>,
-        media_type: MediaType,
-        sha256: Sha256Hex,
-    },
 }
 
 impl ArtifactTarget {
     pub const fn media_type(&self) -> MediaType {
         match self {
             Self::WorkspaceFile { media_type, .. }
-            | Self::GitDiffEntry { media_type, .. }
-            | Self::ExternalArtifact { media_type, .. } => *media_type,
+            | Self::GitDiffEntry { media_type, .. } => *media_type,
         }
     }
 
-    pub fn path(&self) -> Option<&SafeRelativePath> {
+    pub const fn path(&self) -> &SafeRelativePath {
         match self {
-            Self::WorkspaceFile { path, .. } => Some(path),
-            Self::GitDiffEntry { new_path, .. } => Some(new_path),
-            Self::ExternalArtifact { .. } => None,
+            Self::WorkspaceFile { path, .. } => path,
+            Self::GitDiffEntry { new_path, .. } => new_path,
         }
     }
 
@@ -298,9 +288,6 @@ impl ArtifactTarget {
                         .as_ref()
                         .is_some_and(|old| old.as_str() == candidate)
             }
-            Self::ExternalArtifact {
-                original_path_hint, ..
-            } => original_path_hint.as_deref() == Some(candidate),
         }
     }
 
@@ -316,7 +303,6 @@ impl ArtifactTarget {
                 Some(old) if old != new_path => format!("diff:{old}->{new_path}"),
                 _ => format!("diff({change_kind:?}):{new_path}").to_lowercase(),
             },
-            Self::ExternalArtifact { display_name, .. } => format!("external:{display_name}"),
         }
     }
 
@@ -355,15 +341,6 @@ impl ArtifactTarget {
                             "new_blob_oid must not be empty when present",
                         ));
                     }
-                }
-                Ok(())
-            }
-            Self::ExternalArtifact { display_name, .. } => {
-                if display_name.trim().is_empty() {
-                    return Err(ValidationError::field(
-                        "target.display_name",
-                        "display_name must not be empty",
-                    ));
                 }
                 Ok(())
             }

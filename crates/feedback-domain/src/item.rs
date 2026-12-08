@@ -158,9 +158,9 @@ impl FeedbackItem {
     /// text, else the best source hint (such as the `.tex` behind a PDF).
     pub fn commented_text_file(&self) -> Option<(&SafeRelativePath, LineSpan)> {
         let target = &self.anchor.target;
-        if let Some(path) = target.path().filter(|_| target.media_type().is_textual()) {
+        if target.media_type().is_textual() {
             let lines = self.anchor.selector.lines().unwrap_or(LineSpan::new(1, 1));
-            return Some((path, LineSpan::new(lines.start_line, lines.end_line)));
+            return Some((target.path(), LineSpan::new(lines.start_line, lines.end_line)));
         }
         self.source_hints
             .iter()

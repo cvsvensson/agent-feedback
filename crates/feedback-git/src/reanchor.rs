@@ -40,9 +40,6 @@ pub fn reanchor(
     file_cache: &mut HashMap<String, Option<CachedArtifactBytes>>,
 ) -> AnchorResolution {
     match &item.anchor.target {
-        ArtifactTarget::ExternalArtifact { .. } => {
-            AnchorResolution::exact(item.anchor.selector.clone())
-        }
         ArtifactTarget::GitDiffEntry { .. } => reanchor_git_diff(
             workspace_root,
             &item.anchor.target,

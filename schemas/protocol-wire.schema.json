@@ -625,37 +625,6 @@
             "basis",
             "media_type"
           ]
-        },
-        {
-          "description": "Standalone reference PDF or image outside repository source control.",
-          "type": "object",
-          "properties": {
-            "display_name": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "external_artifact"
-            },
-            "media_type": {
-              "$ref": "#/$defs/MediaType"
-            },
-            "original_path_hint": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "sha256": {
-              "$ref": "#/$defs/Sha256Hex"
-            }
-          },
-          "required": [
-            "kind",
-            "display_name",
-            "media_type",
-            "sha256"
-          ]
         }
       ]
     },
@@ -1090,14 +1059,7 @@
           "$ref": "#/$defs/FeedbackStatus"
         },
         "target_path": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SafeRelativePath"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/SafeRelativePath"
         },
         "target_summary": {
           "type": "string"
@@ -1114,6 +1076,7 @@
         "status",
         "selector_kind",
         "target_summary",
+        "target_path",
         "has_snapshot",
         "first_comment",
         "comment_count",

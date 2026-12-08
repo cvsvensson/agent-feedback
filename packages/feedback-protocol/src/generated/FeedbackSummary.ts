@@ -11,7 +11,7 @@ import type { ThreadOrigin } from "./ThreadOrigin.js";
 /**
  * Compact projection returned by `list_feedback` (no base64 blobs).
  */
-export type FeedbackSummary = { id: ThreadId, short_id: string, etag: Sha256Hex, status: FeedbackStatus, awaiting_review?: boolean, selector_kind: SelectorKind, target_summary: string, target_path?: SafeRelativePath | null, best_source_hint?: SourceHint | null, quote_excerpt?: string | null, has_snapshot: boolean, 
+export type FeedbackSummary = { id: ThreadId, short_id: string, etag: Sha256Hex, status: FeedbackStatus, awaiting_review?: boolean, selector_kind: SelectorKind, target_summary: string, target_path: SafeRelativePath, best_source_hint?: SourceHint | null, quote_excerpt?: string | null, has_snapshot: boolean, 
 /**
  * Absolute path of the snapshot crop PNG.
  */

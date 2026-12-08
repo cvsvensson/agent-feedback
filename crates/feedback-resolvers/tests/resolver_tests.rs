@@ -563,7 +563,7 @@ fn markdown_blocks_skip_leading_front_matter_only() {
 }
 
 #[test]
-fn heuristic_resolver_and_pipeline_handle_external_and_non_stem_sources() {
+fn heuristic_resolver_and_pipeline_handle_unrelated_and_non_stem_sources() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("compiled.pdf"), b"%PDF-1.4\n").unwrap();
     fs::write(
@@ -609,14 +609,14 @@ fn heuristic_resolver_and_pipeline_handle_external_and_non_stem_sources() {
     assert_eq!(hints[0].confidence, SourceConfidence::Heuristic);
     assert_eq!(hints[0].resolver, "heuristic");
 
-    // 2) External PDF with unrelated text returns `[]` cleanly.
+    // 2) A PDF with unrelated text returns `[]` cleanly.
     let heuristic = HeuristicTextResolver::new();
     let external_anchor = ArtifactAnchor {
-        target: ArtifactTarget::ExternalArtifact {
-            display_name: "external-paper.pdf".to_string(),
-            original_path_hint: None,
+        target: ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("unrelated-paper.pdf").unwrap(),
             media_type: MediaType::Pdf,
-            sha256: Sha256Hex::hash_bytes(b"external-pdf"),
+            sha256: Some(Sha256Hex::hash_bytes(b"unrelated-pdf")),
+            git_head_oid: None,
         },
         selector: AnchorSelector::PdfText {
             segments: vec![PdfPageHighlight {

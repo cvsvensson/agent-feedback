@@ -8,4 +8,4 @@ import type { Sha256Hex } from "./Sha256Hex.js";
 /**
  * What artifact is being reviewed (`DESIGN.md §3.3`).
  */
-export type ArtifactTarget = { "kind": "workspace_file", path: SafeRelativePath, media_type: MediaType, sha256?: Sha256Hex | null, git_head_oid?: string | null, } | { "kind": "git_diff_entry", new_path: SafeRelativePath, old_path?: SafeRelativePath | null, change_kind: DiffChangeKind, basis: DiffBasis, media_type: MediaType, old_blob_oid?: string | null, new_blob_oid?: string | null, new_sha256?: Sha256Hex | null, } | { "kind": "external_artifact", display_name: string, original_path_hint?: string | null, media_type: MediaType, sha256: Sha256Hex, };
+export type ArtifactTarget = { "kind": "workspace_file", path: SafeRelativePath, media_type: MediaType, sha256?: Sha256Hex | null, git_head_oid?: string | null, } | { "kind": "git_diff_entry", new_path: SafeRelativePath, old_path?: SafeRelativePath | null, change_kind: DiffChangeKind, basis: DiffBasis, media_type: MediaType, old_blob_oid?: string | null, new_blob_oid?: string | null, new_sha256?: Sha256Hex | null, };

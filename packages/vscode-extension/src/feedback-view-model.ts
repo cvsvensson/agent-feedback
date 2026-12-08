@@ -60,8 +60,6 @@ function getTargetRelPath(detail: FeedbackDetail): string {
       return target.path;
     case "git_diff_entry":
       return target.new_path;
-    case "external_artifact":
-      return target.display_name;
   }
 }
 

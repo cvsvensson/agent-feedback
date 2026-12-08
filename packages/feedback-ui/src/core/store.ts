@@ -101,8 +101,6 @@ export function getTargetKey(target: ArtifactTarget | null): string | null {
       return `file:${target.path}`;
     case "git_diff_entry":
       return `diff:${target.basis.kind}:${target.new_path}`;
-    case "external_artifact":
-      return `ext:${target.sha256}`;
   }
 }
 
@@ -115,8 +113,6 @@ export function getTargetPath(
       return target.path;
     case "git_diff_entry":
       return target.new_path;
-    case "external_artifact":
-      return null;
   }
 }
 
@@ -133,8 +129,6 @@ export function targetMatchesAnyPath(
         paths.includes(target.new_path) ||
         (target.old_path ? paths.includes(target.old_path) : false)
       );
-    case "external_artifact":
-      return false;
   }
 }
 
@@ -152,20 +146,13 @@ export function targetMatchesDetail(
     );
   }
 
-  if (activeTarget.kind === "git_diff_entry") {
-    if (threadTarget.kind !== "git_diff_entry") return false;
-    const samePath =
-      threadTarget.new_path === activeTarget.new_path ||
-      (threadTarget.old_path !== undefined &&
-        threadTarget.old_path !== null &&
-        threadTarget.old_path === activeTarget.new_path);
-    return samePath && threadTarget.basis.kind === activeTarget.basis.kind;
-  }
-
-  return (
-    threadTarget.kind === "external_artifact" &&
-    threadTarget.sha256 === activeTarget.sha256
-  );
+  if (threadTarget.kind !== "git_diff_entry") return false;
+  const samePath =
+    threadTarget.new_path === activeTarget.new_path ||
+    (threadTarget.old_path !== undefined &&
+      threadTarget.old_path !== null &&
+      threadTarget.old_path === activeTarget.new_path);
+  return samePath && threadTarget.basis.kind === activeTarget.basis.kind;
 }
 
 function parseInitialTargetInput(
@@ -480,33 +467,17 @@ export class DocumentViewerStore {
     if (!target) return;
     const seq = ++this.refreshSeq;
 
-    const path = getTargetPath(target);
     const response = await this.transport.listFeedback({
-      path: path ?? undefined,
+      path: getTargetPath(target) ?? undefined,
       limit: 500,
       include_incoming: true,
     });
     if (seq !== this.refreshSeq || this.disposed) return;
 
-    const idsToLoad = new Set<ThreadId>();
-    for (const summary of response.items) {
-      if (!path) {
-        // External artifact fallback
-        if (
-          target.kind === "external_artifact" &&
-          summary.target_summary.includes(target.display_name)
-        ) {
-          idsToLoad.add(summary.id);
-        }
-      } else {
-        idsToLoad.add(summary.id);
-      }
-    }
-
     const nextMap = new Map<ThreadId, FeedbackDetail>();
-    if (idsToLoad.size > 0) {
+    if (response.items.length > 0) {
       const fetched = await Promise.all(
-        [...idsToLoad].map(async (id) => {
+        response.items.map(async ({ id }) => {
           try {
             return await this.transport.getFeedback(id);
           } catch {

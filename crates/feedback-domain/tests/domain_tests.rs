@@ -818,7 +818,7 @@ fn thread_files_without_awaiting_review_load_as_accepted() {
 }
 
 #[test]
-fn sha256_validation_diff_hunk_and_external_artifact() {
+fn sha256_validation_and_diff_hunk() {
     let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
     let digest = Sha256Hex::hash_bytes(b"hello");
     assert_eq!(digest.as_str(), expected);
@@ -829,7 +829,6 @@ fn sha256_validation_diff_hunk_and_external_artifact() {
     let bad_json = format!("\"{}\"", expected.to_uppercase());
     assert!(serde_json::from_str::<Sha256Hex>(&bad_json).is_err());
 
-    // DiffSide::Hunk & ExternalArtifact validation
     let hunk_anchor = ArtifactAnchor {
         target: ArtifactTarget::GitDiffEntry {
             new_path: SafeRelativePath::new("src/new.rs").unwrap(),
@@ -859,17 +858,6 @@ fn sha256_validation_diff_hunk_and_external_artifact() {
         },
     };
     assert!(hunk_anchor.validate().is_ok());
-
-    let ext_anchor = ArtifactAnchor {
-        target: ArtifactTarget::ExternalArtifact {
-            display_name: "reference.pdf".to_string(),
-            original_path_hint: Some("/tmp/reference.pdf".to_string()),
-            media_type: MediaType::Pdf,
-            sha256: digest,
-        },
-        selector: AnchorSelector::WholeArtifact,
-    };
-    assert!(ext_anchor.validate().is_ok());
 }
 
 proptest! {

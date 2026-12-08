@@ -448,13 +448,8 @@ fn dispatch_rpc(
                     .read_raw_workspace_file_untrusted(&path)
                     .map_err(JsonRpcError::from_app_error)?
             } else if let Some(target) = args.target {
-                let rel = target.path().ok_or_else(|| {
-                    JsonRpcError::invalid_params(
-                        "artifact.readBytes `target` must have a workspace path",
-                    )
-                })?;
                 service
-                    .read_raw_workspace_file(rel)
+                    .read_raw_workspace_file(target.path())
                     .map_err(JsonRpcError::from_app_error)?
             } else {
                 return Err(JsonRpcError::invalid_params(

@@ -15,15 +15,6 @@ test("ViewerRegistry routes PDFs, images and Markdown to their viewers and has n
   assert.equal(pdfDescriptor.id, "pdf");
   assert.equal(pdfDescriptor.priority, 10);
 
-  // External PDF -> PdfViewer
-  const extPdfDescriptor = registry.resolve({
-    kind: "external_artifact",
-    display_name: "paper.pdf",
-    media_type: "pdf",
-    sha256: "a".repeat(64),
-  });
-  assert.equal(extPdfDescriptor?.id, "pdf");
-
   // 2. Raster image & SVG -> ImageSvgViewer (priority 10)
   const pngDescriptor = registry.resolve({
     kind: "workspace_file",
