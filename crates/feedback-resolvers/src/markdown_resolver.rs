@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::{Deref, Range};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use feedback_domain::{
     AnchorSelector, ArtifactAnchor, ArtifactTarget, LineSpan, MarkdownBlockKind, MediaType,
@@ -430,9 +430,8 @@ fn strip_pandoc_citations_from_stream(chars: &[(usize, char)]) -> Vec<(usize, ch
     }
     byte_to_char_idx.push(chars.len());
 
-    let cite_re = pandoc_citation_regex();
     let mut keep = vec![true; chars.len()];
-    for m in cite_re.find_iter(&joined) {
+    for m in PANDOC_CITATION.find_iter(&joined) {
         let start_idx = byte_to_char_idx[m.start()];
         let end_idx = byte_to_char_idx[m.end()];
         for flag in &mut keep[start_idx..end_idx] {
@@ -448,14 +447,13 @@ fn strip_pandoc_citations_from_stream(chars: &[(usize, char)]) -> Vec<(usize, ch
 }
 
 fn strip_pandoc_citations_plain(input: &str) -> String {
-    let re = pandoc_citation_regex();
-    let stripped = re.replace_all(input, "");
+    let stripped = PANDOC_CITATION.replace_all(input, "");
     normalize_text(&stripped)
 }
 
-fn pandoc_citation_regex() -> Regex {
+static PANDOC_CITATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[[^\[\]]*@[A-Za-z0-9_:.#$%&\-+?<>~/]+[^\[\]]*\]").expect("valid citation regex")
-}
+});
 
 fn locate_markdown_block(
     source: &str,

@@ -132,7 +132,9 @@ pub fn reanchor(
     }
 }
 
-fn collapse_whitespace(text: &str) -> String {
+/// Markdown quotes are compared with whitespace collapsed and nothing else: the viewer joins
+/// source lines with a space, so NFKC or de-hyphenation would stop its quotes from matching.
+fn collapse_markdown_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut prev_space = false;
     for ch in text.chars() {
@@ -627,8 +629,8 @@ fn find_quote_spans(text: &str, quote: &str, whole_lines: bool) -> Vec<LineSpan>
 /// How well `quote`'s prefix and suffix match the text around its best occurrence in `block`
 /// (whitespace-normalized, as `norm_quote`), for a quote of some words inside a block.
 fn in_block_context_score(block: &str, norm_quote: &str, quote: &TextQuote) -> f64 {
-    let prefix = normalize_ws_and_crlf(&quote.prefix);
-    let suffix = normalize_ws_and_crlf(&quote.suffix);
+    let prefix = collapse_markdown_whitespace(&quote.prefix);
+    let suffix = collapse_markdown_whitespace(&quote.suffix);
     let share = |common: usize, of: &str| match of.chars().count() {
         0 => 1.0,
         n => common as f64 / n as f64,
@@ -659,12 +661,12 @@ fn reanchor_markdown_block(
     had_sha256: bool,
 ) -> AnchorResolution {
     let blocks = parse_markdown_blocks(text);
-    let norm_quote = normalize_ws_and_crlf(&quote.exact);
+    let norm_quote = collapse_markdown_whitespace(&quote.exact);
 
     let mut candidates: Vec<(f64, &ParsedMarkdownBlock)> = Vec::new();
     for block in &blocks {
-        let block_plain_norm = normalize_ws_and_crlf(&block.plain_text);
-        let block_raw_norm = normalize_ws_and_crlf(&block.raw_slice);
+        let block_plain_norm = collapse_markdown_whitespace(&block.plain_text);
+        let block_raw_norm = collapse_markdown_whitespace(&block.raw_slice);
 
         let text_match = if norm_quote.is_empty() {
             block.kind == target_kind
@@ -1568,10 +1570,6 @@ fn normalize_crlf(s: &str) -> String {
     } else {
         s.to_owned()
     }
-}
-
-fn normalize_ws_and_crlf(s: &str) -> String {
-    collapse_whitespace(&normalize_crlf(s))
 }
 
 fn locate_line(lines: &[(usize, usize)], byte_idx: usize) -> Option<usize> {
