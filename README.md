@@ -92,11 +92,10 @@ agent-feedback init-skill --target generic       # SKILL.md
 
 ## 4. Security Model
 
-Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Apart from the Git filters noted below, nothing in the workspace, including workspace settings, can make AgentFeedback run a program.
+Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Nothing in the workspace, including workspace settings and the repository's own Git config, filters and hooks, can make AgentFeedback run a program.
 
 ## 5. Known Limitations
 
-- Clean/smudge filters set in a repository's own Git config can run when AgentFeedback calls `git status`.
 - Loading a PDF bounds each compressed stream (`lopdf`) but not their total.
 - A dragged comment card keeps its offset in screen pixels, so after zooming it can cover its region again.
 - Only Windows has been tested.

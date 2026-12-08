@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -359,21 +359,19 @@ impl CliGitProvider {
     }
 
     /// Runs `git` so that repository configuration cannot make it run other programs: no
-    /// fsmonitor hook, no textconv or external diff drivers (refused per command), and no
-    /// transport, so a partial clone cannot fetch through a configured `core.sshCommand`.
+    /// fsmonitor hook, no hooks (refreshing the index runs `post-index-change`), every
+    /// configured clean/smudge filter blanked, no textconv or external diff drivers (refused
+    /// per command), and no transport, so a partial clone cannot fetch through a configured
+    /// `core.sshCommand`.
     fn run_git(&self, workspace_root: &Path, args: &[&str]) -> Result<Output, GitError> {
-        Command::new("git")
-            .args(["-c", "core.quotepath=false"])
-            .args(["-c", "core.fsmonitor=false"])
-            .args(["-c", "protocol.allow=never"])
-            .args(args)
-            .current_dir(workspace_root)
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .env("LANG", "C")
-            .output()
-            .map_err(GitError::from)
+        let mut cmd = git_command(workspace_root);
+        // `--config-env` splits at the last `=`, so driver names containing `=` stay intact.
+        for name in filter_driver_names(workspace_root)? {
+            for var in ["clean", "smudge", "process", "required"] {
+                cmd.arg(format!("--config-env=filter.{name}.{var}={EMPTY_ENV}"));
+            }
+        }
+        cmd.args(args).output().map_err(GitError::from)
     }
 
     fn run_git_checked(&self, workspace_root: &Path, args: &[&str]) -> Result<Output, GitError> {
@@ -389,6 +387,47 @@ impl CliGitProvider {
         }
         Ok(out)
     }
+}
+
+const EMPTY_ENV: &str = "AGENT_FEEDBACK_GIT_EMPTY";
+
+fn git_command(workspace_root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false"])
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "protocol.allow=never"])
+        .current_dir(workspace_root)
+        .env(EMPTY_ENV, "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .env("LANG", "C");
+    cmd
+}
+
+/// The `<name>` of every `filter.<name>.*` key in the effective configuration.
+fn filter_driver_names(workspace_root: &Path) -> Result<BTreeSet<String>, GitError> {
+    let out = git_command(workspace_root)
+        .args(["config", "-z", "--name-only", "--get-regexp", r"^filter\."])
+        .output()?;
+    // `git config --get-regexp` exits 1 when no key matches.
+    if !out.status.success() && out.status.code() != Some(1) {
+        return Err(GitError::CommandFailed(format!(
+            "git config exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(out
+        .stdout
+        .split(|&b| b == 0)
+        .filter_map(|key| {
+            let key = std::str::from_utf8(key).ok()?;
+            let (name, _var) = key.strip_prefix("filter.")?.rsplit_once('.')?;
+            Some(name.to_string())
+        })
+        .collect())
 }
 
 /// Line classification inside a parsed unified diff hunk.

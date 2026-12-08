@@ -802,37 +802,61 @@ end
 fn repository_config_cannot_make_git_run_commands() {
     let repo = init_test_repo();
     fs::write(repo.path().join("a.txt"), "one\n").unwrap();
-    fs::write(repo.path().join(".gitattributes"), "*.txt diff=evil\n").unwrap();
-    run_git(repo.path(), &["add", "."]);
-    run_git(repo.path(), &["commit", "-m", "initial commit"]);
-    run_git(
-        repo.path(),
-        &["config", "diff.evil.textconv", "echo ran > textconv-ran; cat"],
-    );
-    run_git(
-        repo.path(),
-        &["config", "core.fsmonitor", "echo ran > fsmonitor-ran; true"],
-    );
-    fs::write(repo.path().join("a.txt"), "two\n").unwrap();
-
-    let git = CliGitProvider::new();
-    git.list_diffs(repo.path(), Some(&DiffBasis::WorkingTreeVsIndex))
-        .unwrap();
-    git.read_patch(
-        repo.path(),
-        &ArtifactTarget::GitDiffEntry {
-            new_path: SafeRelativePath::new("a.txt").unwrap(),
-            old_path: None,
-            change_kind: DiffChangeKind::Modified,
-            basis: DiffBasis::WorkingTreeVsIndex,
-            media_type: MediaType::Text,
-            old_blob_oid: None,
-            new_blob_oid: None,
-            new_sha256: None,
-        },
+    fs::write(repo.path().join("same.txt"), "same\n").unwrap();
+    fs::write(
+        repo.path().join(".gitattributes"),
+        "*.txt diff=evil filter=e=vil\n",
     )
     .unwrap();
+    run_git(repo.path(), &["add", "."]);
+    run_git(repo.path(), &["commit", "-m", "initial commit"]);
+    for (key, command) in [
+        ("diff.evil.textconv", "echo ran > textconv-ran; cat"),
+        ("core.fsmonitor", "echo ran > fsmonitor-ran; true"),
+        ("filter.e=vil.clean", "echo ran > filter-ran; cat"),
+        ("filter.e=vil.process", "echo ran > filter-ran; cat"),
+    ] {
+        run_git(repo.path(), &["config", key, command]);
+    }
+    // Git writes the refreshed index, and so runs this hook, when `same.txt` is only stat-dirty.
+    let hook = repo.path().join(".git/hooks/post-index-change");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho ran > hook-ran\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::write(repo.path().join("a.txt"), "two\n").unwrap();
+    fs::write(repo.path().join("same.txt"), "same\n").unwrap();
+    fs::write(repo.path().join("new.txt"), "new\n").unwrap();
 
-    assert!(!repo.path().join("textconv-ran").exists());
-    assert!(!repo.path().join("fsmonitor-ran").exists());
+    let git = CliGitProvider::new();
+    let head_oid = git.head_oid(repo.path()).unwrap();
+    for basis in [
+        DiffBasis::WorkingTreeVsIndex,
+        DiffBasis::WorkingTreeVsHead { head_oid },
+    ] {
+        git.list_diffs(repo.path(), Some(&basis)).unwrap();
+        for path in ["a.txt", "new.txt"] {
+            git.read_patch(
+                repo.path(),
+                &ArtifactTarget::GitDiffEntry {
+                    new_path: SafeRelativePath::new(path).unwrap(),
+                    old_path: None,
+                    change_kind: DiffChangeKind::Modified,
+                    basis: basis.clone(),
+                    media_type: MediaType::Text,
+                    old_blob_oid: None,
+                    new_blob_oid: None,
+                    new_sha256: None,
+                },
+            )
+            .unwrap();
+        }
+    }
+
+    for marker in ["textconv-ran", "fsmonitor-ran", "filter-ran", "hook-ran"] {
+        assert!(!repo.path().join(marker).exists(), "{marker} exists");
+    }
 }
