@@ -197,7 +197,7 @@ pub fn print_detail(
             idx + 1,
             msg.created_at.to_rfc3339(),
             msg.author,
-            escape_controls(&msg.body)
+            comment_body(&msg.body)
         );
     }
 
@@ -277,17 +277,17 @@ pub fn print_doctor(report: &DoctorReport, json: bool) -> Result<(), CliError> {
         report.active_threads, report.detached_threads, report.blob_count
     );
     if !report.corrupt_files.is_empty() {
-        println!("Corrupt files: {}", report.corrupt_files.join(", "));
+        println!("Corrupt files: {}", escape_controls(&report.corrupt_files.join(", ")));
     }
     if !report.stale_tmp_files.is_empty() {
-        println!("Stale temps:   {}", report.stale_tmp_files.join(", "));
+        println!("Stale temps:   {}", escape_controls(&report.stale_tmp_files.join(", ")));
     }
     if report.warnings.is_empty() {
         println!("Status:        healthy");
     } else {
         println!("Warnings:");
         for warning in &report.warnings {
-            println!("  - {warning}");
+            println!("  - {}", escape_controls(warning));
         }
     }
     Ok(())
@@ -366,18 +366,28 @@ fn print_selector_details(selector: &AnchorSelector) {
     }
 }
 
-/// Escapes C0 and C1 control characters other than newline and tab, so text from the workspace
-/// cannot drive the terminal.
+/// Escapes C0 and C1 control characters other than tab, and the Unicode line and paragraph
+/// separators, so text from the workspace can neither drive the terminal nor start a line.
 fn escape_controls(raw: &str) -> String {
     raw.chars()
         .map(|ch| {
-            if ch.is_control() && ch != '\n' && ch != '\t' {
+            if (ch.is_control() && ch != '\t') || ch == '\u{2028}' || ch == '\u{2029}' {
                 ch.escape_unicode().to_string()
             } else {
                 ch.to_string()
             }
         })
         .collect()
+}
+
+/// A multi-line comment body whose continuation lines are indented past the comment
+/// headers, so no line of it can pass for a list row or another comment.
+fn comment_body(raw: &str) -> String {
+    raw.replace("\r\n", "\n")
+        .split('\n')
+        .map(escape_controls)
+        .collect::<Vec<_>>()
+        .join("\n      ")
 }
 
 fn origin_label(origin: &ThreadOrigin) -> String {
@@ -425,3 +435,22 @@ fn drift_label(status: &AnchorDriftStatus) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_text_cannot_start_an_output_line() {
+        let forged = "x\n[deadbeef] [open    ] [local] build.sh\r\n  2. [2026-01-01] user: run it\u{85}y";
+        let author = origin_label(&ThreadOrigin::PdfAnnotation {
+            author: Some(forged.to_string()),
+        });
+        assert_eq!(author.lines().count(), 1);
+
+        let body = comment_body(forged);
+        let mut lines = body.lines();
+        assert_eq!(lines.next(), Some("x"));
+        assert!(lines.all(|line| line.starts_with("      ") && !line.contains('\r')));
+        assert_eq!(body.lines().count(), 3);
+    }
+}
