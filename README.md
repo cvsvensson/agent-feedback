@@ -10,17 +10,17 @@ Threads use a 2-state lifecycle: **`open` | `resolved`**. They are meant to be s
 
 ## 1. VS Code / Antigravity Setup
 
-### Install from VSIX
+### Install
 
-Build or download `dist/agent-feedback-vscode.vsix`:
+1. Download the `.vsix` for your platform from the [latest release](../../releases/latest): `agent-feedback-win32-x64.vsix`, `agent-feedback-linux-x64.vsix`, `agent-feedback-darwin-arm64.vsix` (Apple Silicon) or `agent-feedback-darwin-x64.vsix` (Intel Mac).
+2. In VS Code / Antigravity, open the Extensions view -> **`...` -> Install from VSIX...** and select it. The `.vsix` bundles the `agent-feedback` binary and viewer assets (set `agentFeedback.binaryPath` in your user settings to use another binary).
+3. For MCP (below), also download the standalone binary for your platform (`agent-feedback-<platform>`, `.exe` on Windows), rename it to `agent-feedback` and put it on `PATH`.
 
-```bash
-cargo run -p xtask -- dist
-```
+Each file has a `.sha256` checksum and a build provenance attestation (`gh attestation verify <file> --repo <owner>/<repo>`).
 
-Then in VS Code / Antigravity:
-1. Open the Extensions view -> **`...` -> Install from VSIX...** -> select `dist/agent-feedback-vscode.vsix`.
-2. The `.vsix` bundles the `agent-feedback` binary and viewer assets (set `agentFeedback.binaryPath` in your user settings to use another binary).
+**WSL:** open the WSL window first and install `agent-feedback-linux-x64.vsix` from there, so it runs on the Linux side. The projects you comment on must live in the WSL file system.
+
+To build it yourself, `cargo run -p xtask -- dist` writes `dist/agent-feedback-vscode.vsix` for the current machine.
 
 To try the extension, `cargo run -p xtask -- demo` creates `dist/demo-workspace/` with sample files, comments in every state and a `CHECKLIST.md` of what to look at; re-run it to reset.
 
@@ -48,7 +48,7 @@ Add the stdio MCP server to your agent client configuration (Antigravity `mcp_co
 }
 ```
 
-*(Ensure `dist/agent-feedback` is on `PATH` or specify its full path.)*
+*(Ensure `agent-feedback` is on `PATH` or specify its full path.)*
 
 Generate a tailored `SKILL.md` workflow guide in your repository:
 
