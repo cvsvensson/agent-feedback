@@ -20,6 +20,12 @@ const VSCODE_ENGINE_RANGE: &str = "^1.95.0";
 
 pub fn run() -> Result<()> {
     let root = workspace_root()?;
+    let ext_dir = root.join("packages/vscode-extension");
+    let ext_version = read_extension_version(&ext_dir)?;
+    let crate_version = env!("CARGO_PKG_VERSION");
+    if ext_version != crate_version {
+        bail!("extension version {ext_version} differs from the workspace version {crate_version}");
+    }
 
     // 1. Build UI and VS Code extension TypeScript bundles.
     build_ui(&root)?;
@@ -27,7 +33,6 @@ pub fn run() -> Result<()> {
 
     // 2. Copy packages/feedback-ui/dist/app/** -> packages/vscode-extension/media/**
     let ui_dist = root.join("packages/feedback-ui/dist/app");
-    let ext_dir = root.join("packages/vscode-extension");
     let ext_media = ext_dir.join("media");
     copy_dir_clean(&ui_dist, &ext_media)
         .context("failed copying UI dist into packages/vscode-extension/media")?;
@@ -81,10 +86,15 @@ pub fn run() -> Result<()> {
     }
 
     // 5. Package pure-Rust .vsix archive under one fixed name, stamped with this build.
-    let ext_version = read_extension_version(&ext_dir)?;
     let vsix_path = dist_dir.join(format!("{EXTENSION_ID}.vsix"));
     let stamp = build_stamp(&root)?;
-    package_vsix(&ext_dir, &vsix_path, &ext_version, &stamp, &[&license, &notices])?;
+    package_vsix(
+        &ext_dir,
+        &vsix_path,
+        &ext_version,
+        &stamp,
+        &[&license, &notices],
+    )?;
     println!("xtask dist: build {stamp}");
 
     let vsix_bytes = fs::metadata(&vsix_path)?.len();
@@ -203,8 +213,8 @@ fn read_extension_version(ext_dir: &Path) -> Result<String> {
     let pkg_path = ext_dir.join("package.json");
     let raw = fs::read_to_string(&pkg_path)
         .with_context(|| format!("reading `{}`", pkg_path.display()))?;
-    let pkg: serde_json::Value = serde_json::from_str(&raw)
-        .with_context(|| format!("parsing `{}`", pkg_path.display()))?;
+    let pkg: serde_json::Value =
+        serde_json::from_str(&raw).with_context(|| format!("parsing `{}`", pkg_path.display()))?;
     let version = pkg
         .get("version")
         .and_then(serde_json::Value::as_str)
@@ -224,7 +234,10 @@ fn build_stamp(root: &Path) -> Result<String> {
             .output()
             .context("running git")?;
         if !out.status.success() {
-            bail!("git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+            bail!(
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
@@ -267,13 +280,19 @@ fn package_vsix(
     }
     for path in top_level_files {
         let name = path.file_name().context("top-level file has no name")?;
-        entries.push((format!("extension/{}", name.to_string_lossy()), path.to_path_buf()));
+        entries.push((
+            format!("extension/{}", name.to_string_lossy()),
+            path.to_path_buf(),
+        ));
     }
 
     for required_dir in ["dist", "media", "bin"] {
         let abs_dir = ext_dir.join(required_dir);
         if !abs_dir.is_dir() {
-            bail!("missing required extension directory `{}`", abs_dir.display());
+            bail!(
+                "missing required extension directory `{}`",
+                abs_dir.display()
+            );
         }
         collect_zip_files(&abs_dir, &format!("extension/{required_dir}"), &mut entries)?;
     }
@@ -307,8 +326,13 @@ fn package_vsix(
     if vsix_path.exists() {
         fs::remove_file(vsix_path)?;
     }
-    fs::rename(&tmp_path, vsix_path)
-        .with_context(|| format!("renaming `{}` -> `{}`", tmp_path.display(), vsix_path.display()))?;
+    fs::rename(&tmp_path, vsix_path).with_context(|| {
+        format!(
+            "renaming `{}` -> `{}`",
+            tmp_path.display(),
+            vsix_path.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -438,8 +462,8 @@ impl<W: Write> ZipWriter<W> {
             .with_context(|| format!("ZIP entry name too long: {normalized}"))?;
         let uncompressed_size = u32::try_from(data.len())
             .with_context(|| format!("ZIP entry exceeds 4 GiB limit: {normalized}"))?;
-        let local_header_offset = u32::try_from(self.written)
-            .context("ZIP archive offset exceeds 4 GiB limit")?;
+        let local_header_offset =
+            u32::try_from(self.written).context("ZIP archive offset exceeds 4 GiB limit")?;
 
         let crc = crc32_ieee(data);
         let deflated = deflate_raw(data)?;
@@ -487,8 +511,7 @@ impl<W: Write> ZipWriter<W> {
         let mut cd_size: u32 = 0;
 
         let records = std::mem::take(&mut self.records);
-        let entry_count = u16::try_from(records.len())
-            .context("ZIP entry count exceeds 65535")?;
+        let entry_count = u16::try_from(records.len()).context("ZIP entry count exceeds 65535")?;
 
         for rec in &records {
             let name_len = rec.name.len() as u16;
