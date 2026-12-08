@@ -103,26 +103,12 @@ function normalizeRotationDeg(rot: number): number {
 
 async function ensurePdfJsLoaded(): Promise<PdfJsModule> {
   const pdfjs = await import("pdfjs-dist");
-  const g = globalThis as Record<string, unknown>;
-
-  if (!g.pdfjsWorker) {
-    const isRestrictedEnv =
-      typeof window === "undefined" ||
-      typeof Worker === "undefined" ||
-      window.location.protocol === "file:" ||
-      window.location.protocol === "vscode-webview:" ||
-      "acquireVsCodeApi" in g ||
-      typeof import.meta.url !== "string" ||
-      !import.meta.url.endsWith(".js");
-
-    if (isRestrictedEnv) {
-      const workerMod = await import("pdfjs-dist/build/pdf.worker.mjs");
-      g.pdfjsWorker = workerMod;
-    } else {
-      const workerUrl = new URL("./pdf.worker.mjs", import.meta.url).href;
-      pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-    }
-  }
+  // pdf.js wraps a cross-origin worker URL (VS Code webview resources) in a blob
+  // module worker, and if no Worker can start it imports this file on the main thread.
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+    "./pdf.worker.mjs",
+    import.meta.url
+  ).href;
   return pdfjs;
 }
 

@@ -1076,6 +1076,10 @@ test("ImageSvgViewer locks/centers pan when image fits, uses one-shot Comment on
 });
 
 test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, respects collapsed click, and uses one-shot Comment on Region...", async () => {
+  // Node has no Worker; pdf.js then runs the worker module provided here in-process.
+  (globalThis as Record<string, unknown>).pdfjsWorker = await import(
+    "pdfjs-dist/build/pdf.worker.mjs"
+  );
   // Math helpers verification
   assert.equal(computePdfFitScale(600, 612), 0.94);
   assert.equal(
