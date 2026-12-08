@@ -6,7 +6,11 @@ import {
   incomingNote,
   originTag,
 } from "@agent-feedback/protocol";
-import type { FeedbackCommentsManager, ManagedThreadRecord } from "./comments";
+import {
+  appendCommentBody,
+  type FeedbackCommentsManager,
+  type ManagedThreadRecord,
+} from "./comments";
 import {
   buildFeedbackTreeGroups,
   formatCommentPreview,
@@ -83,7 +87,9 @@ function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   const origin = incomingNote(detail) ?? originTag(detail);
   const md = new vscode.MarkdownString();
   md.isTrusted = false;
-  md.appendMarkdown(`**${fullLoc}** · \`[${shortId}]\` · _${status}_`);
+  md.appendMarkdown("**");
+  md.appendText(fullLoc);
+  md.appendMarkdown(`** · \`[${shortId}]\` · _${status}_`);
   if (origin) {
     md.appendMarkdown(" · ");
     md.appendText(origin);
@@ -92,7 +98,9 @@ function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
   for (const msg of detail.item.comments) {
     md.appendMarkdown("- **");
     md.appendText(commentAuthorName(detail, msg.author));
-    md.appendMarkdown(`:** ${msg.body}\n`);
+    md.appendMarkdown(":** ");
+    appendCommentBody(md, detail, msg);
+    md.appendMarkdown("\n");
   }
   return md;
 }
