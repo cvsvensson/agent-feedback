@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import type {
   AnchorDriftStatus,
-  CommentMessage,
   FeedbackDetail,
   FeedbackSummary,
   GitDiffFileSummary,
@@ -111,26 +110,11 @@ function formatThreadLabel(
   return drift ? `${posPrefix}${name} • ${drift}` : `${posPrefix}${name}`;
 }
 
-/**
- * Appends a comment's body: as Markdown only when the user or agent typed it here, as
- * plain text when it may have come from a file, such as an imported PDF annotation.
- */
-export function appendCommentBody(
-  md: vscode.MarkdownString,
-  detail: FeedbackDetail,
-  msg: CommentMessage
-): vscode.MarkdownString {
-  const typedHere =
-    msg.author === "agent" ||
-    (msg.author === "user" && (detail.item.origin?.kind ?? "local") === "local");
-  return typedHere ? md.appendMarkdown(msg.body) : md.appendText(msg.body);
-}
-
 function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
   return detail.item.comments.map((msg) => {
     const body = new vscode.MarkdownString();
     body.isTrusted = false;
-    appendCommentBody(body, detail, msg);
+    body.appendText(msg.body);
     const timestamp = new Date(msg.created_at);
     return {
       body,

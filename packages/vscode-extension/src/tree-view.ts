@@ -7,7 +7,6 @@ import {
   originTag,
 } from "@agent-feedback/protocol";
 import {
-  appendCommentBody,
   type FeedbackCommentsManager,
   type ManagedThreadRecord,
 } from "./comments";
@@ -99,7 +98,7 @@ function buildThreadTooltip(detail: FeedbackDetail): vscode.MarkdownString {
     md.appendMarkdown("- **");
     md.appendText(commentAuthorName(detail, msg.author));
     md.appendMarkdown(":** ");
-    appendCommentBody(md, detail, msg);
+    md.appendText(msg.body);
     md.appendMarkdown("\n");
   }
   return md;
