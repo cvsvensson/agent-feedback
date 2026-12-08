@@ -448,6 +448,19 @@ fn validate_safe_relative_path(s: &str) -> Result<(), ValidationError> {
                 format!("path must not contain `.` or `..` segments: `{s}`"),
             ));
         }
+        // On Windows `C:foo` would replace the root it is joined to, and `a.txt:s` names an
+        // alternate data stream.
+        let mut components = std::path::Path::new(segment).components();
+        let single_normal = matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        if !single_normal || (cfg!(windows) && segment.contains(':')) {
+            return Err(ValidationError::field(
+                "path",
+                format!("path segment `{segment}` is not a plain file name: `{s}`"),
+            ));
+        }
     }
 
     Ok(())

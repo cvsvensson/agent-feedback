@@ -523,8 +523,13 @@ fn safe_relative_path_rejects_traversal_and_platform_escapes() {
         "foo\0bar",
         "foo\nbar",
     ];
+    let windows_invalid: &[&str] = if cfg!(windows) {
+        &["sub/C:foo", "a.txt:hidden"]
+    } else {
+        &[]
+    };
 
-    for bad in invalid {
+    for &bad in invalid.iter().chain(windows_invalid) {
         assert!(
             SafeRelativePath::new(bad).is_err(),
             "SafeRelativePath::new should reject {bad:?}"
