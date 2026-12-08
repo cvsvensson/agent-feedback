@@ -16,7 +16,7 @@ const EXTENSION_PUBLISHER: &str = "agent-feedback";
 const EXTENSION_DISPLAY_NAME: &str = "AgentFeedback";
 const EXTENSION_DESCRIPTION: &str =
     "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.";
-const VSCODE_ENGINE_RANGE: &str = "^1.90.0";
+const VSCODE_ENGINE_RANGE: &str = "^1.95.0";
 
 pub fn run() -> Result<()> {
     let root = workspace_root()?;

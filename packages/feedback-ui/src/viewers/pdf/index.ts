@@ -446,7 +446,7 @@ export const pdfViewerFactory: ViewerFactory = {
 
         if (pdfDoc) {
           cancelActiveRenderTasks();
-          await pdfDoc.destroy();
+          await pdfDoc.loadingTask.destroy();
           pdfDoc = null;
         }
 
@@ -458,7 +458,7 @@ export const pdfViewerFactory: ViewerFactory = {
         });
         const loadedDoc = await loadingTask.promise;
         if (seq !== loadSeq) {
-          await loadedDoc.destroy();
+          await loadingTask.destroy();
           return;
         }
         pdfDoc = loadedDoc;
@@ -1106,7 +1106,7 @@ export const pdfViewerFactory: ViewerFactory = {
         textSelection.destroy();
         cancelActiveRenderTasks();
         if (pdfDoc) {
-          void pdfDoc.destroy();
+          void pdfDoc.loadingTask.destroy();
           pdfDoc = null;
         }
         scrollHost.removeEventListener("scroll", onScrollReposition);
