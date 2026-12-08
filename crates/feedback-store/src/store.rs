@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -186,7 +186,7 @@ impl DiskFeedbackStore {
     fn open_sorted_locks(
         &self,
         ids: &[ThreadId],
-    ) -> Result<Vec<(ThreadId, PathBuf, fd_lock::RwLock<File>)>, StoreError> {
+    ) -> Result<Vec<(ThreadId, PathBuf, File)>, StoreError> {
         let mut sorted: BTreeSet<ThreadId> = ids.iter().copied().collect();
         let locks_dir = self.layout.locks_dir();
         fs::create_dir_all(&locks_dir)
@@ -202,7 +202,7 @@ impl DiskFeedbackStore {
                 .truncate(false)
                 .open(&lock_path)
                 .map_err(|err| StoreError::io("open lockfile", &lock_path, err))?;
-            locks.push((id, lock_path, fd_lock::RwLock::new(file)));
+            locks.push((id, lock_path, file));
         }
         Ok(locks)
     }
@@ -361,7 +361,7 @@ pub fn serialize_thread_pretty(item: &FeedbackItem) -> Result<String, StoreError
 }
 
 fn with_sorted_locks_rec<F, R>(
-    locks: &mut [(ThreadId, PathBuf, fd_lock::RwLock<File>)],
+    locks: &mut [(ThreadId, PathBuf, File)],
     lock_timeout: Duration,
     deadline: Instant,
     callback: &mut Option<F>,
@@ -369,7 +369,7 @@ fn with_sorted_locks_rec<F, R>(
 where
     F: FnOnce() -> Result<R, StoreError>,
 {
-    let Some(((_id, lock_path, rw_lock), rest)) = locks.split_first_mut() else {
+    let Some(((_id, lock_path, file), rest)) = locks.split_first_mut() else {
         let f = callback
             .take()
             .expect("lock continuation invoked exactly once");
@@ -377,16 +377,14 @@ where
     };
 
     loop {
-        match rw_lock.try_write() {
-            Ok(_guard) => {
-                return with_sorted_locks_rec(rest, lock_timeout, deadline, callback);
+        match file.try_lock() {
+            Ok(()) => {
+                let result = with_sorted_locks_rec(rest, lock_timeout, deadline, callback);
+                // Explicit, because Windows may release a lock left to handle close with a delay.
+                let _ = file.unlock();
+                return result;
             }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
+            Err(TryLockError::WouldBlock) => {
                 let now = Instant::now();
                 if now >= deadline {
                     return Err(StoreError::LockTimeout {
@@ -398,7 +396,9 @@ where
                 let remaining = deadline.saturating_duration_since(now);
                 std::thread::sleep(Duration::from_millis(jitter).min(remaining));
             }
-            Err(err) => return Err(StoreError::io("lock", lock_path.as_path(), err)),
+            Err(TryLockError::Error(err)) => {
+                return Err(StoreError::io("lock", lock_path.as_path(), err))
+            }
         }
     }
 }

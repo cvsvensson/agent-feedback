@@ -222,8 +222,7 @@ fn lock_timeout_maps_to_exit_code_6() {
         .truncate(false)
         .open(&lock_path)
         .unwrap();
-    let mut external_lock = fd_lock::RwLock::new(file);
-    let _guard = external_lock.write().unwrap();
+    file.lock().unwrap();
 
     let err = store
         .mutate_thread(id, None, &mut |_item| Ok(()))

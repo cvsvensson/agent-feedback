@@ -47,7 +47,6 @@ rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 flate2 = "1"
 
 # Storage, Locks & Filesystem
-fd-lock = "4"
 tempfile = "3"
 notify = "9"
 ignore = "0.4"
