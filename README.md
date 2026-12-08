@@ -97,5 +97,4 @@ Workspace files are treated as untrusted: you may open a repository or PDF someo
 ## 5. Known Limitations
 
 - Loading a PDF bounds each compressed stream (`lopdf`) but not their total.
-- A dragged comment card keeps its offset in screen pixels, so after zooming it can cover its region again.
 - Only Windows has been tested.
