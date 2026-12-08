@@ -21,12 +21,12 @@ const APACHE_END: &str = "END OF TERMS AND CONDITIONS";
 const RULE: &str =
     "================================================================================";
 
-/// Writes the license notices of every third-party component in the release binary (for the
-/// host target) and of the bundled pdf.js, and returns how many components it covers.
-pub(crate) fn write(root: &Path, out: &Path) -> Result<usize> {
+/// Writes the license notices of every third-party component in the release binary (for
+/// `triple`, or the host) and of the bundled pdf.js, and returns how many components it covers.
+pub(crate) fn write(root: &Path, out: &Path, triple: Option<&str>) -> Result<usize> {
     let mut notices = Notices::default();
 
-    for pkg in shipped_crates(root)? {
+    for pkg in shipped_crates(root, triple)? {
         let name = str_field(&pkg, "name")?;
         let version = str_field(&pkg, "version")?;
         let license = pkg["license"].as_str().unwrap_or("see license files");
@@ -77,24 +77,25 @@ pub(crate) fn write(root: &Path, out: &Path) -> Result<usize> {
 
 /// Registry packages of the `cargo tree` of the release binary, as `cargo metadata` entries.
 /// Dependencies of proc macros are included too, which errs towards listing more.
-fn shipped_crates(root: &Path) -> Result<Vec<Value>> {
+fn shipped_crates(root: &Path, triple: Option<&str>) -> Result<Vec<Value>> {
     const FEATURES: &str = "feedback-server/embed-ui";
-    let tree = cargo(
-        root,
-        &[
-            "tree",
-            "-p",
-            "agent-feedback",
-            "--features",
-            FEATURES,
-            "-e",
-            "normal",
-            "--prefix",
-            "none",
-            "--format",
-            "{p}",
-        ],
-    )?;
+    let mut tree_args = vec![
+        "tree",
+        "-p",
+        "agent-feedback",
+        "--features",
+        FEATURES,
+        "-e",
+        "normal",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    ];
+    if let Some(triple) = triple {
+        tree_args.extend(["--target", triple]);
+    }
+    let tree = cargo(root, &tree_args)?;
     let mut wanted: BTreeSet<(String, String)> = BTreeSet::new();
     for line in tree.lines().filter(|l| !l.trim().is_empty()) {
         let mut parts = line.split_whitespace();

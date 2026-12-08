@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
+use clap::builder::PossibleValuesParser;
+use clap::Args;
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
@@ -18,7 +20,24 @@ const EXTENSION_DESCRIPTION: &str =
     "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.";
 const VSCODE_ENGINE_RANGE: &str = "^1.95.0";
 
-pub fn run() -> Result<()> {
+/// VS Code target platforms and the Rust triples built for them.
+const TARGETS: &[(&str, &str)] = &[
+    ("linux-x64", "x86_64-unknown-linux-musl"),
+    ("win32-x64", "x86_64-pc-windows-msvc"),
+    ("darwin-arm64", "aarch64-apple-darwin"),
+    ("darwin-x64", "x86_64-apple-darwin"),
+];
+
+#[derive(Debug, Args)]
+pub struct DistArgs {
+    /// Build a platform-specific `.vsix` and binary named after this VS Code platform.
+    #[arg(long, value_parser = PossibleValuesParser::new(TARGETS.iter().map(|(p, _)| *p)))]
+    target: Option<String>,
+}
+
+pub fn run(args: DistArgs) -> Result<()> {
+    let platform = args.target.as_deref();
+    let triple = platform.map(|p| TARGETS.iter().find(|(q, _)| *q == p).unwrap().1);
     let root = workspace_root()?;
     let ext_dir = root.join("packages/vscode-extension");
     let ext_version = read_extension_version(&ext_dir)?;
@@ -38,15 +57,20 @@ pub fn run() -> Result<()> {
         .context("failed copying UI dist into packages/vscode-extension/media")?;
 
     // 3. Build release agent-feedback binary into target/dist to avoid target/debug file locks.
-    build_release_binary(&root)?;
+    build_release_binary(&root, triple)?;
 
     // 4. Copy release binary into extension/bin, dist/, and best-effort target/release/.
-    let bin_name = if cfg!(windows) {
-        "agent-feedback.exe"
-    } else {
-        "agent-feedback"
+    let exe = match platform {
+        Some(p) if p.starts_with("win32") => ".exe",
+        None if cfg!(windows) => ".exe",
+        _ => "",
     };
-    let built_bin = root.join("target/dist/release").join(bin_name);
+    let bin_name = format!("agent-feedback{exe}");
+    let built_bin = root
+        .join("target/dist")
+        .join(triple.unwrap_or_default())
+        .join("release")
+        .join(&bin_name);
     if !built_bin.is_file() {
         bail!(
             "expected release binary at `{}` after cargo build",
@@ -60,38 +84,47 @@ pub fn run() -> Result<()> {
         fs::remove_dir_all(&ext_bin_dir)?;
     }
     fs::create_dir_all(&ext_bin_dir)?;
-    let ext_bin = ext_bin_dir.join(bin_name);
+    let ext_bin = ext_bin_dir.join(&bin_name);
     copy_executable(&built_bin, &ext_bin)?;
 
     let dist_dir = root.join("dist");
     fs::create_dir_all(&dist_dir)?;
-    let dist_bin = dist_dir.join(bin_name);
+    let dist_bin = dist_dir.join(match platform {
+        Some(p) => format!("agent-feedback-{p}{exe}"),
+        None => bin_name.clone(),
+    });
     copy_executable(&built_bin, &dist_bin)?;
 
     let notices = dist_dir.join("THIRD_PARTY_NOTICES");
-    let notice_count = notices::write(&root, &notices)?;
+    let notice_count = notices::write(&root, &notices, triple)?;
     let license = dist_dir.join("LICENSE");
     fs::copy(root.join("LICENSE"), &license)?;
     println!("xtask dist: THIRD_PARTY_NOTICES covers {notice_count} components");
 
-    let target_release_bin = root.join("target/release").join(bin_name);
-    if let Some(parent) = target_release_bin.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Err(err) = copy_executable(&built_bin, &target_release_bin) {
-        eprintln!(
-            "xtask dist: warning: skipped updating `{}` ({err})",
-            target_release_bin.display()
-        );
+    if platform.is_none() {
+        let target_release_bin = root.join("target/release").join(&bin_name);
+        if let Some(parent) = target_release_bin.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(err) = copy_executable(&built_bin, &target_release_bin) {
+            eprintln!(
+                "xtask dist: warning: skipped updating `{}` ({err})",
+                target_release_bin.display()
+            );
+        }
     }
 
     // 5. Package pure-Rust .vsix archive under one fixed name, stamped with this build.
-    let vsix_path = dist_dir.join(format!("{EXTENSION_ID}.vsix"));
+    let vsix_path = dist_dir.join(match platform {
+        Some(p) => format!("agent-feedback-{p}.vsix"),
+        None => format!("{EXTENSION_ID}.vsix"),
+    });
     let stamp = build_stamp(&root)?;
+    let manifest = render_vsix_manifest(&ext_version, platform);
     package_vsix(
         &ext_dir,
         &vsix_path,
-        &ext_version,
+        &manifest,
         &stamp,
         &[&license, &notices],
     )?;
@@ -136,23 +169,25 @@ fn build_vscode_extension(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_release_binary(root: &Path) -> Result<()> {
+fn build_release_binary(root: &Path, triple: Option<&str>) -> Result<()> {
     let cargo_bin = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    println!(
-        "xtask dist: `cargo build --release -p agent-feedback --features feedback-server/embed-ui --target-dir target/dist`"
-    );
+    let mut args = vec![
+        "build",
+        "--release",
+        "-p",
+        "agent-feedback",
+        "--features",
+        "feedback-server/embed-ui",
+        "--target-dir",
+        "target/dist",
+    ];
+    if let Some(triple) = triple {
+        args.extend(["--target", triple]);
+    }
+    println!("xtask dist: `cargo {}`", args.join(" "));
 
     let status = Command::new(&cargo_bin)
-        .args([
-            "build",
-            "--release",
-            "-p",
-            "agent-feedback",
-            "--features",
-            "feedback-server/embed-ui",
-            "--target-dir",
-            "target/dist",
-        ])
+        .args(&args)
         .current_dir(root)
         .status()
         .context("failed to spawn `cargo` for release build")?;
@@ -265,7 +300,7 @@ fn stamped_package_json(path: &Path, stamp: &str) -> Result<Vec<u8>> {
 fn package_vsix(
     ext_dir: &Path,
     vsix_path: &Path,
-    ext_version: &str,
+    manifest: &str,
     stamp: &str,
     top_level_files: &[&Path],
 ) -> Result<()> {
@@ -300,7 +335,6 @@ fn package_vsix(
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let content_types = render_content_types_xml(&entries);
-    let manifest = render_vsix_manifest(ext_version);
 
     let tmp_path = vsix_path.with_extension("vsix.tmp");
     {
@@ -396,12 +430,14 @@ fn render_content_types_xml(entries: &[(String, PathBuf)]) -> String {
     xml
 }
 
-fn render_vsix_manifest(ext_version: &str) -> String {
+/// `platform` marks a platform-specific package, as `vsce package --target` does.
+fn render_vsix_manifest(ext_version: &str, platform: Option<&str>) -> String {
+    let target_platform = platform.map_or_else(String::new, |p| format!(" TargetPlatform=\"{p}\""));
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Language="en-US" Id="{EXTENSION_ID}" Version="{ext_version}" Publisher="{EXTENSION_PUBLISHER}" />
+    <Identity Language="en-US" Id="{EXTENSION_ID}" Version="{ext_version}" Publisher="{EXTENSION_PUBLISHER}"{target_platform} />
     <DisplayName>{EXTENSION_DISPLAY_NAME}</DisplayName>
     <Description xml:space="preserve">{EXTENSION_DESCRIPTION}</Description>
     <Categories>Other</Categories>
