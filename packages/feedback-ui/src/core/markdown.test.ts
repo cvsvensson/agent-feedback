@@ -3,12 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  escapeHtml,
   inlineTokensToPlainText,
   isSafeMarkdownUrl,
   parseInlineTokens,
   parseMarkdownBlocks,
-  renderInlineTokensHtml,
 } from "./markdown.js";
 
 test("parseMarkdownBlocks maps sample.md blocks to exact 1-based data-source-line ranges and heading paths", () => {
@@ -80,7 +78,7 @@ test("parseMarkdownBlocks maps sample.md blocks to exact 1-based data-source-lin
   assert.ok(doc.blocks[12]!.plainText.includes("list_feedback"));
 });
 
-test("markdown parser escapes raw HTML XSS payloads and blocks dangerous URLs", () => {
+test("markdown parser makes no links or images from dangerous URLs", () => {
   assert.equal(isSafeMarkdownUrl("https://example.com/docs"), true);
   assert.equal(isSafeMarkdownUrl("mailto:review@example.com"), true);
   assert.equal(isSafeMarkdownUrl("./fixtures/sample.rs"), true);
@@ -107,20 +105,8 @@ test("markdown parser escapes raw HTML XSS payloads and blocks dangerous URLs", 
       block.inline.filter((t) => t.kind === "image").length,
       0
     );
-
-    const rendered = renderInlineTokensHtml(block.inline);
-    assert.equal(rendered.includes("<script>"), false);
-    assert.equal(rendered.includes("<img"), false);
-    assert.equal(rendered.includes("javascript:"), false);
-    assert.ok(rendered.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
-    assert.ok(rendered.includes("&lt;img src=x onerror=alert(1)&gt;"));
-    assert.ok(rendered.includes('<a href="https://example.com"'));
   }
 
-  assert.equal(
-    escapeHtml(`"'><&`),
-    "&quot;&#39;&gt;&lt;&amp;"
-  );
   assert.equal(
     inlineTokensToPlainText(parseInlineTokens("**bold** and _snake_case_")),
     "bold and snake_case"

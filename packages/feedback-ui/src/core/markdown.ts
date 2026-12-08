@@ -78,18 +78,6 @@ export interface ParsedMarkdownDoc {
 const ALLOWED_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
 /**
- * Escapes all HTML-significant characters so arbitrary strings are 100% inert text.
- */
-export function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-/**
  * Strict URL sanitizer blocking `javascript:`, `vbscript:`, `data:`, and control-char obfuscation.
  * Allows `http:`, `https:`, `mailto:`, `#anchor`, and scheme-less relative paths.
  */
@@ -134,48 +122,6 @@ export function inlineTokensToPlainText(tokens: readonly InlineToken[]): string 
         break;
       case "image":
         out += token.alt;
-        break;
-    }
-  }
-  return out;
-}
-
-/** Renders inline tokens to safely escaped HTML (useful for testing and safe HTML serialization). */
-export function renderInlineTokensHtml(tokens: readonly InlineToken[]): string {
-  let out = "";
-  for (const token of tokens) {
-    switch (token.kind) {
-      case "text":
-        out += escapeHtml(token.text);
-        break;
-      case "code":
-        out += `<code>${escapeHtml(token.text)}</code>`;
-        break;
-      case "strong":
-        out += `<strong>${renderInlineTokensHtml(token.children)}</strong>`;
-        break;
-      case "em":
-        out += `<em>${renderInlineTokensHtml(token.children)}</em>`;
-        break;
-      case "del":
-        out += `<del>${renderInlineTokensHtml(token.children)}</del>`;
-        break;
-      case "math":
-        out += `<span class="af-md-math-inline">${escapeHtml(token.tex)}</span>`;
-        break;
-      case "link":
-        if (isSafeMarkdownUrl(token.href)) {
-          out += `<a href="${escapeHtml(token.href)}" rel="noopener noreferrer">${renderInlineTokensHtml(token.label)}</a>`;
-        } else {
-          out += renderInlineTokensHtml(token.label);
-        }
-        break;
-      case "image":
-        if (isSafeMarkdownUrl(token.src)) {
-          out += `<img src="${escapeHtml(token.src)}" alt="${escapeHtml(token.alt)}" />`;
-        } else {
-          out += escapeHtml(token.alt);
-        }
         break;
     }
   }
