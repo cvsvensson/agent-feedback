@@ -10,7 +10,7 @@ use crate::routes::AppState;
 /// Generates a random 32-byte (64-char) lowercase hex session token.
 pub fn generate_session_token() -> String {
     let bytes: [u8; 32] = rand::random();
-    hex::encode(bytes)
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Middleware enforcing loopback `Host`/`Origin` validation (403) and bearer/query token auth (401).

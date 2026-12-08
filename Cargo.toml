@@ -31,14 +31,13 @@ toml = "0.8"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.11"
-hex = "0.4"
 base64 = "0.23"
 thiserror = "2"
 anyhow = "1"
 
 # Async, HTTP & WebSocket
-tokio = { version = "1", features = ["full"] }
-axum = { version = "0.8", features = ["ws", "macros", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "ws"] }
 tower = "0.5"
 futures-util = "0.3"
 
@@ -64,7 +63,7 @@ lopdf = "0.47"
 rmcp = { version = "3.12", features = ["server", "transport-io", "macros"] }
 
 # CLI & Diagnostics
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive"] }
 open = "5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

@@ -463,7 +463,7 @@ impl Sha256Hex {
 
     pub fn hash_bytes(bytes: &[u8]) -> Self {
         let digest = sha2::Sha256::digest(bytes);
-        Self(hex::encode(digest))
+        Self(digest.iter().map(|b| format!("{b:02x}")).collect())
     }
 
     pub fn as_str(&self) -> &str {
