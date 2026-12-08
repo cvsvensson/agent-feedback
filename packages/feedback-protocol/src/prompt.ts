@@ -34,7 +34,7 @@ export function effectiveSelector(detail: FeedbackDetail): AnchorSelector {
 // Every line break a reader or renderer may honour becomes `\n`, so file and
 // comment text can only start a line where the formatter indents or fences it.
 function normalizeLineBreaks(text: string): string {
-  return text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  return text.replace(/\r\n?|[\u000b\u000c\u0085\u2028\u2029]/g, "\n");
 }
 
 function longestBacktickRun(text: string): number {
