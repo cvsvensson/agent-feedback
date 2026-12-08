@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Deterministic and heuristic source-tracing resolvers
 //! (MarkdownDom, SyncTeX, Typst, Markdown/Quarto, Heuristic).
 

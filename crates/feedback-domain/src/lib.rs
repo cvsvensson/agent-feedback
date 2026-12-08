@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Canonical domain types, validation, coordinate helpers, and the 2-state
 //! (`open` | `resolved`) feedback lifecycle (`DESIGN.md §3`).
 //!

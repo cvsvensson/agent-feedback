@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Per-thread disk store, advisory locks, etag CAS, and content-addressed PNG blob storage.
 
 pub mod blobs;

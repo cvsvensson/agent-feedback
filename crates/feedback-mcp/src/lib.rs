@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Stdio MCP server (`rmcp`) exposing tools, prompts, resources, multimodal `ImageContent`,
 //! and `SKILL.md` generation.
 

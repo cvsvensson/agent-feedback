@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Safe pure-Rust Git CLI provider and multi-format live anchor re-anchoring engine.
 
 pub mod error;

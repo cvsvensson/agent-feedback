@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Application facade (`FeedbackService`), path-jailing, artifact discovery, and live event bus.
 
 pub mod error;

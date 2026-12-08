@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Workspace automation tasks (`codegen`, `build`, `dist`, `demo`).
 
 mod build;

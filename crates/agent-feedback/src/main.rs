@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Unified CLI entrypoint for `agent-feedback` (`DESIGN.md §7.2`).
 
 mod cli;

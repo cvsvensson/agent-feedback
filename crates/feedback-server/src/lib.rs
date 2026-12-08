@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Axum HTTP+WS single-file viewer server and NDJSON stdio JSON-RPC 2.0 bridge.
 
 pub mod auth;
