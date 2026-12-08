@@ -1,6 +1,5 @@
-# AgentFeedback — Architecture & Design Specification (v3)
+# AgentFeedback — Architecture
 
-> **Status:** Approved Architecture Specification (v3)  
 > **Summary:** A minimal, editor-independent commenting engine for attaching anchored feedback to arbitrary files (source code, Git diffs, rendered Markdown, compiled/external PDFs, and raster/SVG images) and handing them to an AI coding agent to fix. Powered by one pure-Rust binary (`agent-feedback`) exposing `--stdio-rpc`, loopback HTTP/WS (`open`), stdio MCP (`mcp`), and CLI parity, paired with a chrome-free single-document canvas (`packages/feedback-ui`) and a thin VS Code / Antigravity extension (`packages/vscode-extension`).
 
 ---
@@ -18,7 +17,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
   - Any editor (Neovim, Zed, Helix, Emacs) can spawn `agent-feedback serve --stdio-rpc` over `stdin`/`stdout` with zero VS Code lock-in.
   - `agent-feedback open <file>` launches a loopback HTTP/WS server serving the same chrome-free single-file viewer in any browser, for PDFs, images and Markdown. Source files and Git diffs are commented on in an editor: VS Code's native comment threads, or any other editor through the stdio RPC.
 - **Short-lived comments, no traces:** AgentFeedback is for quickly telling the agent simple things, dealing with the comments and being done with them; it is not a replacement for GitHub. It writes nothing into the project: comments live in the user's data directory (§4.1) and are not shared through git.
-- **Explicit Non-Goals (Dropped in v3):**
+- **Non-Goals:**
   - Not a GitHub PR / team project-management clone: no `NeedsClarification`/`Addressed` workflow gates, no `Severity`/`tags`/author-profile forms, no `bulk-resolve`, no 3-pane Browser Studio file tree or right-hand inspector drawer, no `j`/`k`/`a`/`r` triage dashboard, and no standalone `.html` collaborator export/import bundles.
   - The agent-facing surface (MCP, CLI, copied prompt) is not extended without a concrete need.
 
@@ -340,7 +339,7 @@ AgentFeedback/
 ├── package.json                    # npm workspaces root (`packages/*`)
 ├── schemas/                        # Generated JSON Schemas (CI drift-checked)
 ├── fixtures/                       # Deterministic test fixtures (PDF, SyncTeX, Typst, PNG, SVG, code)
-├── xtask/                          # `cargo xtask codegen [--check]`, `build`, `dist`
+├── xtask/                          # `cargo run -p xtask --` `codegen [--check]`, `build`, `demo`, `dist`
 ├── crates/
 │   ├── feedback-domain/            # Layer 0: Canonical 2-state types, validation, ts-rs/schemars
 │   ├── feedback-store/             # Layer 1: Per-thread disk store, locks, PNG blob store + gc

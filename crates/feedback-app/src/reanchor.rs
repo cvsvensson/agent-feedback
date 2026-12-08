@@ -4,7 +4,7 @@ use std::path::Path;
 use feedback_domain::{AnchorResolution, FeedbackItem};
 use feedback_git::{CachedArtifactBytes, GitAnchorReconciler};
 
-/// Live drift detection and re-anchoring (`DESIGN.md §4.4`); never changes the stored thread.
+/// Live drift detection and re-anchoring (`DESIGN.md §4.2`); never changes the stored thread.
 /// `file_cache` shares file reads across the threads of one listing.
 pub trait AnchorReconciler: Send + Sync {
     fn resolve(
