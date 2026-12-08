@@ -9,6 +9,7 @@ use feedback_domain::{
     ArtifactTarget, AuthorKind, CommentMessage, DomainError, FeedbackItem, HostEvent, MediaType,
     SafeRelativePath, Sha256Hex, ThreadOrigin,
 };
+use feedback_resolvers::util::read_bounded;
 use feedback_resolvers::{
     extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation, MAX_PDF_BYTES,
 };
@@ -126,9 +127,8 @@ impl PdfSyncContext {
             }
         }
 
-        let bytes = match fs::read(abs_path) {
-            Ok(b) => b,
-            Err(_) => return Ok(0),
+        let Some(bytes) = read_bounded(abs_path) else {
+            return Ok(0);
         };
         let sha256 = Sha256Hex::hash_bytes(&bytes);
 

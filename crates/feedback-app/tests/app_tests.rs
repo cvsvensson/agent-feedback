@@ -134,6 +134,17 @@ fn path_jailing_rejects_traversal_and_symlink_escapes() {
 }
 
 #[test]
+fn raw_read_refuses_oversized_files() {
+    let ws = TempDir::new().unwrap();
+    let big = fs::File::create(ws.path().join("big.bin")).unwrap();
+    big.set_len(feedback_resolvers::util::MAX_RESOLVER_FILE_BYTES + 1)
+        .unwrap();
+    drop(big);
+    let svc = FeedbackService::open(test_config(ws.path())).unwrap();
+    assert!(svc.read_raw_workspace_file_untrusted("big.bin").is_err());
+}
+
+#[test]
 fn workspace_discovery_respects_gitignore_classifies_media_and_counts_threads() {
     let ws = TempDir::new().unwrap();
     fs::write(ws.path().join(".gitignore"), "ignored.rs\nignored_dir/\n").unwrap();

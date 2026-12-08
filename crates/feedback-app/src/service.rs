@@ -16,6 +16,7 @@ use feedback_domain::{
     DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_git::{relocate_lines, CliGitProvider, GitAnchorReconciler};
+use feedback_resolvers::util::{read_bounded, MAX_RESOLVER_FILE_BYTES};
 use feedback_resolvers::ResolverPipeline;
 use feedback_store::{
     default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
@@ -1214,15 +1215,19 @@ fn workspace_file_target(path: SafeRelativePath, abs_path: &Path) -> Result<Arti
 }
 
 fn read_workspace_bytes(abs_path: &Path, display_path: &str) -> Result<Vec<u8>, AppError> {
-    match fs::read(abs_path) {
-        Ok(bytes) => Ok(bytes),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err(AppError::not_found("workspace file", display_path))
-        }
-        Err(err) => Err(AppError::Internal(format!(
-            "failed to read `{display_path}`: {err}"
-        ))),
+    if !abs_path.exists() {
+        return Err(AppError::not_found("workspace file", display_path));
     }
+    read_bounded(abs_path).ok_or_else(|| {
+        DomainError::validation_field(
+            "path",
+            format!(
+                "`{display_path}` is not a readable regular file of at most \
+                 {MAX_RESOLVER_FILE_BYTES} bytes"
+            ),
+        )
+        .into()
+    })
 }
 
 /// A blank filter means no filter; platform separators are accepted.

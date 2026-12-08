@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use feedback_domain::{
@@ -9,7 +8,8 @@ use feedback_domain::{
     SourceConfidence, TextQuote, DEFAULT_QUOTE_CONTEXT_CHARS,
 };
 use feedback_resolvers::util::{
-    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, tail_chars,
+    common_prefix_chars, common_suffix_chars, head_chars, line_byte_ranges, read_bounded,
+    read_bounded_to_string, tail_chars,
 };
 use feedback_resolvers::{
     locate_pdf_quote, parse_markdown_blocks, visit_pdf_page_texts, ParsedMarkdownBlock,
@@ -216,7 +216,7 @@ fn load_cached_file<'a>(
     if !cache.contains_key(&key) {
         let loaded = resolve_jailed_path(workspace_root, path)
             .ok()
-            .and_then(|abs| fs::read(abs).ok())
+            .and_then(|abs| read_bounded(&abs))
             .map(|bytes| CachedArtifactBytes {
                 sha256: Sha256Hex::hash_bytes(&bytes),
                 bytes,
@@ -991,7 +991,7 @@ fn reanchor_git_diff(
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let work_text = resolve_jailed_path(workspace_root, new_path)
         .ok()
-        .and_then(|abs| fs::read_to_string(abs).ok());
+        .and_then(|abs| read_bounded_to_string(&abs));
     let index_text = git
         .show_file_in_index(workspace_root, new_path)
         .and_then(|bytes| String::from_utf8(bytes).ok());

@@ -15,7 +15,8 @@ pub const MAX_RESOLVER_FILES: usize = 4096;
 /// Reads a regular file of at most [`MAX_RESOLVER_FILE_BYTES`]; `None` if it is missing,
 /// unreadable, not a regular file, or larger.
 pub fn read_bounded(path: &Path) -> Option<Vec<u8>> {
-    if !fs::metadata(path).ok()?.is_file() {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_RESOLVER_FILE_BYTES {
         return None;
     }
     let mut bytes = Vec::new();
