@@ -6,7 +6,7 @@ import {
   ViewerRegistry,
 } from "@agent-feedback/protocol";
 import { markdownLazyDescriptor } from "../viewers/registry.js";
-import { createDemoTransport, MockMemoryTransport } from "../transports/mock-memory.js";
+import { StubTransport, stubThread } from "../transports/stub.js";
 import {
   VsCodeWebviewTransport,
   type WebviewWindowLike,
@@ -290,11 +290,14 @@ test("shell renders one top strip, hides zero counts, and hides the file picker 
   const { restore } = installShellDom();
   try {
     // 1. Standalone without initialTarget shows the file dropdown in the top strip
-    const demoTransport = await createDemoTransport();
+    const standalone = new StubTransport(
+      { "a.md": "# A\n", "b.rs": "fn b() {}\n" },
+      [stubThread("t1", "a.md")]
+    );
     const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
     const mounted1 = mountApp(container1, {
-      transport: demoTransport,
-      serverInfo: await demoTransport.fetchServerInfo(),
+      transport: standalone,
+      serverInfo: { workspace_name: "Demo", initial_target: null },
       initialTarget: null,
     });
     assert.ok(mounted1);
@@ -394,18 +397,21 @@ test("shell renders one top strip, hides zero counts, and hides the file picker 
 test("Save & Copy closes composer (selectedThreadId === null), triggers clipboard.copyThreadPrompt in VS Code or clipboard in standalone, and wires review stepper", async () => {
   const { copiedTexts, restore } = installShellDom();
   try {
-    // 1. Standalone MockMemoryTransport Save & Copy -> copies formatted prompt & shows toast
-    const transport = new MockMemoryTransport({
-      workspaceName: "CalmRepo",
-      initialTarget: "notes.md",
-      files: [{ path: "notes.md", content: "# Title\n\nBody paragraph.\n", mediaType: "markdown" }],
-    });
+    // 1. Standalone Save & Copy -> copies formatted prompt & shows toast
+    const transport = new StubTransport({ "notes.md": "# Title\n\nBody paragraph.\n" });
+    transport.on.createFeedback = async (input) => {
+      const created = stubThread("t1", "notes.md", {
+        comments: [{ id: "c1", author: "user", body: input.body, created_at: "2026-01-01T00:00:00Z" }],
+      });
+      transport.threads.set("t1", created);
+      return created;
+    };
     const container1 = new ShellMiniElement("div") as unknown as HTMLElement;
     const viewer1 = capturingRegistry();
     const mounted1 = mountApp(container1, {
       transport,
       registry: viewer1.registry,
-      serverInfo: await transport.fetchServerInfo(),
+      serverInfo: { workspace_name: "CalmRepo", initial_target: "notes.md" },
       initialTarget: "notes.md",
     });
     assert.ok(mounted1);

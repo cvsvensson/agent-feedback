@@ -85,7 +85,6 @@ export interface RefreshFeedbackInput {
  * Host-agnostic communication contract implemented by:
  * - `HttpWsTransport` (`agent-feedback open` / `serve --http`)
  * - `VsCodeWebviewTransport` (`vscode-extension` via `--stdio-rpc`)
- * - `MockMemoryTransport` (in-memory test harness)
  */
 export interface FeedbackTransport {
   readonly capabilities: TransportCapabilities;
