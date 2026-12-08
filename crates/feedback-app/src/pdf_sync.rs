@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
@@ -14,11 +14,11 @@ use feedback_resolvers::{
     extract_pdf_annotations_from_bytes, ExtractedPdfAnnotation, MAX_PDF_BYTES,
 };
 use feedback_store::{FeedbackStore, StoreError};
-use parking_lot::Mutex;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
 use crate::error::AppError;
+use crate::lock;
 use crate::paths::{resolve_jailed_path, workspace_files};
 use crate::providers::{GitProvider, SourceHintProvider};
 use crate::watcher::RecentWriteTracker;
@@ -82,17 +82,17 @@ impl PdfSyncContext {
         let abs_path = match resolve_jailed_path(&self.canonical_workspace_root, rel_path) {
             Ok(abs) => abs,
             Err(AppError::Domain(DomainError::NotFound { .. })) => {
-                self.pdf_scan_cache.lock().remove(rel_path);
+                lock(&self.pdf_scan_cache).remove(rel_path);
                 return Ok(0);
             }
             Err(_) => {
-                self.pdf_scan_cache.lock().remove(rel_path);
+                lock(&self.pdf_scan_cache).remove(rel_path);
                 return Ok(0);
             }
         };
 
         if !abs_path.is_file() {
-            self.pdf_scan_cache.lock().remove(rel_path);
+            lock(&self.pdf_scan_cache).remove(rel_path);
             return Ok(0);
         }
 
@@ -108,7 +108,7 @@ impl PdfSyncContext {
         let meta = match fs::metadata(abs_path) {
             Ok(m) => m,
             Err(_) => {
-                self.pdf_scan_cache.lock().remove(rel_path);
+                lock(&self.pdf_scan_cache).remove(rel_path);
                 return Ok(0);
             }
         };
@@ -120,7 +120,7 @@ impl PdfSyncContext {
         }
 
         if trust_mtime_cache {
-            if let Some(stamp) = self.pdf_scan_cache.lock().get(rel_path) {
+            if let Some(stamp) = lock(&self.pdf_scan_cache).get(rel_path) {
                 if stamp.len == len && stamp.modified.is_some() && stamp.modified == modified {
                     return Ok(0);
                 }
@@ -133,7 +133,7 @@ impl PdfSyncContext {
         let sha256 = Sha256Hex::hash_bytes(&bytes);
 
         {
-            let mut cache = self.pdf_scan_cache.lock();
+            let mut cache = lock(&self.pdf_scan_cache);
             if let Some(stamp) = cache.get_mut(rel_path) {
                 if stamp.sha256 == sha256 {
                     stamp.modified = modified;
@@ -174,7 +174,7 @@ impl PdfSyncContext {
             }
         }
 
-        self.pdf_scan_cache.lock().insert(
+        lock(&self.pdf_scan_cache).insert(
             rel_path.clone(),
             PdfScanStamp {
                 modified,
@@ -273,7 +273,7 @@ impl PdfSyncContext {
             }
         };
 
-        self.recent_writes.lock().record(id, saved.etag.clone());
+        lock(&self.recent_writes).record(id, saved.etag.clone());
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(id),
             etag: Some(saved.etag),

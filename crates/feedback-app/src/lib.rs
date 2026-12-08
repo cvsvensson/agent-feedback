@@ -16,3 +16,11 @@ pub use paths::{
 pub use providers::{GitProvider, SourceHintProvider};
 pub use service::{DoctorReport, FeedbackService, ServiceConfig};
 pub use watcher::WatcherHandle;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Locks `mutex` even if an earlier holder panicked: the watcher catches panics, and the
+/// guarded caches stay usable after one.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

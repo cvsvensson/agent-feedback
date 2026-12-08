@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -11,11 +11,11 @@ use feedback_domain::{
 };
 use feedback_store::{FeedbackStore, StoreError};
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use parking_lot::Mutex;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
 use crate::error::AppError;
+use crate::lock;
 use crate::pdf_sync::{is_pdf_path, PdfSyncContext};
 
 const RECENT_WRITE_TTL: Duration = Duration::from_secs(5);
@@ -269,10 +269,7 @@ fn process_event_batch(
     for thread_id in seen_threads {
         match store.get(thread_id) {
             Ok(stored) => {
-                if recent_writes
-                    .lock()
-                    .is_suppressed(&thread_id, &stored.etag)
-                {
+                if lock(recent_writes).is_suppressed(&thread_id, &stored.etag) {
                     debug!("suppressed self-echo store event for thread {thread_id}");
                     continue;
                 }
@@ -283,7 +280,7 @@ fn process_event_batch(
                 });
             }
             Err(StoreError::Domain(DomainError::NotFound { .. })) => {
-                if recent_writes.lock().is_delete_suppressed(&thread_id) {
+                if lock(recent_writes).is_delete_suppressed(&thread_id) {
                     debug!("suppressed self-echo delete event for thread {thread_id}");
                     continue;
                 }

@@ -50,7 +50,6 @@ flate2 = "1"
 tempfile = "3"
 notify = "9"
 ignore = "0.4"
-parking_lot = "0.13"
 rand = "0.10"
 
 # Parsing, Resolvers & Images

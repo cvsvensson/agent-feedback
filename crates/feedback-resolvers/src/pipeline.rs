@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use feedback_domain::{ArtifactAnchor, ArtifactTarget, SafeRelativePath, Sha256Hex, SourceHint};
-use parking_lot::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use crate::error::ResolverError;
 use crate::heuristic::HeuristicTextResolver;
@@ -101,7 +101,7 @@ impl ResolverPipeline {
     }
 
     fn scratch_for(&self, key: ArtifactKey) -> Arc<ArtifactScratch> {
-        let mut slot = self.scratch.lock();
+        let mut slot = self.scratch.lock().unwrap_or_else(PoisonError::into_inner);
         match &*slot {
             Some((k, scratch)) if *k == key => scratch.clone(),
             _ => {

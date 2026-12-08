@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -23,11 +23,11 @@ use feedback_store::{
     default_data_dir, BlobStore, DiskFeedbackStore, FeedbackStore, StoreLayout, StoredThread,
     DEFAULT_LOCK_TIMEOUT, MAX_TEXT_BLOB_BYTES,
 };
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::error::AppError;
+use crate::lock;
 use crate::paths::{
     classify_workspace_media_type, mime_type_for_path, resolve_jailed_path,
     resolve_untrusted_workspace_path, workspace_files,
@@ -785,7 +785,7 @@ impl FeedbackService {
             }
         }
 
-        self.recent_writes.lock().record_delete(id);
+        lock(&self.recent_writes).record_delete(id);
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(id),
             etag: None,
@@ -1085,7 +1085,7 @@ impl FeedbackService {
         action: StoreAction,
     ) {
         if let Some(ref etag_val) = etag {
-            self.recent_writes.lock().record(thread_id, etag_val.clone());
+            lock(&self.recent_writes).record(thread_id, etag_val.clone());
         }
         let _ = self.events_tx.send(HostEvent::StoreUpdated {
             thread_id: Some(thread_id),

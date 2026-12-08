@@ -12,7 +12,6 @@ feedback-resolvers.workspace = true
 feedback-store.workspace = true
 ignore.workspace = true
 notify.workspace = true
-parking_lot.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
