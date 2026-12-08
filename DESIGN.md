@@ -20,6 +20,7 @@ AgentFeedback has **one job**: make it effortless for a human to attach anchored
 - **Short-lived comments, no traces:** AgentFeedback is for quickly telling the agent simple things, dealing with the comments and being done with them; it is not a replacement for GitHub. It writes nothing into the project: comments live in the user's data directory (§4.1) and are not shared through git.
 - **Explicit Non-Goals (Dropped in v3):**
   - Not a GitHub PR / team project-management clone: no `NeedsClarification`/`Addressed` workflow gates, no `Severity`/`tags`/author-profile forms, no `bulk-resolve`, no 3-pane Browser Studio file tree or right-hand inspector drawer, no `j`/`k`/`a`/`r` triage dashboard, and no standalone `.html` collaborator export/import bundles.
+  - The agent-facing surface (MCP, CLI, copied prompt) is not extended without a concrete need.
 
 ### 1.2 Architectural Principles
 1. **Editor-Independent Rust Core:** All persistence, locking, Git diffs, live re-anchoring, source-tracing resolvers, PNG blob validation, and MCP/CLI/RPC endpoints live in the pure-Rust `agent-feedback` binary.

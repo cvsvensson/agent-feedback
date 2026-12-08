@@ -1,6 +1,6 @@
 # AgentFeedback — Repository Engineering Rules
 
-> **Spec:** [DESIGN.md](./DESIGN.md) (UX principles in §6.1) · **Plan:** [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) · [.agent/rules/engineering.md](./.agent/rules/engineering.md)
+> **Architecture reference:** [DESIGN.md](./DESIGN.md) (UX principles in §6.1)
 
 ## 1. Strict Separation of Concerns & Layering
 - **`crates/feedback-domain` (Layer 0):** Pure domain types, structural validation (`ArtifactAnchor::validate`), coordinate helpers, and the 2-state `FeedbackStatus` (`open | resolved`) lifecycle with `AuthorKind` (`user | agent`). **Zero** filesystem, network, or process I/O.
@@ -36,3 +36,5 @@ The user opens workspaces they did not fully author, and the feedback is acted o
 - Before finishing any task, run the relevant gates (`cargo test --workspace`, `cargo run -p xtask -- codegen --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run typecheck`, `npm test`) and report exact exit codes.
 - Before packaging a `.vsix`, also run `npm run test:vscode -w agent-feedback-vscode`: it starts a real VS Code with the extension on a temporary demo workspace and checks the commands and views. It opens a window, so it is separate from `npm test`.
 - Before packaging, also run `npm run test:viewer -w @agent-feedback/ui`: it loads the viewer in a headless Edge/Chrome at 600px against the demo data and checks markers, cards, menus and the composer; screenshots land in `packages/feedback-ui/dist/viewer-test/`.
+- `fixtures/golden/` defines what agents receive through MCP, the CLI and the copied prompt. After an intended change, review the new output and re-bless with `AGENT_FEEDBACK_BLESS=1 cargo test -p agent-feedback --test agent_view`, then `npm test` (with the same variable set if the copied prompt changed).
+- Package with `cargo run --target-dir target/verify -p xtask -- dist`, which writes `dist/agent-feedback-vscode.vsix` in pure Rust (no `@vscode/vsce`). `--target-dir target/verify` avoids the lock on `target\debug\agent-feedback.exe` while the extension runs; it works for the other cargo gates too.
