@@ -1,100 +1,54 @@
 # Agent Feedback
 
-**Minimal, editor-independent anchored feedback comments on local files for AI coding agents.**
+A VS Code extension for commenting on lines of code, Git diffs, Markdown, PDFs and images in your workspace, and handing the comments to an AI coding agent such as Claude Code, Copilot, Codex or Cursor.
 
-Highlight code, Git diffs, rendered Markdown blocks, compiled PDFs, or images/plots -> right-click **Add Feedback Comment** -> tell your AI agent *"fix my comments"* -> the agent inspects the exact context (including `source_hints` and PNG visual crops), applies fixes, and resolves each thread.
+You select something and write a comment. The extension copies all open comments as a prompt, with the file, location and quoted text of each. You paste it to your agent, which makes the changes and replies to or resolves each comment; the answers show up in the editor. It also works in other VS Code-based editors.
 
-Threads use a 2-state lifecycle: **`open` | `resolved`**. They are meant to be short-lived and leave no traces in the project: threads and PNG crops live in your per-user data directory (`%LOCALAPPDATA%\agent-feedback`, `~/Library/Application Support/agent-feedback` or `~/.local/share/agent-feedback`, overridable with `AGENT_FEEDBACK_DATA_DIR`), one folder per workspace, and are not shared through git.
+![Comments on code in VS Code, on a region of a PDF, and on part of an image, with an agent reply](docs/images/overview.png)
 
----
+## Install
 
-## 1. VS Code / Antigravity Setup
+1. Download the `.vsix` for your platform from the [latest release](https://github.com/cvsvensson/agent-feedback/releases/latest): `agent-feedback-win32-x64.vsix`, `agent-feedback-linux-x64.vsix`, `agent-feedback-darwin-arm64.vsix` (Apple Silicon) or `agent-feedback-darwin-x64.vsix` (Intel Mac).
+2. In VS Code, open the Extensions view, choose **`...` > Install from VSIX...** and select the file.
 
-### Install
+That is all; the `.vsix` contains everything it needs. Only Windows has been tested. The other builds exist but are untested.
 
-1. Download the `.vsix` for your platform from the [latest release](../../releases/latest): `agent-feedback-win32-x64.vsix`, `agent-feedback-linux-x64.vsix`, `agent-feedback-darwin-arm64.vsix` (Apple Silicon) or `agent-feedback-darwin-x64.vsix` (Intel Mac).
-2. In VS Code / Antigravity, open the Extensions view -> **`...` -> Install from VSIX...** and select it. The `.vsix` bundles the `agent-feedback` binary and viewer assets (set `agentFeedback.binaryPath` in your user settings to use another binary).
-3. For MCP (below), also download the standalone binary for your platform (`agent-feedback-<platform>`, `.exe` on Windows), rename it to `agent-feedback` and put it on `PATH`.
+In WSL, open the WSL window first and install the Linux `.vsix` from there. The projects you comment on must live in the WSL file system.
 
-Each file has a `.sha256` checksum and a build provenance attestation (`gh attestation verify <file> --repo <owner>/<repo>`).
+## Comment and hand off
 
-**WSL:** open the WSL window first and install `agent-feedback-linux-x64.vsix` from there, so it runs on the Linux side. The projects you comment on must live in the WSL file system.
+- **Code and diffs:** click the `+` in the gutter, right-click **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
+- **PDFs, images and Markdown:** open the file with **Open in Agent Feedback** (editor title bar or Explorer context menu), then select text, a block or a region.
+- **Hand off:** click **Copy N open** in the status bar (or **Save & Copy** when writing a comment) and paste the prompt into your agent. The prompt tells the agent how to reply to and resolve each comment.
 
-To build it yourself, `cargo run -p xtask -- dist` writes `dist/agent-feedback-vscode.vsix` for the current machine.
+Comments can be replied to, resolved, reopened and deleted from the editor. Comments are kept outside the repository, per user; see [Building and storage](docs/building.md#where-comments-are-stored).
 
-To try the extension, `cargo run -p xtask -- demo` creates `dist/demo-workspace/` with sample files, comments in every state and a `CHECKLIST.md` of what to look at; re-run it to reset.
+## Optional: let the agent read comments directly
 
-### How to Comment
-- **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
-- **PDFs & Images/Plots:** Open a `.pdf`, `.png`, `.jpg`, `.webp`, `.gif` or `.svg` with **Open in Agent Feedback** (editor title bar icon or Explorer context menu); **Open With...** works too. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
-- **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Edge, Acrobat, Preview, Okular) are imported as Incoming comments with SyncTeX / Typst `source_hints`; agents see them once you keep them.
-- **Markdown:** Open a `.md` / `.qmd` / `.mdx` file with **Open in Agent Feedback** to comment on rendered paragraphs, headings, tables, math, or code blocks.
-- **Hand comments to the agent:** Open comments are copied as a prompt that you paste to your agent: click **Copy N open** in the status bar or the copy icon on the **Open** header of the **Feedback** sidebar, use **Copy** on a card or **Save & Copy** when writing a comment, or run **Agent Feedback: Copy Open Feedback Instructions**. Agents set up with MCP (below) can also read the comments directly.
-
----
-
-## 2. AI Agent Setup (MCP & `SKILL.md`)
-
-Add the stdio MCP server to your agent client configuration (Antigravity `mcp_config.json`, Claude Code `.mcp.json`, or Cursor):
+With MCP, an agent can list and resolve comments itself instead of receiving a pasted prompt. This needs the standalone `agent-feedback` binary from the release page on your `PATH`. Add to your agent's MCP configuration (for example `.mcp.json` for Claude Code):
 
 ```json
 {
   "mcpServers": {
-    "agent-feedback": {
-      "command": "agent-feedback",
-      "args": ["mcp"]
-    }
+    "agent-feedback": { "command": "agent-feedback", "args": ["mcp"] }
   }
 }
 ```
 
-*(Ensure `agent-feedback` is on `PATH` or specify its full path.)*
+`agent-feedback init-skill` can also write a `SKILL.md` that describes the workflow to the agent. See [Agents](docs/agent-setup.md).
 
-Generate a tailored `SKILL.md` workflow guide in your repository:
+## Extension and command line
 
-```bash
-agent-feedback init-skill --target antigravity   # .agent/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target claude        # .claude/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target codex         # .agents/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target generic       # SKILL.md
-```
+There is one program, the `agent-feedback` binary. The `.vsix` contains it, and the extension runs it in the background to store and manage comments. You do not install or run it yourself.
 
-**Exposed MCP capabilities:**
-- **Tools:** `list_feedback`, `get_feedback` *(attaches inline PNG `ImageContent` crops)*, `resolve_feedback`, `reply_feedback`, `reopen_feedback`, `create_feedback`, `delete_feedback`
-- **Prompt:** `fix-open-feedback`
-- **Resources:** `feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`
+The copied prompt contains the full path of that bundled binary, so the agent can reply and resolve with it (`<path> resolve <id> --reply "..." --as agent`) without MCP and without changing `PATH`. Pasting the prompt is the whole basic workflow.
 
----
+You need the standalone binary from the release page only for MCP, for commenting on PDFs, images and Markdown in a browser without VS Code (`agent-feedback open file.pdf`), for connecting other editors, and for scripting. See [Command line](docs/cli.md).
 
-## 3. Standalone Viewer, Other Editors & CLI
+## More
 
-- **Browser single-file viewer** for PDFs, images and Markdown *(no IDE extension required; source files and Git diffs are commented on in an editor)*:
-  ```bash
-  agent-feedback open path/to/file.pdf
-  ```
-- **Neovim / Zed / Helix / Emacs JSON-RPC 2.0 stdio bridge**:
-  ```bash
-  agent-feedback --workspace /path/to/repo serve --stdio-rpc
-  ```
-- **CLI parity** *(supports `--workspace <PATH>`, `--json`, `--quiet`)*:
-  ```bash
-  agent-feedback list --status open --json
-  agent-feedback get <id> --embed-images --json
-  agent-feedback create --file src/lib.rs --lines 10-20 --message "Simplify helper"
-  agent-feedback reply <id> --message "Need unit confirmation" --as agent
-  agent-feedback resolve <id> --reply "Fixed and tested" --as agent
-  agent-feedback reopen <id> --reply "Check edge case"
-  agent-feedback delete <id>
-  agent-feedback doctor           # shows where the workspace's comments are stored
-  ```
-
----
-
-## 4. Security Model
-
-Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Nothing in the workspace, including workspace settings and the repository's own Git config, filters and hooks, can make Agent Feedback run a program.
-
-## 5. Known Limitations
-
-- Loading a PDF bounds each compressed stream (`lopdf`) but not their total.
-- Only Windows has been tested.
+- [Documents: PDF, Markdown and images](docs/viewing-documents.md)
+- [Agents: MCP, skill file, prompt, security model](docs/agent-setup.md)
+- [Command line](docs/cli.md)
+- [Building from source, demo workspace, release checks](docs/building.md)
+- [Design](DESIGN.md)

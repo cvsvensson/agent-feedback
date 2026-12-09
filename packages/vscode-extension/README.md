@@ -1,9 +1,9 @@
-# Agent Feedback for VS Code & Antigravity
+# Agent Feedback
 
-Anchored comments on code, Git diffs, Markdown, PDFs and images, handed to your AI coding agent to fix.
+Comment on code, Git diffs, Markdown, PDFs and images in your workspace, and hand the comments to your AI coding agent.
 
 - **Code and diffs:** right-click **Add Feedback Comment** or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
-- **PDFs, images and Markdown:** run **Open in Agent Feedback** from the editor title bar or the Explorer context menu, then select the text, block or region to comment on.
-- **Hand off:** click **Copy N open** in the status bar, or run **Agent Feedback: Copy Open Feedback Instructions**, and paste the prompt to your agent.
+- **PDFs, images and Markdown:** run **Open in Agent Feedback** from the editor title bar or the Explorer context menu, then select text, a block or a region.
+- **Hand off:** click **Copy N open** in the status bar and paste the prompt into your agent. It replies to and resolves comments, which shows in the editor.
 
-To let agents read and resolve comments directly over MCP, see the README of the Agent Feedback repository for agent setup.
+The extension includes everything it needs. MCP setup and the standalone command line are optional; see the [documentation](https://github.com/cvsvensson/agent-feedback#readme).
