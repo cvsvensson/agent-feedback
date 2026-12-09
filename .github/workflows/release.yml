@@ -66,7 +66,9 @@ jobs:
             echo "${h%% *}  $f" > "$f.sha256"
           done
 
-      - uses: actions/attest-build-provenance@v4
+      # GitHub offers attestations only for public repositories on personal accounts.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/agent-feedback-${{ matrix.platform }}*
 
