@@ -16,7 +16,7 @@ async function bootDocumentViewer(): Promise<void> {
 
   let transport: HttpWsTransport | VsCodeWebviewTransport;
   let serverInfo: DocumentServerInfo | undefined;
-  let failure = "Failed to connect to AgentFeedback server";
+  let failure = "Failed to connect to Agent Feedback server";
   if (detectVsCodeWebviewContext()) {
     try {
       transport = new VsCodeWebviewTransport();

@@ -220,7 +220,7 @@ impl Notices {
 
     fn render(&self) -> String {
         let mut out = String::from(
-            "AgentFeedback includes the third-party software listed below. Each section names\n\
+            "Agent Feedback includes the third-party software listed below. Each section names\n\
              the components and the license text or notice that applies to them.\n",
         );
         let apache = self

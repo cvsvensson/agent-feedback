@@ -106,7 +106,7 @@ function formatThreadLabel(
     return `${posPrefix}${note}`;
   }
   const tag = originTag(detail);
-  const name = tag ? `AgentFeedback · ${tag}` : "AgentFeedback";
+  const name = tag ? `Agent Feedback · ${tag}` : "Agent Feedback";
   const drift = formatDriftSuffix(detail.resolution?.status);
   return drift ? `${posPrefix}${name} • ${drift}` : `${posPrefix}${name}`;
 }
@@ -228,7 +228,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     this.options = options;
     this.controller = vscode.comments.createCommentController(
       "agent-feedback",
-      "AgentFeedback"
+      "Agent Feedback"
     );
     this.controller.options = {
       prompt: "Add feedback for AI agent...",
@@ -682,7 +682,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const session = this.options.resolveSessionForUri(editor.document.uri);
     if (!session) {
       void vscode.window.showWarningMessage(
-        "Open a workspace folder before adding AgentFeedback comments."
+        "Open a workspace folder before adding Agent Feedback comments."
       );
       return;
     }
@@ -693,7 +693,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     );
     if (!relPath) {
       void vscode.window.showWarningMessage(
-        "AgentFeedback comments are only supported on workspace files."
+        "Agent Feedback comments are only supported on workspace files."
       );
       return;
     }
@@ -751,7 +751,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const session = this.options.resolveSessionForUri(reply.thread.uri);
     if (!session) {
       void vscode.window.showWarningMessage(
-        "Cannot create AgentFeedback comment outside an active workspace folder."
+        "Cannot create Agent Feedback comment outside an active workspace folder."
       );
       return null;
     }
@@ -791,7 +791,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       return { session, detail: created };
     } catch (err) {
       void vscode.window.showErrorMessage(
-        `Failed to save AgentFeedback comment: ${formatError(err)}`
+        `Failed to save Agent Feedback comment: ${formatError(err)}`
       );
       return null;
     }

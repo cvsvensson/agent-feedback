@@ -15,7 +15,7 @@ use crate::notices;
 
 const EXTENSION_ID: &str = "agent-feedback-vscode";
 const EXTENSION_PUBLISHER: &str = "agent-feedback";
-const EXTENSION_DISPLAY_NAME: &str = "AgentFeedback";
+const EXTENSION_DISPLAY_NAME: &str = "Agent Feedback";
 const EXTENSION_DESCRIPTION: &str =
     "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.";
 const VSCODE_ENGINE_RANGE: &str = "^1.95.0";
@@ -641,7 +641,7 @@ mod tests {
         let mut buf = Vec::new();
         {
             let mut zip = ZipWriter::new(&mut buf);
-            let repeated = b"AgentFeedback VSIX test payload ".repeat(16);
+            let repeated = b"Agent Feedback VSIX test payload ".repeat(16);
             zip.add_entry("extension/package.json", &repeated, false)
                 .unwrap();
             zip.add_entry("extension/bin/agent-feedback", b"elf", true)
@@ -668,6 +668,6 @@ mod tests {
         let mut dec = DeflateDecoder::new(&buf[data_start..data_start + comp_size]);
         let mut out = Vec::new();
         dec.read_to_end(&mut out).unwrap();
-        assert_eq!(out, b"AgentFeedback VSIX test payload ".repeat(16));
+        assert_eq!(out, b"Agent Feedback VSIX test payload ".repeat(16));
     }
 }

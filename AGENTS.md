@@ -1,4 +1,4 @@
-# AgentFeedback — Repository Engineering Rules
+# Agent Feedback — Repository Engineering Rules
 
 > **Architecture reference:** [DESIGN.md](./DESIGN.md) (UX principles in §6.1)
 

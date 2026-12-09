@@ -1,14 +1,14 @@
 {
   "name": "agent-feedback-vscode",
-  "displayName": "AgentFeedback",
+  "displayName": "Agent Feedback",
   "description": "Frictionless anchored feedback comments for code, Git diffs, Markdown, PDFs, and images.",
   "version": "0.1.0",
-  "publisher": "agent-feedback",
+  "publisher": "cvsvensson",
   "license": "MIT",
   "readme": "README.md",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agent-feedback/agent-feedback"
+    "url": "https://github.com/cvsvensson/agent-feedback"
   },
   "engines": {
     "vscode": "^1.95.0"
@@ -31,7 +31,7 @@
   },
   "contributes": {
     "configuration": {
-      "title": "AgentFeedback",
+      "title": "Agent Feedback",
       "properties": {
         "agentFeedback.binaryPath": {
           "type": "string",
@@ -45,7 +45,7 @@
       {
         "command": "agentFeedback.addComment",
         "title": "Add Feedback Comment",
-        "category": "AgentFeedback"
+        "category": "Agent Feedback"
       },
       {
         "command": "agentFeedback.submitComment",
@@ -87,7 +87,7 @@
       {
         "command": "agentFeedback.clearResolved",
         "title": "Delete All Resolved Comments",
-        "category": "AgentFeedback",
+        "category": "Agent Feedback",
         "icon": "$(clear-all)"
       },
       {
@@ -113,36 +113,36 @@
       {
         "command": "agentFeedback.prevThread",
         "title": "Previous Feedback Comment",
-        "category": "AgentFeedback",
+        "category": "Agent Feedback",
         "icon": "$(chevron-left)"
       },
       {
         "command": "agentFeedback.nextThread",
         "title": "Next Feedback Comment",
-        "category": "AgentFeedback",
+        "category": "Agent Feedback",
         "icon": "$(chevron-right)"
       },
       {
         "command": "agentFeedback.openInAgentFeedback",
-        "title": "Open in AgentFeedback",
-        "category": "AgentFeedback",
+        "title": "Open in Agent Feedback",
+        "category": "Agent Feedback",
         "icon": "$(comment-discussion)"
       },
       {
         "command": "agentFeedback.refresh",
         "title": "Refresh Feedback Comments",
-        "category": "AgentFeedback",
+        "category": "Agent Feedback",
         "icon": "$(sync)"
       },
       {
         "command": "agentFeedback.openThread",
         "title": "Open Feedback Comment",
-        "category": "AgentFeedback"
+        "category": "Agent Feedback"
       },
       {
         "command": "agentFeedback.copyOpenForAgent",
         "title": "Copy Open Feedback Instructions",
-        "category": "AgentFeedback",
+        "category": "Agent Feedback",
         "icon": "$(clippy)"
       }
     ],
@@ -416,7 +416,7 @@
     "customEditors": [
       {
         "viewType": "agentFeedback.pdfViewer",
-        "displayName": "AgentFeedback PDF Viewer",
+        "displayName": "Agent Feedback PDF Viewer",
         "selector": [
           {
             "filenamePattern": "*.pdf"
@@ -426,7 +426,7 @@
       },
       {
         "viewType": "agentFeedback.imageViewer",
-        "displayName": "AgentFeedback Image Annotator",
+        "displayName": "Agent Feedback Image Annotator",
         "selector": [
           {
             "filenamePattern": "*.{png,jpg,jpeg,webp,gif,svg}"

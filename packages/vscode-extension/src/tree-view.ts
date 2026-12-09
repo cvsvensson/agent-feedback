@@ -159,7 +159,7 @@ export class FeedbackTreeDataProvider
       if (skipped) item.description = `${skipped} changed, left as they are`;
       if (element.section === "incoming") {
         item.tooltip =
-          "Annotations AgentFeedback found inside PDFs in the project. Agents see them only after you keep them.";
+          "Annotations Agent Feedback found inside PDFs in the project. Agents see them only after you keep them.";
       }
       return item;
     }
@@ -243,7 +243,7 @@ export class FeedbackTreeDataProvider
     const records = this.getThreads();
     this.treeView.message =
       records.length === 0
-        ? "No feedback comments yet. Right-click in a file and choose Add Feedback Comment; PDFs and images first need Open in AgentFeedback."
+        ? "No feedback comments yet. Right-click in a file and choose Add Feedback Comment; PDFs and images first need Open in Agent Feedback."
         : undefined;
   }
 }

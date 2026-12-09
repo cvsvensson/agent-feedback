@@ -94,7 +94,7 @@ export interface ExtensionTestSurface {
 export function activate(
   context: vscode.ExtensionContext
 ): ExtensionTestSurface | undefined {
-  const output = vscode.window.createOutputChannel("AgentFeedback");
+  const output = vscode.window.createOutputChannel("Agent Feedback");
   const sessions = new Map<string, WorkspaceSession>();
   const statusBar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
@@ -143,7 +143,7 @@ export function activate(
     );
 
     if (missingBinary) {
-      statusBar.text = "$(warning) AgentFeedback";
+      statusBar.text = "$(warning) Agent Feedback";
       statusBar.command = "agentFeedback.threadsView.focus";
       statusBar.tooltip =
         "agent-feedback binary not found. Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH." +
@@ -154,7 +154,7 @@ export function activate(
 
     const reviewSuffix = toReview > 0 ? ` · ${toReview} to review` : "";
     const incomingSuffix = incoming > 0 ? ` · ${incoming} incoming` : "";
-    const summary = `AgentFeedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming (annotations found in PDFs, waiting for you to keep or delete them).`;
+    const summary = `Agent Feedback: ${open} open, ${toReview} to review, ${resolved - toReview} resolved, ${incoming} incoming (annotations found in PDFs, waiting for you to keep or delete them).`;
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
@@ -266,7 +266,7 @@ export function activate(
 
     if (!step.target) {
       void vscode.window.showInformationMessage(
-        "No AgentFeedback comments to step through."
+        "No Agent Feedback comments to step through."
       );
       return;
     }
@@ -676,7 +676,7 @@ export function activate(
     vscode.commands.registerCommand("agentFeedback.refresh", async () => {
       if (sessions.size === 0) {
         void vscode.window.showInformationMessage(
-          "Open a workspace folder to refresh AgentFeedback comments."
+          "Open a workspace folder to refresh Agent Feedback comments."
         );
         return;
       }
@@ -696,7 +696,7 @@ export function activate(
         const targetSessions = getTargetSessions();
         if (targetSessions.length === 0) {
           void vscode.window.showInformationMessage(
-            "Open a workspace folder to copy open AgentFeedback comments."
+            "Open a workspace folder to copy open Agent Feedback comments."
           );
           return;
         }

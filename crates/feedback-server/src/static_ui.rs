@@ -22,11 +22,11 @@ const FALLBACK_HTML: &str = r#"<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AgentFeedback</title>
+  <title>Agent Feedback</title>
 </head>
 <body>
   <main style="font-family: system-ui, sans-serif; max-width: 42rem; margin: 4rem auto; padding: 0 1rem;">
-    <h1>AgentFeedback</h1>
+    <h1>Agent Feedback</h1>
     <p>Backend HTTP/WebSocket API server is running.</p>
     <p>Build <code>packages/feedback-ui</code> with feature <code>embed-ui</code> or set <code>AGENT_FEEDBACK_DEV_UI_DIR</code> to serve the interactive UI.</p>
   </main>

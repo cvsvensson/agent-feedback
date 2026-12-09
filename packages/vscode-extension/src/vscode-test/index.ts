@@ -9,7 +9,7 @@ import * as vscode from "vscode";
 import type { ExtensionTestSurface, SidebarSnapshot } from "../extension";
 import type { ThreadSection } from "../feedback-view-model";
 
-const EXTENSION_ID = "agent-feedback.agent-feedback-vscode";
+const EXTENSION_ID = "cvsvensson.agent-feedback-vscode";
 const CHECK_TIMEOUT_MS = 60_000;
 
 interface Check {
@@ -208,16 +208,16 @@ const checks: Check[] = [
     },
   },
   {
-    name: "Open in AgentFeedback title-bar button",
+    name: "Open in Agent Feedback title-bar button",
     checklist:
-      "sample.md / sample.pdf / sample.png: the Open in AgentFeedback icon in the editor title bar opens our viewer",
+      "sample.md / sample.pdf / sample.png: the Open in Agent Feedback icon in the editor title bar opens our viewer",
     async run() {
       const ext = vscode.extensions.getExtension(EXTENSION_ID)!;
       const contributes = ext.packageJSON.contributes;
       const command = contributes.commands.find(
         (c: { command: string }) => c.command === "agentFeedback.openInAgentFeedback"
       );
-      assert.equal(command.title, "Open in AgentFeedback");
+      assert.equal(command.title, "Open in Agent Feedback");
       assert.equal(command.icon, "$(comment-discussion)");
       const titleEntries: { command: string; when: string }[] = contributes.menus["editor/title"];
       const ours = titleEntries.filter((e) => e.command === "agentFeedback.openInAgentFeedback");
@@ -248,7 +248,7 @@ const checks: Check[] = [
   },
   {
     name: "a PDF viewer loads its comments and the file through the extension",
-    checklist: "sample.pdf: Open in AgentFeedback shows the PDF with its 2 open comments",
+    checklist: "sample.pdf: Open in Agent Feedback shows the PDF with its 2 open comments",
     async run() {
       await closeAllEditors();
       toWebviews.length = 0;
@@ -286,7 +286,7 @@ const checks: Check[] = [
         const native = api.editorThreads().find((t) => t.id === order[i]);
         if (native) {
           assert.ok(
-            native.thread.label?.startsWith(`${i + 1}/9 · AgentFeedback`),
+            native.thread.label?.startsWith(`${i + 1}/9 · Agent Feedback`),
             native.thread.label
           );
         }

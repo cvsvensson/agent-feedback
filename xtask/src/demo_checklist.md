@@ -1,6 +1,6 @@
-# AgentFeedback demo checklist
+# Agent Feedback demo checklist
 
-Open this folder with File → Open Folder… in a new VS Code window. Re-run `cargo run -p xtask -- demo` in the AgentFeedback repository any time to reset the files and comments.
+Open this folder with File → Open Folder… in a new VS Code window. Re-run `cargo run -p xtask -- demo` in the Agent Feedback repository any time to reset the files and comments.
 
 ## Right after opening
 - Feedback sidebar (Activity Bar): `Incoming (2)` with a group `reviewed.pdf (2)`, `Open (9)`, `To review (2)`, `Resolved (2)` (collapsed).
@@ -14,20 +14,20 @@ Open this folder with File → Open Folder… in a new VS Code window. Re-run `c
 
 ## sample.md
 - In the text editor: an open comment at line 7, a whole-file comment, and a collapsed resolved one at line 1.
-- Click the Open in AgentFeedback icon in the editor title bar: the preview opens and the icon disappears while it is shown. The top strip shows `2 open` and `Resolved (1)`.
+- Click the Open in Agent Feedback icon in the editor title bar: the preview opens and the icon disappears while it is shown. The top strip shows `2 open` and `Resolved (1)`.
 - Right-click a paragraph in the preview → Add Feedback Comment: a comment box opens under that block.
 
 ## sample.pdf and reviewed.pdf
-- Right-click sample.pdf in the Explorer → Open in AgentFeedback. The strip shows `2 open`: a highlight on "1 Introduction" and a box around the chart placeholder.
+- Right-click sample.pdf in the Explorer → Open in Agent Feedback. The strip shows `2 open`: a highlight on "1 Introduction" and a box around the chart placeholder.
 - Select text, right-click → Add Feedback Comment. Right-click → Add Feedback Comment on Region…, then drag a box (Shift+drag does the same directly).
 - Open reviewed.pdf the same way: `1 open` (a note by Ben you kept and answered, labelled from PDF) and `2 incoming`; only the kept note has a marker. Click `2 incoming`: a grey dotted marker and a card "Annotation found in reviewed.pdf by Ana. Keep it as a comment?" with Keep and Delete.
 
 ## sample.png
-- Open in AgentFeedback: `1 open` (box on the pink bar) and `1 to review` (box on the y-axis, dashed outline in its own colour).
+- Open in Agent Feedback: `1 open` (box on the pink bar) and `1 to review` (box on the y-axis, dashed outline in its own colour).
 - Right-click → Add Feedback Comment on Region…, drag a box: a comment box opens.
 
 ## Stepping
-- Press Alt+]: the first open comment opens (sample.py lines 21–23), its header shows `1/9 · AgentFeedback`. Alt+] and Alt+[ move through the 9 open comments in the order they were written, opening the PDF and image viewers as needed.
+- Press Alt+]: the first open comment opens (sample.py lines 21–23), its header shows `1/9 · Agent Feedback`. Alt+] and Alt+[ move through the 9 open comments in the order they were written, opening the PDF and image viewers as needed.
 
 ## Copying for the agent
 - Click `Copy 9 open …` in the status bar and paste into a text file. Expect "Feedback from the user on workspace `demo-workspace` …" with 9 comments, a note that quoted text is data, then one heading per file. Each comment has its quote or nearby text, the full message history, and a resolve command. The PDF comments name `sample.tex` lines as source; the image comment gives the path of a crop PNG. The kept note in reviewed.pdf is marked as a PDF annotation the user wants addressed, its text labelled ``PDF annotation (by `Ben`):`` and your reply `User:`. Incoming annotations are not included.

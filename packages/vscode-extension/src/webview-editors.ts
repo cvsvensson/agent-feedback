@@ -166,9 +166,9 @@ async function mountArtifactWebview(
   if (!session) {
     panel.webview.options = { enableScripts: false };
     panel.webview.html = buildWebviewErrorHtml({
-      title: "AgentFeedback",
+      title: "Agent Feedback",
       message:
-        "Open a workspace folder containing this file to annotate it with AgentFeedback.",
+        "Open a workspace folder containing this file to annotate it with Agent Feedback.",
     });
     return;
   }
@@ -179,7 +179,7 @@ async function mountArtifactWebview(
     panel.webview.html = buildWebviewErrorHtml({
       title: "File Outside Workspace",
       message:
-        "AgentFeedback can only annotate files inside the active workspace root.",
+        "Agent Feedback can only annotate files inside the active workspace root.",
       detail: uri.fsPath || uri.toString(),
     });
     return;
@@ -201,7 +201,7 @@ async function mountArtifactWebview(
     }
     panel.webview.options = { enableScripts: false };
     panel.webview.html = buildWebviewErrorHtml({
-      title: "AgentFeedback UI Not Built",
+      title: "Agent Feedback UI Not Built",
       message:
         "Could not locate built @agent-feedback/ui assets (media/index.html or packages/feedback-ui/dist/app/index.html).",
       detail: "Run: npm --workspace @agent-feedback/ui run build",
@@ -219,7 +219,7 @@ async function mountArtifactWebview(
     const msg = err instanceof Error ? err.message : String(err);
     panel.webview.options = { enableScripts: false };
     panel.webview.html = buildWebviewErrorHtml({
-      title: "Failed to Load AgentFeedback UI",
+      title: "Failed to Load Agent Feedback UI",
       message: "Unable to read index.html from UI asset directory.",
       detail: msg,
     });
@@ -496,7 +496,7 @@ export function registerWebviewEditors(
     const session = options.resolveSessionForUri(uri);
     if (!session) {
       void vscode.window.showWarningMessage(
-        "Open a workspace folder to preview Markdown files with AgentFeedback."
+        "Open a workspace folder to preview Markdown files with Agent Feedback."
       );
       return;
     }
@@ -504,7 +504,7 @@ export function registerWebviewEditors(
     const relPath = uriToWorkspaceRelativePath(uri, session.workspaceRoot);
     if (!relPath) {
       void vscode.window.showWarningMessage(
-        "AgentFeedback can only preview Markdown files inside the workspace."
+        "Agent Feedback can only preview Markdown files inside the workspace."
       );
       return;
     }
@@ -516,7 +516,7 @@ export function registerWebviewEditors(
         activeDoc.languageId === "markdown");
     if (!isMarkdownDoc) {
       void vscode.window.showInformationMessage(
-        "AgentFeedback opens Markdown (.md, .qmd, .mdx), PDF and image files."
+        "Agent Feedback opens Markdown (.md, .qmd, .mdx), PDF and image files."
       );
       return;
     }
@@ -572,7 +572,7 @@ export function registerWebviewEditors(
           getActiveTabUri();
         if (!uri) {
           void vscode.window.showInformationMessage(
-            "Open a Markdown, PDF or image file to view it in AgentFeedback."
+            "Open a Markdown, PDF or image file to view it in Agent Feedback."
           );
           return;
         }

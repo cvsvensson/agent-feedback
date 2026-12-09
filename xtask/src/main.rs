@@ -10,7 +10,7 @@ mod notices;
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-#[command(name = "xtask", about = "AgentFeedback workspace automation")]
+#[command(name = "xtask", about = "Agent Feedback workspace automation")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

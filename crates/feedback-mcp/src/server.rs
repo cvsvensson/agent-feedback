@@ -484,7 +484,7 @@ impl FeedbackMcpServer {
 
 #[prompt_router]
 impl FeedbackMcpServer {
-    /// Step-by-step workflow instructions to inspect, fix, and resolve open AgentFeedback items.
+    /// Step-by-step workflow instructions to inspect, fix, and resolve open Agent Feedback items.
     #[prompt(
         name = "fix-open-feedback",
         description = "Step-by-step instructions to list open feedback, inspect source_hints and ImageContent crops, apply minimal fixes, and resolve each thread."
@@ -530,7 +530,7 @@ impl FeedbackMcpServer {
 
         Ok(
             GetPromptResult::new(vec![PromptMessage::new_text(Role::User, body)])
-                .with_description("Guided workflow for fixing open AgentFeedback threads"),
+                .with_description("Guided workflow for fixing open Agent Feedback threads"),
         )
     }
 }
@@ -549,7 +549,7 @@ impl ServerHandler for FeedbackMcpServer {
         .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
         .with_server_info(
             Implementation::new("agent-feedback", env!("CARGO_PKG_VERSION"))
-                .with_title("AgentFeedback MCP Server")
+                .with_title("Agent Feedback MCP Server")
                 .with_description(
                     "Inspect, reply to, and resolve anchored human feedback across code, diffs, Markdown, PDFs, and images.",
                 ),

@@ -47,7 +47,7 @@ export function mountApp(
         el(
           "div",
           { className: "af-stage-empty" },
-          el("h2", {}, "AgentFeedback"),
+          el("h2", {}, "Agent Feedback"),
           el("p", {}, "Waiting for transport...")
         )
       )
@@ -376,7 +376,7 @@ export function mountApp(
           el(
             "p",
             {},
-            "AgentFeedback shows PDFs, images and Markdown here; comment on this file in your editor."
+            "Agent Feedback shows PDFs, images and Markdown here; comment on this file in your editor."
           )
         )
       );

@@ -62,14 +62,14 @@ pub fn render_skill_markdown(target: SkillTarget) -> String {
     format!(
         r#"---
 name: agent-feedback
-description: Inspect, reply to, and resolve anchored human feedback across code, Git diffs, Markdown, PDFs, and images using AgentFeedback MCP tools or the agent-feedback CLI.
+description: Inspect, reply to, and resolve anchored human feedback across code, Git diffs, Markdown, PDFs, and images using Agent Feedback MCP tools or the agent-feedback CLI.
 ---
 
-# AgentFeedback Agent Workflow
+# Agent Feedback Agent Workflow
 
 {target_note}
 
-AgentFeedback keeps anchored review threads and their PNG visual crops in the user's data directory, outside the workspace. Threads use a minimal 2-state lifecycle (`open` | `resolved`).
+Agent Feedback keeps anchored review threads and their PNG visual crops in the user's data directory, outside the workspace. Threads use a minimal 2-state lifecycle (`open` | `resolved`).
 
 {UNTRUSTED_CONTENT_NOTICE}
 

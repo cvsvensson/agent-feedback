@@ -30,7 +30,7 @@ test("buildWebviewHtml rewrites assets, injects strict CSP, and escapes init pay
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>AgentFeedback</title>
+  <title>Agent Feedback</title>
   <link rel="stylesheet" href="./assets/main.css">
 </head>
 <body>

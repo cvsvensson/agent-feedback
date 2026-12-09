@@ -1,4 +1,4 @@
-# AgentFeedback
+# Agent Feedback
 
 **Minimal, editor-independent anchored feedback comments on local files for AI coding agents.**
 
@@ -26,10 +26,10 @@ To try the extension, `cargo run -p xtask -- demo` creates `dist/demo-workspace/
 
 ### How to Comment
 - **Code, Text & Git Diffs:** Click the inline gutter `+`, right-click -> **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS). Reply, **Resolve**, **Reopen**, or **Delete** inline inside native comment threads.
-- **PDFs & Images/Plots:** Open a `.pdf`, `.png`, `.jpg`, `.webp`, `.gif` or `.svg` with **Open in AgentFeedback** (editor title bar icon or Explorer context menu); **Open With...** works too. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
+- **PDFs & Images/Plots:** Open a `.pdf`, `.png`, `.jpg`, `.webp`, `.gif` or `.svg` with **Open in Agent Feedback** (editor title bar icon or Explorer context menu); **Open With...** works too. Highlight text or right-click / drag a 2D box to capture a normalized anchor, PNG crop, and deterministic SyncTeX / Typst `source_hints`.
 - **External PDF Reader Sticky-Note / Highlight Sync (`/Annots`):** Comments and highlights saved directly inside external PDF readers (Edge, Acrobat, Preview, Okular) are imported as Incoming comments with SyncTeX / Typst `source_hints`; agents see them once you keep them.
-- **Markdown:** Open a `.md` / `.qmd` / `.mdx` file with **Open in AgentFeedback** to comment on rendered paragraphs, headings, tables, math, or code blocks.
-- **Hand comments to the agent:** Open comments are copied as a prompt that you paste to your agent: click **Copy N open** in the status bar or the copy icon on the **Open** header of the **Feedback** sidebar, use **Copy** on a card or **Save & Copy** when writing a comment, or run **AgentFeedback: Copy Open Feedback Instructions**. Agents set up with MCP (below) can also read the comments directly.
+- **Markdown:** Open a `.md` / `.qmd` / `.mdx` file with **Open in Agent Feedback** to comment on rendered paragraphs, headings, tables, math, or code blocks.
+- **Hand comments to the agent:** Open comments are copied as a prompt that you paste to your agent: click **Copy N open** in the status bar or the copy icon on the **Open** header of the **Feedback** sidebar, use **Copy** on a card or **Save & Copy** when writing a comment, or run **Agent Feedback: Copy Open Feedback Instructions**. Agents set up with MCP (below) can also read the comments directly.
 
 ---
 
@@ -92,7 +92,7 @@ agent-feedback init-skill --target generic       # SKILL.md
 
 ## 4. Security Model
 
-Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Nothing in the workspace, including workspace settings and the repository's own Git config, filters and hooks, can make AgentFeedback run a program.
+Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay **Incoming**, invisible to agents, until you keep them. Nothing in the workspace, including workspace settings and the repository's own Git config, filters and hooks, can make Agent Feedback run a program.
 
 ## 5. Known Limitations
 

@@ -367,7 +367,7 @@ export class StdioRpcClient extends EventEmitter {
   ): Promise<TResult> {
     if (this.disposed) {
       return Promise.reject(
-        new RpcClientError("network_error", "AgentFeedback RPC client is disposed")
+        new RpcClientError("network_error", "Agent Feedback RPC client is disposed")
       );
     }
 
@@ -376,7 +376,7 @@ export class StdioRpcClient extends EventEmitter {
         return Promise.reject(
           new RpcClientError(
             "network_error",
-            "AgentFeedback RPC stream is closed"
+            "Agent Feedback RPC stream is closed"
           )
         );
       }
@@ -396,7 +396,7 @@ export class StdioRpcClient extends EventEmitter {
       return Promise.reject(
         new RpcClientError(
           "network_error",
-          "AgentFeedback RPC stdin is not writable"
+          "Agent Feedback RPC stdin is not writable"
         )
       );
     }
@@ -476,7 +476,7 @@ export class StdioRpcClient extends EventEmitter {
     this.disposed = true;
     this.clearReconnectTimer();
     this.clearHealthyTimer();
-    this.teardownActiveStreams("AgentFeedback RPC client disposed", true);
+    this.teardownActiveStreams("Agent Feedback RPC client disposed", true);
     this.setStatus("disposed");
     this.removeAllListeners();
   }
@@ -571,7 +571,7 @@ export class StdioRpcClient extends EventEmitter {
       this.flushStdoutTail();
       if (!this.canRespawn && !this.disposed) {
         this.activeStreams = null;
-        this.rejectAllPending("AgentFeedback RPC stream ended");
+        this.rejectAllPending("Agent Feedback RPC stream ended");
         this.setStatus("idle");
       }
     });

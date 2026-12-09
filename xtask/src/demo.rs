@@ -119,7 +119,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<()> {
     let out = Command::new("git")
         .args([
             "-c",
-            "user.name=AgentFeedback demo",
+            "user.name=Agent Feedback demo",
             "-c",
             "user.email=demo@example.invalid",
         ])

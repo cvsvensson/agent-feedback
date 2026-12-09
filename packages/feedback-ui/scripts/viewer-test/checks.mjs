@@ -634,7 +634,7 @@ export const checks = [
   doc("sample.py", "the document area says to comment on the file in an editor", "DESIGN §2 Topology", async (ctx) => {
     await open(ctx, "sample.py");
     const text = await ctx.page.eval(() => document.querySelector(".af-viewer-stage").textContent.trim());
-    same(text, "AgentFeedback shows PDFs, images and Markdown here; comment on this file in your editor.", "notice");
+    same(text, "Agent Feedback shows PDFs, images and Markdown here; comment on this file in your editor.", "notice");
   }),
 
   // ------------------------------------------------------------------ sample.pdf
