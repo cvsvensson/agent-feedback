@@ -9,6 +9,8 @@ use serde_json::Value;
 /// Upstream notices for shipped crates that publish no license file.
 const OVERRIDES: &[(&str, &str)] = &[
     ("alloc-stdlib", include_str!("../notices/alloc-stdlib.txt")),
+    ("objc2-core-foundation", include_str!("../notices/objc2.txt")),
+    ("objc2-core-services", include_str!("../notices/objc2.txt")),
     ("ts-rs", include_str!("../notices/ts-rs.txt")),
     ("ts-rs-macros", include_str!("../notices/ts-rs.txt")),
     ("typst-syntax", include_str!("../notices/typst.txt")),
