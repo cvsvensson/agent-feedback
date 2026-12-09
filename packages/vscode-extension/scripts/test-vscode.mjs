@@ -36,7 +36,10 @@ if (!fs.existsSync(path.join(pkgDir, "media", "index.html"))) {
 const binary = agentFeedbackBinary();
 console.log(`agent-feedback binary: ${binary} (built ${fs.statSync(binary).mtime.toISOString()})`);
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-feedback-vscode-test-"));
+// macOS's per-user temp folder is long enough to push VS Code's IPC socket in the user data
+// folder past the 103-character limit for Unix socket paths.
+const tmpRoot = process.platform === "darwin" ? "/tmp" : os.tmpdir();
+const tmp = fs.mkdtempSync(path.join(tmpRoot, "agent-feedback-vscode-test-"));
 const workspace = path.join(tmp, "demo-workspace");
 const dataDir = path.join(tmp, "data");
 const userDataDir = path.join(tmp, "user-data");

@@ -54,7 +54,9 @@ async function waitFor<T>(
   for (;;) {
     const value = probe();
     if (value !== undefined && value !== null && value !== false) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for ${what}; sent to webviews: ${describeToWebviews()}`);
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
 }
@@ -165,6 +167,13 @@ function targetFile(snap: SidebarSnapshot): string | null {
  * so what the extension sends them is what these checks can observe.
  */
 const toWebviews: { type?: string; [key: string]: unknown }[] = [];
+
+function describeToWebviews(): string {
+  const shown = toWebviews.map((m) =>
+    m.type === "rpc.response" && m.error ? `rpc error ${JSON.stringify(m.error)}` : String(m.type)
+  );
+  return shown.length > 0 ? shown.join(", ") : "nothing";
+}
 
 function recordMessagesToWebviews(): void {
   const probe = vscode.window.createWebviewPanel("agentFeedbackTest.probe", "probe", {
