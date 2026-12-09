@@ -55,7 +55,7 @@ async function waitFor<T>(
     const value = probe();
     if (value !== undefined && value !== null && value !== false) return value;
     if (Date.now() > deadline) {
-      throw new Error(`timed out waiting for ${what}; sent to webviews: ${describeToWebviews()}`);
+      throw new Error(`timed out waiting for ${what}; webview messages: ${webviewTraffic.join(", ") || "none"}`);
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -168,11 +168,13 @@ function targetFile(snap: SidebarSnapshot): string | null {
  */
 const toWebviews: { type?: string; [key: string]: unknown }[] = [];
 
-function describeToWebviews(): string {
-  const shown = toWebviews.map((m) =>
-    m.type === "rpc.response" && m.error ? `rpc error ${JSON.stringify(m.error)}` : String(m.type)
-  );
-  return shown.length > 0 ? shown.join(", ") : "nothing";
+/** Both directions of webview messaging during the current check, for timeout messages. */
+const webviewTraffic: string[] = [];
+
+function describeMessage(m: { type?: string; [key: string]: unknown }): string {
+  if (m.type === "rpc.request") return `rpc.request ${String(m.method)}`;
+  if (m.type === "rpc.response" && m.error) return `rpc error ${JSON.stringify(m.error)}`;
+  return String(m.type);
 }
 
 function recordMessagesToWebviews(): void {
@@ -185,8 +187,26 @@ function recordMessagesToWebviews(): void {
   const original = webviewClass.postMessage;
   webviewClass.postMessage = function (this: vscode.Webview, message: unknown) {
     toWebviews.push(message as (typeof toWebviews)[number]);
+    webviewTraffic.push(`to webview: ${describeMessage(message as (typeof toWebviews)[number])}`);
     return original.call(this, message);
   };
+  // VS Code assigns each webview's `onDidReceiveMessage` in its constructor; a setter on the
+  // prototype sees that assignment and stores a recording wrapper on the instance instead.
+  Object.defineProperty(webviewClass, "onDidReceiveMessage", {
+    configurable: true,
+    set(this: vscode.Webview, event: vscode.Event<unknown>) {
+      const recording: vscode.Event<unknown> = (listener, thisArg, disposables) =>
+        event(
+          (m) => {
+            webviewTraffic.push(`from webview: ${describeMessage(m as (typeof toWebviews)[number])}`);
+            return listener.call(thisArg, m);
+          },
+          undefined,
+          disposables
+        );
+      Object.defineProperty(this, "onDidReceiveMessage", { value: recording, configurable: true });
+    },
+  });
 }
 
 const checks: Check[] = [
@@ -540,6 +560,7 @@ export async function run(): Promise<void> {
     const start = Date.now();
     let outcome: CheckResult["outcome"] = "pass";
     let error: string | undefined;
+    webviewTraffic.length = 0;
     try {
       await withTimeout(check.run(api), CHECK_TIMEOUT_MS);
     } catch (err) {
