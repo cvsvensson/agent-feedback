@@ -29,6 +29,21 @@ function agentFeedbackBinary() {
   return built;
 }
 
+/** Webview failures, such as a page that never loads, show up only in VS Code's window log. */
+function printWindowLogErrors(logsDir) {
+  if (!fs.existsSync(logsDir)) return;
+  const logs = fs
+    .readdirSync(logsDir, { recursive: true })
+    .filter((f) => path.basename(f) === "renderer.log");
+  for (const log of logs) {
+    const lines = fs
+      .readFileSync(path.join(logsDir, log), "utf8")
+      .split("\n")
+      .filter((l) => /error|webview/i.test(l));
+    console.error(`\n${log}, error and webview lines:\n${lines.slice(0, 100).join("\n")}`);
+  }
+}
+
 if (!fs.existsSync(path.join(pkgDir, "media", "index.html"))) {
   throw new Error("media/ is missing; build the viewer first (cargo run -p xtask -- dist builds it).");
 }
@@ -112,6 +127,7 @@ try {
     exitCode = 0;
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
+    printWindowLogErrors(path.join(userDataDir, "logs"));
   }
 
   if (fs.existsSync(report)) {
