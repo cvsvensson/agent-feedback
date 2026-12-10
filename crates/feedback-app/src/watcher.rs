@@ -152,22 +152,29 @@ fn run_debounce_loop(
 ) {
     let mut pending_paths: Vec<PathBuf> = Vec::new();
     let mut batch_deadline: Option<Instant> = None;
-    let mut try_watch_store =
-        || threads_dir.is_dir() && watcher.watch(threads_dir, RecursiveMode::NonRecursive).is_ok();
-    let mut store_watched = try_watch_store();
+    // The store is watched, and its events matched, under its canonical path: that is the form
+    // the watcher reports (FSEvents resolves macOS's /var -> /private/var, for one).
+    let mut try_watch_store = || {
+        let dir = std::fs::canonicalize(threads_dir).ok()?;
+        watcher.watch(&dir, RecursiveMode::NonRecursive).ok()?;
+        Some(dir)
+    };
+    let mut store_dir = try_watch_store();
 
     loop {
-        if !store_watched && try_watch_store() {
-            store_watched = true;
-            // Threads written before the watch began were not seen one by one.
-            let _ = events_tx.send(HostEvent::StoreUpdated {
-                thread_id: None,
-                etag: None,
-                action: StoreAction::Updated,
-            });
+        if store_dir.is_none() {
+            store_dir = try_watch_store();
+            if store_dir.is_some() {
+                // Threads written before the watch began were not seen one by one.
+                let _ = events_tx.send(HostEvent::StoreUpdated {
+                    thread_id: None,
+                    etag: None,
+                    action: StoreAction::Updated,
+                });
+            }
         }
         let until_batch = batch_deadline.map(|d| d.saturating_duration_since(Instant::now()));
-        let timeout = if store_watched {
+        let timeout = if store_dir.is_some() {
             until_batch
         } else {
             Some(until_batch.map_or(STORE_WATCH_RETRY, |t| t.min(STORE_WATCH_RETRY)))
@@ -207,7 +214,7 @@ fn run_debounce_loop(
                         process_event_batch(
                             batch,
                             canonical_root,
-                            threads_dir,
+                            store_dir.as_deref().unwrap_or(threads_dir),
                             store,
                             recent_writes,
                             events_tx,
