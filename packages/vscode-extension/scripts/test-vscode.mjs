@@ -20,11 +20,15 @@ function run(cmd, args, env = process.env) {
   }
 }
 
+// CI points this at its one cached target dir; locally a separate dir avoids the lock on the
+// binary that a running VS Code holds.
+const targetDir = path.resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? "target/verify");
+
 function agentFeedbackBinary() {
   if (process.env.AGENT_FEEDBACK_BINARY) return path.resolve(process.env.AGENT_FEEDBACK_BINARY);
-  const built = path.join(repoRoot, "target", "verify", "debug", `agent-feedback${exe}`);
+  const built = path.join(targetDir, "debug", `agent-feedback${exe}`);
   if (!fs.existsSync(built)) {
-    run("cargo", ["build", "--target-dir", "target/verify", "-p", "agent-feedback"]);
+    run("cargo", ["build", "--target-dir", targetDir, "-p", "agent-feedback"]);
   }
   return built;
 }
@@ -62,7 +66,7 @@ const extensionsDir = path.join(tmp, "extensions");
 const report = path.join(tmp, "report.json");
 let exitCode = 1;
 try {
-  run("cargo", ["run", "--quiet", "--target-dir", "target/verify", "-p", "xtask", "--", "demo", "--dir", workspace], {
+  run("cargo", ["run", "--quiet", "--target-dir", targetDir, "-p", "xtask", "--", "demo", "--dir", workspace], {
     ...process.env,
     AGENT_FEEDBACK_DATA_DIR: dataDir,
   });
