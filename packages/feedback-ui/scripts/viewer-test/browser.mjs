@@ -33,14 +33,16 @@ export function findBrowser() {
       candidates.push(`/Applications/${app}.app/Contents/MacOS/${app}`);
     }
   } else {
+    // Edge last: on Ubuntu, which restricts unprivileged user namespaces, its sandbox aborts
+    // at start-up, while Chrome ships the AppArmor profile that lets it run.
     for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
       for (const name of [
-        "microsoft-edge",
-        "microsoft-edge-stable",
         "google-chrome",
         "google-chrome-stable",
         "chromium",
         "chromium-browser",
+        "microsoft-edge",
+        "microsoft-edge-stable",
       ]) {
         candidates.push(path.join(dir, name));
       }
@@ -58,9 +60,10 @@ export function findBrowser() {
 async function waitForFile(file, timeoutMs, proc, stderr) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null || proc.signalCode !== null) {
+    // A launcher script can outlive the browser it started, so a fatal log line counts as an exit.
+    if (proc.exitCode !== null || proc.signalCode !== null || stderr().includes(":FATAL:")) {
       throw new Error(
-        `browser exited (${proc.exitCode ?? proc.signalCode}) before reporting its DevTools port:
+        `browser stopped (${proc.exitCode ?? proc.signalCode ?? "fatal error"}) before reporting its DevTools port:
 ${stderr()}`
       );
     }
