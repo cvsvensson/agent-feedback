@@ -122,6 +122,8 @@ try {
         `--user-data-dir=${userDataDir}`,
         `--extensions-dir=${extensionsDir}`,
         "--new-window",
+        // On a CI desktop, Chromium can judge the window hidden and stop starting webviews.
+        ...(process.platform === "win32" ? ["--disable-features=CalculateNativeWinOcclusion"] : []),
       ],
     });
     exitCode = 0;
