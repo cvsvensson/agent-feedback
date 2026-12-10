@@ -197,6 +197,15 @@ function describeMessage(m: { type?: string; [key: string]: unknown }): string {
   return String(m.type);
 }
 
+/**
+ * How many webviews have reported ready. A check that opens a viewer waits for it to start:
+ * after a webview is closed before its page has run, VS Code can leave the next one blank for
+ * tens of seconds.
+ */
+function viewersStarted(): number {
+  return webviewTraffic.filter((m) => m === "from webview: webview.ready").length;
+}
+
 function recordMessagesToWebviews(): void {
   const probe = vscode.window.createWebviewPanel("agentFeedbackTest.probe", "probe", {
     viewColumn: vscode.ViewColumn.Active,
@@ -280,10 +289,13 @@ const checks: Check[] = [
         ["sample.pdf", "agentFeedback.pdfViewer"],
         ["sample.png", "agentFeedback.imageViewer"],
       ] as const) {
+        const started = viewersStarted();
         await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri(file));
         await waitFor(`the ${viewType} tab for ${file}`, () => isActiveCustomEditor(viewType, file));
+        await waitFor(`the viewer for ${file} to start`, () => viewersStarted() > started);
       }
       await vscode.window.showTextDocument(fileUri("sample.md"));
+      const started = viewersStarted();
       await vscode.commands.executeCommand("agentFeedback.openInAgentFeedback", fileUri("sample.md"));
       await waitFor("the Markdown preview tab", () => {
         const input = activeTabInput();
@@ -292,6 +304,7 @@ const checks: Check[] = [
           input.viewType.endsWith("agentFeedback.markdownPreview")
         );
       });
+      await waitFor("the Markdown preview to start", () => viewersStarted() > started);
       await closeAllEditors();
     },
   },
