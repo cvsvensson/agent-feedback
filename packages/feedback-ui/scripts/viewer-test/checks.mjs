@@ -909,6 +909,41 @@ export const checks = [
     await shot(ctx, "sample-pdf-numbered-card");
     await closeCard(ctx);
   }),
+  doc("two-pages.pdf", "a text comment across a page break highlights the selected lines only", "DESIGN §6.2 Creating Comments", async (ctx) => {
+    const file = "two-pages.pdf";
+    fs.copyFileSync(new URL(`../../../../fixtures/artifacts/${file}`, import.meta.url), path.join(ctx.workspace, file));
+    await open(ctx, file);
+    await ctx.page.waitFor("page 2's text", () => document.querySelector(".af-pdf-page[data-page='2'] .af-pdf-text-layer span"));
+    const before = await threads(ctx, file);
+    // The selection runs from the last line of page 1 to the first line of page 2; `lines` are
+    // those lines' boxes as fractions of their page.
+    const { lines, at } = await ctx.page.eval(() => {
+      const line = (page, text) =>
+        [...document.querySelectorAll(`.af-pdf-page[data-page='${page}'] .af-pdf-text-layer span`)].find((s) => s.textContent === text);
+      const first = line(1, "Page 1 last line");
+      const last = line(2, "Page 2 first line");
+      first.scrollIntoView({ block: "center" });
+      window.getSelection().setBaseAndExtent(first.firstChild, 0, last.firstChild, last.firstChild.length);
+      const box = (span, page) => {
+        const p = span.closest(".af-pdf-page").getBoundingClientRect();
+        const r = span.getBoundingClientRect();
+        return { page, x: (r.left - p.left) / p.width, y: (r.top - p.top) / p.height, w: r.width / p.width, h: r.height / p.height };
+      };
+      return { lines: [box(first, 1), box(last, 2)], at: __t.rect(first) };
+    });
+    await rightClickMenu(ctx, at.left + at.width / 2, at.top + at.height / 2);
+    await chooseMenu(ctx, MENU_ADD);
+    await typeAndSave(ctx, "Viewer test: comment across a page break.");
+    const segments = (await newThread(ctx, before, file)).item.anchor.selector.segments;
+    same(segments.map((s) => s.page), [1, 2], "highlighted pages");
+    for (const [i, s] of segments.entries()) {
+      const want = lines[i];
+      for (const r of s.rects) {
+        const off = Math.max(...["x", "y", "w", "h"].map((k) => Math.abs(r[k] - want[k])));
+        expect(off < 0.03, `page ${s.page} highlight ${JSON.stringify(r)} is not on the selected line ${JSON.stringify(want)}`);
+      }
+    }
+  }),
 
   // ------------------------------------------------------------------ sample.png
   doc("sample.png", "open and to-review markers are present and look different", "checklist: sample.png; DESIGN §6.2 Markers", async (ctx) => {

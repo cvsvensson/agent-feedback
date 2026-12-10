@@ -1212,8 +1212,9 @@ test("PdfViewer defaults to Fit width, scrolls to exact highlight y position, re
     // Right-click WITH selected text includes Copy and the three Add Feedback Comment entries
     const page1 = pages[0]!;
     const textLayer1 = page1.querySelector(".af-pdf-text-layer")!;
+    const selectedText = textLayer1.appendChild(new MiniText("0.5"));
     const mockRange = {
-      commonAncestorContainer: textLayer1,
+      commonAncestorContainer: selectedText,
       getClientRects: () => [
         { left: 40, top: 60, right: 180, bottom: 80, width: 140, height: 20 },
       ],

@@ -95,6 +95,29 @@ export function computePdfHighlightScrollTop(params: {
 const hasTextSelection = (): boolean =>
   typeof window !== "undefined" && window.getSelection()?.isCollapsed === false;
 
+const TEXT_NODE = 3;
+
+/**
+ * Boxes of the text-layer text in `range`. `range.getClientRects()` alone also returns the box of
+ * every element wholly inside the range, and a selection across a page break contains whole
+ * page-sized canvases and overlays.
+ */
+function selectedTextRects(range: Range): DOMRect[] {
+  const root = range.commonAncestorContainer;
+  if (root.nodeType === TEXT_NODE) return [...range.getClientRects()];
+  const rects: DOMRect[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!range.intersectsNode(node) || !node.parentElement?.closest(".af-pdf-text-layer")) continue;
+    const part = document.createRange();
+    part.selectNodeContents(node);
+    if (node === range.startContainer) part.setStart(node, range.startOffset);
+    if (node === range.endContainer) part.setEnd(node, range.endOffset);
+    rects.push(...part.getClientRects());
+  }
+  return rects;
+}
+
 function normalizeRotationDeg(rot: number): number {
   const m = ((Math.round(rot) % 360) + 360) % 360;
   if (m === 90 || m === 180 || m === 270) return m;
@@ -847,7 +870,7 @@ export const pdfViewerFactory: ViewerFactory = {
       if (!pagesHost.contains(range.commonAncestorContainer)) return null;
 
       const rectsByPage = new Map<number, NormRect[]>();
-      const clientRects = range.getClientRects();
+      const clientRects = selectedTextRects(range);
 
       for (let i = 0; i < clientRects.length; i++) {
         const cr = clientRects[i]!;
