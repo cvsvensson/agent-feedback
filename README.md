@@ -4,7 +4,7 @@ A VS Code extension for commenting on lines of code, Git diffs, Markdown, PDFs a
 
 You select something and write a comment. The extension copies all open comments as a prompt, with the file, location and quoted text of each. You paste it to your agent, which makes the changes and replies to or resolves each comment; the answers show up in the editor. It also works in other VS Code-based editors.
 
-![Comments on code in VS Code, on a region of a PDF, and on part of an image, with an agent reply](docs/images/overview.png)
+![A comment on a PDF heading, and a comment on part of an image with the agent's reply](docs/images/overview.png)
 
 ## Install
 
