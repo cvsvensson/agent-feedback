@@ -206,7 +206,7 @@ impl Drop for JsonLineProcess {
 }
 
 #[test]
-fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
+fn e2e_git_stdio_rpc_synctex_mcp_multimodal_full_loop() {
     let ws = TempDir::new().expect("create temp workspace");
     for name in [
         "sample.rs",
@@ -517,26 +517,4 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_and_init_skill_full_loop() {
     mcp.shutdown_cleanly();
     rpc.shutdown_cleanly();
 
-    // 4. Run `agent-feedback --workspace <ws> init-skill --target antigravity --json`.
-    let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
-    let skill_out = Command::new(bin)
-        .env(
-            "AGENT_FEEDBACK_DATA_DIR",
-            std::env::temp_dir().join("agent-feedback-test-data"),
-        )
-        .arg("--workspace")
-        .arg(ws.path())
-        .args(["init-skill", "--target", "antigravity", "--json"])
-        .output()
-        .expect("run init-skill");
-    assert_eq!(skill_out.status.code(), Some(0));
-    let skill_json: Value = serde_json::from_slice(&skill_out.stdout).unwrap();
-    assert_eq!(skill_json["target"], "antigravity");
-
-    let skill_path = ws.path().join(".agent/skills/agent-feedback/SKILL.md");
-    assert!(skill_path.is_file(), "expected SKILL.md at {:?}", skill_path);
-    let skill_md = fs::read_to_string(&skill_path).unwrap();
-    assert!(skill_md.contains("list_feedback"));
-    assert!(skill_md.contains("get_feedback"));
-    assert!(skill_md.contains("resolve_feedback"));
 }

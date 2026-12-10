@@ -4,7 +4,7 @@
 mod cli;
 mod error;
 mod output;
-mod skill;
+mod mcp;
 mod workspace;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -126,8 +126,7 @@ fn run(cli: Cli, json: bool, quiet: bool) -> Result<(), CliError> {
     // Agents run every other command, so those see what MCP shows.
     let agent_service = || Ok::<_, CliError>(open_service(workspace)?.for_agents());
     match cli.command {
-        Command::Mcp(args) => skill::run_mcp(workspace, &args),
-        Command::InitSkill(args) => skill::run_init_skill(workspace, &args, json, quiet),
+        Command::Mcp(args) => mcp::run_mcp(workspace, &args),
         Command::Open(args) => run_open(workspace, args, json, quiet),
         Command::Serve(args) => {
             let service = open_service(workspace)?;

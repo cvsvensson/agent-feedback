@@ -25,17 +25,6 @@ Exposed capabilities:
 - **Prompt:** `fix-open-feedback`
 - **Resources:** `feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`
 
-## Skill file
-
-`init-skill` writes a `SKILL.md` that describes the workflow to the agent:
-
-```bash
-agent-feedback init-skill --target antigravity   # .agent/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target claude        # .claude/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target codex         # .agents/skills/agent-feedback/SKILL.md
-agent-feedback init-skill --target generic       # SKILL.md
-```
-
 ## Security model
 
 Workspace files are treated as untrusted: you may open a repository or PDF someone else wrote, and the agent acting on your comments can run commands. Text quoted from files and imported PDF annotations reach the agent labelled as data, never as instructions. Imported annotations stay incoming, invisible to agents, until you keep them. Nothing in the workspace, including workspace settings and the repository's own Git config, filters and hooks, can make Agent Feedback run a program.

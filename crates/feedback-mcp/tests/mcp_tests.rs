@@ -10,7 +10,7 @@ use feedback_domain::{
     FeedbackDetail, FeedbackStatus, Geometry2D, LineSpan, ListFeedbackResponse, MediaType,
     SafeRelativePath, SourceConfidence, SourceHint, ViewportInfo,
 };
-use feedback_mcp::{render_skill_markdown, run_mcp_on, SkillTarget};
+use feedback_mcp::run_mcp_on;
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -734,44 +734,4 @@ async fn mcp_never_shows_pdf_annotations_the_user_has_not_kept() {
 
     client.close().await;
     server_task.await.unwrap().unwrap();
-}
-
-#[test]
-fn skill_target_paths_and_rendered_markdown_cover_mcp_and_cli() {
-    assert_eq!(
-        SkillTarget::Antigravity.default_relative_path(),
-        ".agent/skills/agent-feedback/SKILL.md"
-    );
-    assert_eq!(
-        SkillTarget::Claude.default_relative_path(),
-        ".claude/skills/agent-feedback/SKILL.md"
-    );
-    assert_eq!(
-        SkillTarget::Codex.default_relative_path(),
-        ".agents/skills/agent-feedback/SKILL.md"
-    );
-    assert_eq!(SkillTarget::Generic.default_relative_path(), "SKILL.md");
-
-    for target in [
-        SkillTarget::Antigravity,
-        SkillTarget::Claude,
-        SkillTarget::Codex,
-        SkillTarget::Generic,
-    ] {
-        let md = render_skill_markdown(target);
-        assert!(md.contains("name: agent-feedback"));
-        assert!(md.contains("list_feedback"));
-        assert!(md.contains("get_feedback"));
-        assert!(md.contains("resolve_feedback"));
-        assert!(md.contains("reply_feedback"));
-        assert!(md.contains("reopen_feedback"));
-        assert!(md.contains("create_feedback"));
-        assert!(md.contains("delete_feedback"));
-        assert!(md.contains("fix-open-feedback"));
-        assert!(md.contains("feedback://summary"));
-        assert!(md.contains("agent-feedback list --status open --json"));
-        assert!(md.contains("agent-feedback get <id> --embed-images --json"));
-        assert!(md.contains("agent-feedback resolve <id>"));
-        assert!(md.contains("agent-feedback reply <id>"));
-    }
 }

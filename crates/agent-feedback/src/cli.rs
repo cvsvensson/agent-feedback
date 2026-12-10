@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use feedback_domain::{AuthorKind, FeedbackStatus, SelectorKind};
 
-use crate::skill::{InitSkillArgs, McpArgs};
+use crate::mcp::McpArgs;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -54,8 +54,6 @@ pub enum Command {
     Refresh(RefreshArgs),
     /// Prune unreferenced PNG crops from the workspace's store.
     Gc,
-    /// Emit an agent `SKILL.md` workflow guide.
-    InitSkill(InitSkillArgs),
     /// Inspect workspace store health, drift status, and stale/corrupt files.
     Doctor,
 }
