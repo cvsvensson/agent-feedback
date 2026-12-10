@@ -218,7 +218,11 @@ export function mountApp(
       await store.replyThread(threadId, body);
     },
     async onResolveThread(threadId, reply) {
+      const accepting = store
+        .getAllTargetThreads()
+        .some((d) => d.item.id === threadId && d.item.awaiting_review);
       await store.resolveThread(threadId, reply);
+      if (accepting) await store.cycleReviewThread();
     },
     async onReopenThread(threadId, reply) {
       await store.reopenThread(threadId, reply);
