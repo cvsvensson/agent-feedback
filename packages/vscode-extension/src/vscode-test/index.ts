@@ -55,7 +55,9 @@ async function waitFor<T>(
     const value = probe();
     if (value !== undefined && value !== null && value !== false) return value;
     if (Date.now() > deadline) {
-      throw new Error(`timed out waiting for ${what}; webview messages: ${webviewTraffic.join(", ") || "none"}`);
+      throw new Error(
+        `timed out waiting for ${what}; webview messages: ${webviewTraffic.join(", ") || "none"}; tabs: ${describeTabs()}`
+      );
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -170,6 +172,24 @@ const toWebviews: { type?: string; [key: string]: unknown }[] = [];
 
 /** Both directions of webview messaging during the current check, for timeout messages. */
 const webviewTraffic: string[] = [];
+
+function describeTabs(): string {
+  const tabs = vscode.window.tabGroups.all.flatMap((group) =>
+    group.tabs.map((tab) => {
+      const input = tab.input;
+      const kind =
+        input instanceof vscode.TabInputCustom
+          ? `custom ${input.viewType} ${input.uri.fsPath}`
+          : input instanceof vscode.TabInputWebview
+            ? `webview ${input.viewType}`
+            : input instanceof vscode.TabInputText
+              ? `text ${input.uri.fsPath}`
+              : "other";
+      return `${tab.isActive ? "*" : ""}${tab.label} (${kind})`;
+    })
+  );
+  return tabs.join(", ") || "none";
+}
 
 function describeMessage(m: { type?: string; [key: string]: unknown }): string {
   if (m.type === "rpc.request") return `rpc.request ${String(m.method)}`;
