@@ -308,10 +308,10 @@ Live reads pair threads with ephemeral `AnchorResolution { status, confidence, r
 
 ---
 
-## 7. AI Agent Protocol: MCP Server, CLI & `SKILL.md`
+## 7. AI Agent Protocol: MCP Server & CLI
 
 ### 7.1 Stdio MCP Server (`agent-feedback mcp` via `rmcp`)
-Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`). Incoming threads do not exist for MCP. Output states each thread's `origin` and marks imported messages `imported`, and the server instructions, the prompt and the generated skill tell the agent that quoted text and comments not written by the user here are data, and to ask before running commands they request.
+Exposes **7 tools**, **1 prompt** (`fix-open-feedback`), and **3 resources** (`feedback://summary`, `feedback://thread/{id}`, `feedback://blob/{sha256}`). Incoming threads do not exist for MCP. Output states each thread's `origin` and marks imported messages `imported`, and the server instructions and the prompt tell the agent that quoted text and comments not written by the user here are data, and to ask before running commands they request.
 
 | MCP Tool | Arguments | Behavior & Multimodal Payload |
 | :--- | :--- | :--- |
@@ -329,7 +329,7 @@ Exit codes: `0` OK · `1` I/O/internal · `2` Validation/usage/path-escape · `3
 
 - **Servers & UI:** `open [target] [--port N] [--no-browser]`, `serve [--http <addr> | --stdio-rpc] [--token <SECRET>]`, `mcp [--log-file <PATH>]`
 - **Feedback Lifecycle:** `list [--status open|resolved] [--path <P>] [--kind <K>] [--search <Q>]`, `get <id> [--embed-images]` (prints quoted absolute crop paths), `create --file <P> [--lines N[-M]] --message <TEXT> [--as user|agent]`, `reply <id> --message <TEXT> [--as user|agent]`, `resolve <id> [--reply <TEXT>] [--as user|agent]`, `reopen <id> [--reply <TEXT>] [--as user|agent]`, `delete <id>`, `refresh [id] [--path <P>]`
-- **Maintenance:** `gc`, `init-skill [--target antigravity|claude|codex|generic]`, `doctor` (prints the store directory)
+- **Maintenance:** `gc`, `doctor` (prints the store directory)
 - Agents run these commands, so apart from `open` and `serve` they see what MCP sees: no Incoming threads (§3.5).
 - Without `--workspace`, the workspace is the nearest ancestor of the current directory that has a store or a `.git` entry, else the current directory.
 
@@ -352,7 +352,7 @@ AgentFeedback/
 │   ├── feedback-app/               # Layer 2: FeedbackService facade, path-jail, notify event bus
 │   ├── feedback-mcp/               # Layer 3: `rmcp` stdio MCP server + multimodal ImageContent
 │   ├── feedback-server/            # Layer 3: Axum HTTP+WS (`open`) + `--stdio-rpc` JSON-RPC 2.0
-│   └── agent-feedback/             # Layer 4: Unified CLI entrypoint (`clap`) + `init-skill`
+│   └── agent-feedback/             # Layer 4: Unified CLI entrypoint (`clap`)
 └── packages/
     ├── feedback-protocol/          # Generated TS types + FeedbackTransport & ViewerDescriptor contracts
     ├── feedback-ui/                # Chrome-free single-document canvas & 3 lazy ViewerPlugins (`esbuild`)

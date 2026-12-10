@@ -35,8 +35,6 @@ With MCP, an agent can list and resolve comments itself instead of receiving a p
 }
 ```
 
-`agent-feedback init-skill` can also write a `SKILL.md` that describes the workflow to the agent. See [Agents](docs/agent-setup.md).
-
 ## Extension and command line
 
 There is one program, the `agent-feedback` binary. The `.vsix` contains it, and the extension runs it in the background to store and manage comments. You do not install or run it yourself.
@@ -48,7 +46,7 @@ You need the standalone binary from the release page only for MCP, for commentin
 ## More
 
 - [Documents: PDF, Markdown and images](docs/viewing-documents.md)
-- [Agents: MCP, skill file, prompt, security model](docs/agent-setup.md)
+- [Agents: MCP, prompt, security model](docs/agent-setup.md)
 - [Command line](docs/cli.md)
 - [Building from source, demo workspace, release checks](docs/building.md)
 - [Design](DESIGN.md)

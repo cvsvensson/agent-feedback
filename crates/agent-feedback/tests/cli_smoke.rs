@@ -361,31 +361,6 @@ fn cli_validation_path_escape_placeholders_and_workspace_discovery() {
         .unwrap();
     assert_eq!(bad_lines.status.code(), Some(2));
 
-    // `init-skill` writes target SKILL.md and guards overwrite unless `--force` is given
-    let skill_out = cli(ws.path())
-        .args(["init-skill", "--target", "antigravity", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(skill_out.status.code(), Some(0));
-    let skill_json = parse_stdout_json::<Value>(&skill_out);
-    assert_eq!(skill_json["target"], "antigravity");
-    assert!(ws
-        .path()
-        .join(".agent/skills/agent-feedback/SKILL.md")
-        .is_file());
-
-    let skill_dup = cli(ws.path())
-        .args(["init-skill", "--target", "antigravity", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(skill_dup.status.code(), Some(2));
-
-    let skill_force = cli(ws.path())
-        .args(["init-skill", "--target", "antigravity", "--force", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(skill_force.status.code(), Some(0));
-
     // `mcp` completes handshake over stdio and exits cleanly with 0 on EOF stdin
     let bin = assert_cmd::cargo::cargo_bin("agent-feedback");
     let mut mcp_child = std::process::Command::new(bin)
