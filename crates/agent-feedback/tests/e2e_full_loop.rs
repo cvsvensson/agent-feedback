@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,8 @@ struct JsonLineProcess {
     stdin: Option<ChildStdin>,
     rx: mpsc::Receiver<Value>,
     buffered_events: Vec<Value>,
+    /// The end of the child's stderr, shown when a wait times out.
+    stderr_tail: Arc<Mutex<String>>,
 }
 
 impl JsonLineProcess {
@@ -54,6 +56,9 @@ impl JsonLineProcess {
                 "AGENT_FEEDBACK_DATA_DIR",
                 std::env::temp_dir().join("agent-feedback-test-data"),
             )
+            // The watcher's raw filesystem events, for a failure report.
+            .env("RUST_LOG", "notify=trace,feedback_app=debug")
+            .env("NO_COLOR", "1")
             .arg("--workspace")
             .arg(workspace)
             .args(args)
@@ -85,11 +90,17 @@ impl JsonLineProcess {
             }
         });
 
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        let tail = stderr_tail.clone();
         thread::spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            let mut sink = String::new();
-            while reader.read_line(&mut sink).unwrap_or(0) > 0 {
-                sink.clear();
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut tail = tail.lock().unwrap();
+                tail.push_str(&line);
+                tail.push('\n');
+                if tail.len() > 20_000 {
+                    let cut = tail.ceil_char_boundary(tail.len() - 16_000);
+                    tail.drain(..cut);
+                }
             }
         });
 
@@ -98,6 +109,7 @@ impl JsonLineProcess {
             stdin: Some(stdin),
             rx,
             buffered_events: Vec::new(),
+            stderr_tail,
         }
     }
 
@@ -179,10 +191,14 @@ impl JsonLineProcess {
         let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let msg = self
-                .rx
-                .recv_timeout(remaining)
-                .expect("timed out waiting for matching host.event notification");
+            let msg = self.rx.recv_timeout(remaining).unwrap_or_else(|_| {
+                panic!(
+                    "timed out waiting for matching host.event notification\n\
+                     events received: {:?}\nchild stderr:\n{}",
+                    self.buffered_events,
+                    self.stderr_tail.lock().unwrap()
+                )
+            });
             if predicate(&msg) {
                 return msg;
             }
