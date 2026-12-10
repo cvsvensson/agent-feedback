@@ -158,7 +158,7 @@ export function activate(
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
-      statusBar.tooltip = `${summary} Click to copy open feedback instructions for Antigravity or Claude Code.${buildNote}`;
+      statusBar.tooltip = `${summary} Click to copy open feedback instructions for your agent.${buildNote}`;
     } else {
       statusBar.text =
         toReview > 0
@@ -557,7 +557,7 @@ export function activate(
         await copySingleThreadPrompt(
           saved.session,
           saved.detail,
-          "Saved & copied — paste into Antigravity or Claude Code"
+          "Saved & copied — paste into your agent"
         );
       }
     ),
@@ -629,7 +629,7 @@ export function activate(
           await copySingleThreadPrompt(
             active.session,
             detail,
-            "Copied comment instructions — paste into Antigravity or Claude Code"
+            "Copied comment instructions — paste into your agent"
           );
           return;
         }
@@ -646,7 +646,7 @@ export function activate(
         await copySingleThreadPrompt(
           resolved.session,
           detail,
-          "Copied comment instructions — paste into Antigravity or Claude Code"
+          "Copied comment instructions — paste into your agent"
         );
       }
     ),
@@ -712,7 +712,7 @@ export function activate(
 
         const prompt = formatMultiWorkspaceOpenPromptForAgent(sections);
         await vscode.env.clipboard.writeText(prompt);
-        const notice = `Copied ${totalOpen} open comment(s) — paste into Antigravity or Claude Code`;
+        const notice = `Copied ${totalOpen} open comment(s) — paste into your agent`;
         vscode.window.setStatusBarMessage(notice, 2500);
         void vscode.window.showInformationMessage(notice);
       }

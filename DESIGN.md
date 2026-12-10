@@ -1,6 +1,6 @@
 # Agent Feedback — Architecture
 
-> **Summary:** A minimal, editor-independent commenting engine for attaching anchored feedback to arbitrary files (source code, Git diffs, rendered Markdown, PDFs, and raster/SVG images) and handing them to an AI coding agent to fix. Powered by one pure-Rust binary (`agent-feedback`) exposing `--stdio-rpc`, loopback HTTP/WS (`open`), stdio MCP (`mcp`), and CLI parity, paired with a chrome-free single-document canvas (`packages/feedback-ui`) and a thin VS Code / Antigravity extension (`packages/vscode-extension`).
+> **Summary:** A minimal, editor-independent commenting engine for attaching anchored feedback to arbitrary files (source code, Git diffs, rendered Markdown, PDFs, and raster/SVG images) and handing them to an AI coding agent to fix. Powered by one pure-Rust binary (`agent-feedback`) exposing `--stdio-rpc`, loopback HTTP/WS (`open`), stdio MCP (`mcp`), and CLI parity, paired with a chrome-free single-document canvas (`packages/feedback-ui`) and a thin VS Code extension (`packages/vscode-extension`).
 
 ---
 
@@ -9,7 +9,7 @@
 ### 1.1 Sole Job & Non-Goals
 Agent Feedback has **one job**: make it effortless for a human to attach anchored comments directly onto any artifact and tell an AI coding agent to fix them.
 
-- **Primary IDE UX (VS Code / Antigravity):**
+- **Primary IDE UX (VS Code and its forks):**
   - **Code, text & Git diffs:** Native `vscode.CommentController` threads inside normal editor and diff tabs, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty Agent Feedback thread at the selection directly, so no comment-provider picker appears.
   - **PDFs, images/plots & annotated Markdown preview:** Opt-in single-document webview tabs (custom editors for `.pdf`/images and a preview panel for `.md`, all opened with **`Open in Agent Feedback`**) with highlight/box/pin overlays and thread cards (§6).
   - **Annotations from external PDF readers:** Sticky notes and commented highlights saved into a workspace PDF by another reader (Edge, Acrobat, Preview, Okular) are imported as threads automatically.
@@ -39,7 +39,7 @@ Agent Feedback has **one job**: make it effortless for a human to attach anchore
 
 ```text
 ┌─────────────────────────────┐      ┌────────────────────────────────────┐
-│  VS Code / Antigravity      │      │  Other Editors (Neovim, Zed, etc.) │
+│  VS Code and its forks      │      │  Other Editors (Neovim, Zed, etc.) │
 │  - CommentController        │      │  or Standalone Single-File View    │
 │    (text + Git diffs)       │      │  (`agent-feedback open <file>`,    │
 │                             │      │   PDFs, images & Markdown only)    │
