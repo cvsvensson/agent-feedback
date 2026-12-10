@@ -35,9 +35,11 @@ jobs:
         with:
           components: clippy
 
+      # Only a passing job saves the cache: an entry is never overwritten, so a failed or
+      # cancelled job would pin a partial cache under the key.
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-on-failure: true
+          prefix-key: v1-rust
 
       - uses: actions/setup-node@v5
         with:
