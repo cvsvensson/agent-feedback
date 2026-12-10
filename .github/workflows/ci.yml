@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deny:
     runs-on: ubuntu-latest
@@ -28,6 +32,8 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - uses: actions/setup-node@v5
         with:
@@ -52,8 +58,10 @@ jobs:
       - run: cargo run -p xtask -- dist
 
       - if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: xvfb-run -a npm run test:vscode -w agent-feedback-vscode
       - if: runner.os != 'Linux'
+        timeout-minutes: 5
         run: npm run test:vscode -w agent-feedback-vscode
 
       - uses: actions/upload-artifact@v5
