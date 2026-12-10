@@ -209,7 +209,7 @@ export function mountApp(
       if (submitOpts?.copyPrompt) {
         await copyPromptForThread(detail.item.id, detail);
         showStatusToast(
-          "Saved & copied — paste into Antigravity or Claude Code"
+          "Saved & copied — paste into your agent"
         );
       }
       return true;

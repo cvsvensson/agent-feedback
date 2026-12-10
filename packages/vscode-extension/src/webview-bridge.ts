@@ -127,7 +127,7 @@ export async function handleWebviewBridgeMessage(
       });
       await ctx.copyToClipboard(prompt);
       ctx.showInformationMessage(
-        "Copied comment instructions — paste into Antigravity or Claude Code"
+        "Copied comment instructions — paste into your agent"
       );
       return;
     }

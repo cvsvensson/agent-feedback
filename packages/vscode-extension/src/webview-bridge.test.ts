@@ -95,7 +95,7 @@ test("webview bridge handles clipboard.copyThreadPrompt and review.stepThread me
   assert.ok(copied[0]!.includes("Fix axis ticks on the left margin."));
   assert.ok(copied[0]!.includes(`/data/agent-feedback/workspaces/k/blobs/${"a".repeat(64)}.png`));
   assert.deepEqual(notices, [
-    "Copied comment instructions — paste into Antigravity or Claude Code",
+    "Copied comment instructions — paste into your agent",
   ]);
 
   await handleWebviewBridgeMessage(
