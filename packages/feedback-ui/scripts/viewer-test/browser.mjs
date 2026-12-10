@@ -55,9 +55,15 @@ export function findBrowser() {
   return found;
 }
 
-async function waitForFile(file, timeoutMs) {
+async function waitForFile(file, timeoutMs, proc, stderr) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      throw new Error(
+        `browser exited (${proc.exitCode ?? proc.signalCode}) before reporting its DevTools port:
+${stderr()}`
+      );
+    }
     try {
       const text = fs.readFileSync(file, "utf8");
       if (text.includes("\n")) return text;
@@ -66,7 +72,8 @@ async function waitForFile(file, timeoutMs) {
     }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error(`browser did not report its DevTools port in ${timeoutMs} ms`);
+  throw new Error(`browser did not report its DevTools port in ${timeoutMs} ms:
+${stderr()}`);
 }
 
 function withTimeout(promise, ms, what) {
@@ -98,12 +105,16 @@ export class Browser {
         `--window-size=${width},${height}`,
         "about:blank",
       ],
-      { stdio: "ignore" }
+      { stdio: ["ignore", "ignore", "pipe"] }
     );
+    let stderrTail = "";
+    proc.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-4000);
+    });
     const browser = new Browser(exe, proc, profile);
     try {
       const [port, wsPath] = (
-        await waitForFile(path.join(profile, "DevToolsActivePort"), 20000)
+        await waitForFile(path.join(profile, "DevToolsActivePort"), 20000, proc, () => stderrTail)
       )
         .trim()
         .split("\n");

@@ -704,17 +704,24 @@ export const checks = [
       const step = await ctx.page.eval(() => __t.card().querySelector(".af-stepper-count")?.textContent);
       return `${step} ${text.includes("Motivation") ? "highlight" : text.includes("placeholder") ? "region" : "?"}`;
     };
+    const stepTo = async (move) => {
+      const before = await ctx.page.eval(() => __t.card()?.querySelector(".af-stepper-count")?.textContent);
+      await move();
+      await ctx.page.waitFor(
+        "the card stepper to move",
+        (b) => {
+          const step = __t.card()?.querySelector(".af-stepper-count")?.textContent;
+          return step && step !== b;
+        },
+        before
+      );
+      seen.push(await current());
+    };
     await clickButton(ctx, ".af-top-strip-right", "2 open");
     seen.push(await current());
-    await clickButton(ctx, ".af-popover-card", "›");
-    await sleep(200);
-    seen.push(await current());
-    await clickButton(ctx, ".af-popover-card", "›");
-    await sleep(200);
-    seen.push(await current());
-    await ctx.page.key("[", "BracketLeft", 219, 1);
-    await sleep(200);
-    seen.push(await current());
+    await stepTo(() => clickButton(ctx, ".af-popover-card", "›"));
+    await stepTo(() => clickButton(ctx, ".af-popover-card", "›"));
+    await stepTo(() => ctx.page.key("[", "BracketLeft", 219, 1));
     same(seen, ["1/2 highlight", "2/2 region", "1/2 highlight", "2/2 region"], "cards stepped through (› › Alt+[)");
     await closeCard(ctx);
   }),
