@@ -1402,6 +1402,37 @@ button.af-source-hint-chip:hover {
   stroke-dasharray: 2 3;
 }
 
+.af-spatial-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  pointer-events: auto;
+  border: 1.5px solid var(--af-accent);
+  border-radius: 2px;
+  background: var(--af-bg);
+  transform: translate(-50%, -50%) scale(var(--af-tag-inv-scale, 1));
+}
+
+.af-spatial-handle-nw,
+.af-spatial-handle-se {
+  cursor: nwse-resize;
+}
+
+.af-spatial-handle-ne,
+.af-spatial-handle-sw {
+  cursor: nesw-resize;
+}
+
+.af-spatial-handle-n,
+.af-spatial-handle-s {
+  cursor: ns-resize;
+}
+
+.af-spatial-handle-e,
+.af-spatial-handle-w {
+  cursor: ew-resize;
+}
+
 .af-spatial-box.af-spatial-draft,
 .af-spatial-marquee {
   fill: rgba(9, 105, 218, 0.14);

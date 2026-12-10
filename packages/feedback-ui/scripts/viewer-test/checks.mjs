@@ -258,6 +258,7 @@ async function regionComment(ctx, file, surface, want, draw, body) {
     const tags = __t.shown(".af-spatial-tag");
     return tags.length > 0 && id;
   }, created.item.id);
+  return created;
 }
 
 const PDF_PAGE = ".af-pdf-page[data-page='1']";
@@ -1043,8 +1044,15 @@ export const checks = [
     await clickButton(ctx, ".af-inline-composer", "Cancel");
     await nothingAppeared(ctx, "sample.png", await threads(ctx, "sample.png"));
   }),
-  doc("sample.png", "Shift+drag creates a region comment with a crop", "DESIGN §6.2 Creating Comments", async (ctx) => {
-    await regionComment(ctx, "sample.png", IMAGE, { x: 0.2, y: 0.86, w: 0.25, h: 0.08 }, (a, b) => ctx.page.drag(a.x, a.y, b.x, b.y, { modifiers: SHIFT }), "Viewer test: image region.");
+  doc("sample.png", "Shift+drag creates a region comment with a crop; a corner handle resizes it before saving and keeps the text", "DESIGN §6.2 Creating Comments", async (ctx) => {
+    const created = await regionComment(ctx, "sample.png", IMAGE, { x: 0.2, y: 0.86, w: 0.25, h: 0.08 }, async (a, b) => {
+      await ctx.page.drag(a.x, a.y, (a.x + b.x) / 2, (a.y + b.y) / 2, { modifiers: SHIFT });
+      await ctx.page.waitFor("the composer", () => document.activeElement?.classList.contains("af-inline-textarea"));
+      await ctx.page.type("Viewer test: ");
+      const handle = center(await rectOf(ctx, ".af-spatial-handle-se"));
+      await ctx.page.drag(handle.x, handle.y, b.x, b.y);
+    }, "image region.");
+    same(created.item.comments[0].body, "Viewer test: image region.", "the comment's text");
   }),
   doc("sample.png", "Ctrl+Shift+Enter in the composer saves the region comment and copies the prompt for it", "DESIGN §6.2 Composer", async (ctx) => {
     await ctx.page.eval(() => (window.__copied = []));

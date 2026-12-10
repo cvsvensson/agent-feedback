@@ -3,6 +3,7 @@ import type {
   ArtifactTarget,
   FeedbackDetail,
   Geometry2D,
+  NormRect,
   ThreadId,
   ViewportInfo,
 } from "@agent-feedback/protocol";
@@ -69,6 +70,8 @@ export function createRegionComments(host: RegionCommentsHost) {
     start: { x: number; y: number };
     current: { x: number; y: number };
   } | null = null;
+  /** A handle of the draft region being dragged: the edges it moves and the region so far. */
+  let resizing: { page: number | null; edges: string; rect: NormRect } | null = null;
   /** The click that ends a region drag is part of the drag, not a click away from its composer. */
   let regionDragEnded = false;
   let draft: DraftAnchorInput | null = null;
@@ -232,7 +235,47 @@ export function createRegionComments(host: RegionCommentsHost) {
     root.classList.remove("af-region-mode");
   }
 
+  function startResize(e: MouseEvent, page: number | null, edges: string, rect: NormRect): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    resizing = { page, edges, rect };
+  }
+
+  function resizeTo(e: MouseEvent): void {
+    const r = resizing!;
+    const bounds = host.surfaceBounds(r.page);
+    if (!bounds) return;
+    const p = pointFromClientCoords(e.clientX, e.clientY, bounds);
+    let [x0, y0, x1, y1] = [r.rect.x, r.rect.y, r.rect.x + r.rect.w, r.rect.y + r.rect.h];
+    if (r.edges.includes("w")) x0 = p.x;
+    if (r.edges.includes("e")) x1 = p.x;
+    if (r.edges.includes("n")) y0 = p.y;
+    if (r.edges.includes("s")) y1 = p.y;
+    r.rect = rectFromDragPoints(x0, y0, x1, y1);
+    // A drag past the opposite edge flips the region; the handle then moves the other edge.
+    if (x1 < x0) r.edges = r.edges.replace(/[we]/, (c) => (c === "w" ? "e" : "w"));
+    if (y1 < y0) r.edges = r.edges.replace(/[ns]/, (c) => (c === "n" ? "s" : "n"));
+    host.redrawMarkers();
+  }
+
+  function endResize(): void {
+    const { page, rect } = resizing!;
+    resizing = null;
+    regionDragEnded = true;
+    // Reopening the draft takes new crops and nearby text; what was typed stays.
+    const body = draftBody;
+    draftBody = "";
+    host.regionDrawn(page, { kind: "rect", ...rect });
+    draftBody = body;
+    render();
+  }
+
   const onWindowMouseMove = (e: MouseEvent) => {
+    if (resizing) {
+      resizeTo(e);
+      return;
+    }
     if (!drawing) return;
     const bounds = host.surfaceBounds(drawing.page);
     if (!bounds) return;
@@ -241,6 +284,10 @@ export function createRegionComments(host: RegionCommentsHost) {
   };
 
   const onWindowMouseUp = (e: MouseEvent) => {
+    if (resizing) {
+      endResize();
+      return;
+    }
     const d = drawing;
     if (!d) return;
     drawing = null;
@@ -349,7 +396,25 @@ export function createRegionComments(host: RegionCommentsHost) {
       }
 
       if (draft && onPage(draft.selector)) {
-        const geom = clampGeometry2D(draft.selector.geometry);
+        const geom: Geometry2D =
+          resizing && resizing.page === page
+            ? { kind: "rect", ...resizing.rect }
+            : clampGeometry2D(draft.selector.geometry);
+        if (geom.kind === "rect") {
+          for (const edges of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
+            const x = edges.includes("w") ? geom.x : edges.includes("e") ? geom.x + geom.w : geom.x + geom.w / 2;
+            const y = edges.includes("n") ? geom.y : edges.includes("s") ? geom.y + geom.h : geom.y + geom.h / 2;
+            tags.appendChild(
+              el("div", {
+                className: `af-spatial-handle af-spatial-handle-${edges}`,
+                title: "Drag to resize",
+                style: { left: `${(x * 100).toFixed(4)}%`, top: `${(y * 100).toFixed(4)}%` },
+                onMouseDown: (e: Event) => startResize(e as MouseEvent, page, edges, geom),
+                onClick: (e: Event) => e.stopPropagation(),
+              })
+            );
+          }
+        }
         svg.appendChild(
           geom.kind === "rect"
             ? svgEl("rect", {
