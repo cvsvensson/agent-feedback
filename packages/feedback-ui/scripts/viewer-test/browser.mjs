@@ -343,8 +343,14 @@ export class Page {
     }
   }
 
-  async screenshot(file) {
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
-    fs.writeFileSync(file, Buffer.from(data, "base64"));
+  /** Writes a PNG of the view, or of `clip` ({ x, y, width, height }), to `file` if given; returns its bytes. */
+  async screenshot(file, clip) {
+    const { data } = await this.send("Page.captureScreenshot", {
+      format: "png",
+      ...(clip && { clip: { ...clip, scale: 1 } }),
+    });
+    const bytes = Buffer.from(data, "base64");
+    if (file) fs.writeFileSync(file, bytes);
+    return bytes;
   }
 }
