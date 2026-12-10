@@ -374,6 +374,13 @@ fn e2e_git_stdio_rpc_synctex_mcp_multimodal_full_loop() {
     assert_eq!(diffs_after.len(), 1);
     assert_eq!(diffs_after[0]["new_path"], "sample.rs");
 
+    // The store did not exist when the server started. Its watch begins within a second,
+    // announced by an event without a thread id; from then on, writes by other processes
+    // arrive one by one.
+    rpc.wait_for_matching_event(Duration::from_secs(5), |msg| {
+        msg["params"]["event"] == "store.updated" && msg["params"]["thread_id"].is_null()
+    });
+
     // 3. Spawn `agent-feedback --workspace <ws> mcp` with piped stdin/stdout.
     let log_dir = TempDir::new().unwrap();
     let mcp_log = log_dir.path().join("mcp-e2e.log");
