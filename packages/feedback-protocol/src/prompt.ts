@@ -181,6 +181,14 @@ function summarizeSelector(detail: FeedbackDetail): SelectorSummary {
       };
     }
 
+    case "notebook_cell": {
+      const id = sel.cell_id ? ` (id ${formatInlineCode(sel.cell_id)})` : "";
+      return {
+        location: `cell index ${sel.cell_index}${id}, ${formatLines(sel.lines)} of the cell`,
+        quote: sel.quote.exact,
+      };
+    }
+
     case "whole_artifact":
       return { location: "whole file" };
   }

@@ -10,7 +10,7 @@
 Agent Feedback has **one job**: make it effortless for a human to attach anchored comments directly onto any artifact and tell an AI coding agent to fix them.
 
 - **Primary IDE UX (VS Code and its forks):**
-  - **Code, text & Git diffs:** Native `vscode.CommentController` threads inside normal editor and diff tabs, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty Agent Feedback thread at the selection directly, so no comment-provider picker appears.
+  - **Code, text & Git diffs:** Native `vscode.CommentController` threads inside normal editor and diff tabs, created via right-click **`Add Feedback Comment`** or `Ctrl+Alt+C`, which open an empty Agent Feedback thread at the selection directly, so no comment-provider picker appears. The same works in the cells of a Jupyter notebook open in VS Code's notebook editor.
   - **PDFs, images/plots & annotated Markdown preview:** Opt-in single-document webview tabs (custom editors for `.pdf`/images and a preview panel for `.md`, all opened with **`Open in Agent Feedback`**) with highlight/box/pin overlays and thread cards (§6).
   - **Annotations from external PDF readers:** Sticky notes and commented highlights saved into a workspace PDF by another reader (Edge, Acrobat, Preview, Okular) are imported as threads automatically.
 - **Standalone / Other-Editor UX:**
@@ -192,7 +192,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
 
 ### 3.3 Factored `ArtifactAnchor` (`ArtifactTarget` + `AnchorSelector`)
 - **`ArtifactTarget`:**
-  - `WorkspaceFile { path, media_type, sha256?, git_head_oid? }` (`MediaType`: `text | markdown | pdf | raster_image | svg`)
+  - `WorkspaceFile { path, media_type, sha256?, git_head_oid? }` (`MediaType`: `text | markdown | pdf | raster_image | svg | notebook`)
   - `GitDiffEntry { new_path, old_path?, change_kind, basis, media_type, old_blob_oid?, new_blob_oid?, new_sha256? }` (`DiffBasis`: `WorkingTreeVsIndex | WorkingTreeVsHead | StagedVsHead | CommitRange`)
   - Every target names a workspace path, so `FeedbackSummary.target_path` is always present. A file outside the workspace is reviewed by copying it in.
 - **`AnchorSelector`:**
@@ -202,6 +202,7 @@ Thread files without `awaiting_review` (written before it existed) load as accep
   - `MarkdownBlock { heading_path, block_kind, block_ordinal, quote, source_lines? }`
   - `PdfText { segments: Vec<PdfPageHighlight>, quote, outline_path }`
   - `SpatialRegion { page?, diff_side?, geometry: Geometry2D, viewport: ViewportInfo, snapshot?, context_snapshot?, nearby_text?, outline_path }`
+  - `NotebookCell { cell_index, cell_id?, lines, quote }`: `lines` count from the cell's first line; `cell_id` is the nbformat id.
 
 ### 3.4 Wire Projections & Requests (`protocol.rs`)
 - `StatusCounts { open: u32, resolved: u32, awaiting_review: u32, incoming: u32, total: u32 }` (`awaiting_review` counts resolved threads awaiting review, so it is part of `resolved`; Incoming threads count only in `incoming`)
@@ -255,6 +256,7 @@ The tool writes nothing into the workspace. Each workspace has a store in the pe
 Live reads pair threads with ephemeral `AnchorResolution { status, confidence, resolved_selector, note }` without mutating disk files:
 - **`TextRange`:** Exact match at `lines` -> `Exact`; unique `quote.exact` scored by prefix/suffix affix + line proximity -> `Shifted` / `Ambiguous`; bookend match -> `ModifiedInPlace` / `Detached`.
 - **`MarkdownBlock`:** Match `heading_path` + `block_kind` + `quote.exact` against `pulldown-cmark` AST, falling back to `source_lines` text re-anchoring. `block_ordinal` counts blocks across the document, as the viewer does.
+- **`NotebookCell`:** The cell with `cell_id`, else at `cell_index`, re-anchored as `TextRange` within its source; if the quote is gone from it, the one other cell holding the quote (`Shifted`), else `Ambiguous` / `Detached`. Only cell sources are parsed; outputs and metadata are skipped.
 - **`DiffRange`:** `CommitRange` is immutable (`Exact`); working-tree/staged diffs classify as `Exact`, `Shifted`, `ModifiedInPlace`, `CommittedInHead`, or `Reverted`.
 - **`PdfText` / `SpatialRegion`:** Normalize PDF text (NFKC ligatures, de-hyphenation, whitespace collapse) to re-locate quotes/highlights, read one page at a time within the page-text bounds of the annotation scan (§5 item 3); a `PdfText` quote that moved, on its page or to another, gets one rectangle per line from the page's text positions (widths estimated from character counts). Surface `ModifiedInPlace` when `sha256` changes so the viewer/agent can compare the saved crop with the current render.
 

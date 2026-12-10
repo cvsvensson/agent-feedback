@@ -569,6 +569,54 @@ const checks: Check[] = [
       }
     },
   },
+  {
+    name: "Comment on a notebook cell",
+    checklist:
+      "sample.ipynb: Add Feedback Comment in the second cell saves a comment on that cell, listed as sample.ipynb cell 1:5 and shown in the cell again after reopening",
+    async run(api) {
+      await closeAllEditors();
+      const notebook = await vscode.workspace.openNotebookDocument(fileUri("sample.ipynb"));
+      await vscode.window.showNotebookDocument(notebook);
+      const cellUri = () => notebook.cellAt(1).document.uri.toString();
+      await vscode.window.showTextDocument(notebook.cellAt(1).document, {
+        selection: new vscode.Selection(4, 0, 4, 4),
+      });
+      assert.equal(vscode.window.activeTextEditor?.document.uri.toString(), cellUri());
+
+      await vscode.commands.executeCommand("agentFeedback.addComment");
+      const draft = await waitFor("a draft comment in the cell", () =>
+        api.editorThreads().find((t) => t.id === null && t.thread.uri.toString() === cellUri())
+      );
+      await vscode.commands.executeCommand("agentFeedback.submitComment", {
+        thread: draft.thread,
+        text: "Compute the peak once, before the loop.",
+      } satisfies vscode.CommentReply);
+      const saved = await waitFor("the notebook comment in Open", () =>
+        sections(api).get("open")!.threads.find((t) => String(t.item.label).startsWith("sample.ipynb cell 1:5"))
+      );
+      const id = threadId(saved);
+      const sel = saved.node.kind === "thread" ? saved.node.detail.item.anchor.selector : null;
+      assert.ok(sel?.kind === "notebook_cell", JSON.stringify(sel));
+      assert.equal(sel.cell_index, 1);
+      assert.equal(sel.cell_id, "load");
+      assert.equal(sel.lines.start_line, 5);
+      assert.equal(sel.quote.exact, "peak");
+
+      await closeAllEditors();
+      await vscode.window.showNotebookDocument(
+        await vscode.workspace.openNotebookDocument(fileUri("sample.ipynb"))
+      );
+      const reopened = vscode.workspace.notebookDocuments.find(
+        (nb) => nb.uri.toString() === fileUri("sample.ipynb").toString()
+      )!;
+      await waitFor("the comment shown in the reopened cell", () =>
+        api
+          .editorThreads()
+          .some((t) => t.id === id && t.thread.uri.toString() === reopened.cellAt(1).document.uri.toString())
+      );
+      await closeAllEditors();
+    },
+  },
 ];
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

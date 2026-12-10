@@ -13,7 +13,8 @@ use feedback_resolvers::util::{
     read_bounded_to_string, tail_chars,
 };
 use feedback_resolvers::{
-    locate_pdf_quote, parse_markdown_blocks, visit_pdf_page_texts, ParsedMarkdownBlock,
+    locate_pdf_quote, parse_markdown_blocks, parse_notebook_cells, visit_pdf_page_texts,
+    NotebookCellSource, ParsedMarkdownBlock,
 };
 
 use crate::git::{parse_unified_diff, resolve_jailed_path, CliGitProvider, DiffHunk, DiffLineKind};
@@ -33,6 +34,7 @@ pub struct CachedArtifactBytes {
     pub sha256: Sha256Hex,
     normalized_pdf_pages: OnceCell<Result<Vec<(u32, String)>, String>>,
     markdown_blocks: OnceCell<Vec<ParsedMarkdownBlock>>,
+    notebook_cells: OnceCell<Result<Vec<NotebookCellSource>, String>>,
 }
 
 impl CachedArtifactBytes {
@@ -48,6 +50,10 @@ impl CachedArtifactBytes {
 
     fn markdown_blocks(&self, text: &str) -> &[ParsedMarkdownBlock] {
         self.markdown_blocks.get_or_init(|| parse_markdown_blocks(text))
+    }
+
+    fn notebook_cells(&self, text: &str) -> &Result<Vec<NotebookCellSource>, String> {
+        self.notebook_cells.get_or_init(|| parse_notebook_cells(text))
     }
 }
 
@@ -142,6 +148,26 @@ pub fn reanchor(
                     nearby_text.as_deref(),
                     outline_path,
                 ),
+                AnchorSelector::NotebookCell {
+                    cell_index,
+                    cell_id,
+                    lines,
+                    quote,
+                } => {
+                    let Ok(text) = std::str::from_utf8(&file.bytes) else {
+                        return detached("notebook is not valid UTF-8");
+                    };
+                    match file.notebook_cells(text) {
+                        Ok(cells) => reanchor_notebook_cell(
+                            cells,
+                            *cell_index,
+                            cell_id.as_deref(),
+                            lines,
+                            quote,
+                        ),
+                        Err(err) => detached(err.clone()),
+                    }
+                }
                 AnchorSelector::DiffRange { .. } => {
                     detached("DiffRange selector cannot target WorkspaceFile")
                 }
@@ -187,6 +213,7 @@ fn load_cached_file<'a>(
                 bytes,
                 normalized_pdf_pages: OnceCell::new(),
                 markdown_blocks: OnceCell::new(),
+                notebook_cells: OnceCell::new(),
             });
         cache.insert(key.clone(), loaded);
     }
@@ -264,6 +291,63 @@ where
     }
 
     detached("anchored quote was deleted or modified beyond recovery")
+}
+
+// ============================================================================
+// NotebookCell re-anchoring (the cell with the id, else at the index; else the one cell
+// holding the quote)
+// ============================================================================
+
+fn reanchor_notebook_cell(
+    cells: &[NotebookCellSource],
+    cell_index: u32,
+    cell_id: Option<&str>,
+    lines: &LineSpan,
+    quote: &TextQuote,
+) -> AnchorResolution {
+    let in_cell = |index: usize| {
+        let cell = &cells[index];
+        let mut resolution = reanchor_text_range(&cell.source, lines, quote, true, |new_lines| {
+            AnchorSelector::NotebookCell {
+                cell_index: u32::try_from(index).unwrap_or(u32::MAX),
+                cell_id: cell.id.clone(),
+                lines: new_lines,
+                quote: quote.clone(),
+            }
+        });
+        if index != cell_index as usize && resolution.status == AnchorDriftStatus::Exact {
+            resolution.status = AnchorDriftStatus::Shifted;
+        }
+        resolution
+    };
+
+    let home = cell_id
+        .and_then(|id| cells.iter().position(|cell| cell.id.as_deref() == Some(id)))
+        .or_else(|| ((cell_index as usize) < cells.len()).then_some(cell_index as usize));
+    let home_resolution = home.map(in_cell);
+    if let Some(resolution) = &home_resolution {
+        if resolution.resolved_selector.is_some() {
+            return resolution.clone();
+        }
+    }
+
+    let holders: Vec<usize> = if quote.exact.is_empty() {
+        Vec::new()
+    } else {
+        (0..cells.len())
+            .filter(|&i| Some(i) != home && cells[i].source.contains(&quote.exact))
+            .collect()
+    };
+    match holders.as_slice() {
+        [only] => in_cell(*only),
+        [] => home_resolution.unwrap_or_else(|| detached("the commented notebook cell no longer exists")),
+        many => AnchorResolution {
+            status: AnchorDriftStatus::Ambiguous,
+            confidence: SourceConfidence::Heuristic,
+            resolved_selector: None,
+            note: Some(format!("the commented text appears in {} notebook cells", many.len())),
+        },
+    }
 }
 
 fn score_and_select_quote_matches<F>(

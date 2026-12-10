@@ -242,3 +242,22 @@ test("a diff comment says which changes it is in", () => {
   const prompt = formatThreadPromptForAgent(detail, { workspaceName: "Demo" });
   assert.ok(prompt.includes("[88888888] old line 3 in the changes `111111111111..222222222222`\n"));
 });
+
+test("a notebook comment names the cell and counts lines from the cell's start", () => {
+  const detail = thread(
+    "99999999-0000-4000-8000-000000000009",
+    {
+      target: { kind: "workspace_file", path: "nb.ipynb", media_type: "notebook" },
+      selector: {
+        kind: "notebook_cell",
+        cell_index: 2,
+        cell_id: "a1b2",
+        lines: { start_line: 1, end_line: 2 },
+        quote: { exact: "x = 1\ny = 2", prefix: "", suffix: "" },
+      },
+    },
+    [{ author: "user", body: "Why?" }]
+  );
+  const prompt = formatThreadPromptForAgent(detail, { workspaceName: "Demo" });
+  assert.ok(prompt.includes("[99999999] cell index 2 (id `a1b2`), lines 1-2 of the cell\n"));
+});

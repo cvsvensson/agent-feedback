@@ -7,6 +7,7 @@ pub mod error;
 pub mod heading_path;
 pub mod heuristic;
 pub mod markdown_resolver;
+pub mod notebook;
 pub mod pdf_annots;
 pub mod pipeline;
 pub mod synctex;
@@ -24,6 +25,7 @@ pub use markdown_resolver::{
     parse_markdown_blocks, MarkdownDomResolver, MarkdownQuartoResolver,
     ParsedMarkdownBlock, SharedStr,
 };
+pub use notebook::{parse_notebook_cells, NotebookCellSource};
 pub use pdf_annots::{
     extract_pdf_annotations_from_bytes, locate_pdf_quote,
     visit_pdf_page_texts, ExtractedPdfAnnotation,

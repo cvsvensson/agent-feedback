@@ -252,6 +252,24 @@ fn anchor_validation_all_variants_and_failures() {
     };
     assert!(text_on_diff.validate().is_err());
 
+    // NotebookCell only on a notebook
+    let cell_on = |media_type| ArtifactAnchor {
+        target: ArtifactTarget::WorkspaceFile {
+            path: SafeRelativePath::new("nb.ipynb").unwrap(),
+            media_type,
+            sha256: None,
+            git_head_oid: None,
+        },
+        selector: AnchorSelector::NotebookCell {
+            cell_index: 0,
+            cell_id: Some("a1".to_string()),
+            lines: LineSpan::new(1, 1),
+            quote: text_anchor().selector.quote().unwrap().clone(),
+        },
+    };
+    assert!(cell_on(MediaType::Notebook).validate().is_ok());
+    assert!(cell_on(MediaType::Text).validate().is_err());
+
     // 2. DiffRange invariants
     let diff_target = ArtifactTarget::GitDiffEntry {
         new_path: path_rs.clone(),

@@ -6,7 +6,7 @@ use feedback_domain::{
     ViewportInfo,
 };
 use feedback_resolvers::{
-    parse_markdown_blocks, ArtifactScratch, HeadingPath, SourceResolver, SyncTeXResolver,
+    parse_markdown_blocks, parse_notebook_cells, ArtifactScratch, HeadingPath, SourceResolver, SyncTeXResolver,
 };
 use tempfile::TempDir;
 
@@ -26,6 +26,18 @@ fn deeply_nested_markdown_lists_only_the_outer_blocks() {
     let blocks = parse_markdown_blocks(&format!("{} x\n", ">".repeat(500)));
     assert!(!blocks.is_empty() && blocks.len() < 100);
     assert!(blocks.iter().all(|b| &*b.plain_text == "x"));
+}
+
+#[test]
+fn deeply_nested_notebook_json_neither_overflows_the_stack_nor_hides_the_cells() {
+    let nested = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let in_outputs = format!(r#"{{"cells": [{{"source": "x", "outputs": {nested}}}]}}"#);
+    let cells = parse_notebook_cells(&in_outputs).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].source, "x");
+
+    let in_source = format!(r#"{{"cells": [{{"source": {nested}}}]}}"#);
+    assert!(parse_notebook_cells(&in_source).is_err());
 }
 
 #[test]

@@ -52,7 +52,33 @@ export interface CommentThreadTarget {
   scheme: "file" | "git";
   fsPath: string;
   gitQuery?: string;
+  /** Set for a comment on a notebook cell; `span` then counts from the cell's first line. */
+  cell?: NotebookCellRef;
   span: LineSpan | null;
+}
+
+export interface NotebookCellRef {
+  index: number;
+  id?: string;
+}
+
+/** A `NotebookCell` anchor on the notebook at `path`; `span` counts from the cell's first line. */
+export function notebookCellAnchor(
+  path: SafeRelativePath,
+  cell: NotebookCellRef,
+  span: LineSpan,
+  quote: TextQuote
+): ArtifactAnchor {
+  return {
+    target: { kind: "workspace_file", path, media_type: "notebook" },
+    selector: {
+      kind: "notebook_cell",
+      cell_index: cell.index,
+      ...(cell.id ? { cell_id: cell.id } : {}),
+      lines: span,
+      quote,
+    },
+  };
 }
 
 function isWindowsStylePath(candidate: string): boolean {
@@ -525,7 +551,10 @@ export function uriAndRangeToAnchor(input: {
     };
 
     const isTextual =
-      mediaType === "text" || mediaType === "markdown" || mediaType === "svg";
+      mediaType === "text" ||
+      mediaType === "markdown" ||
+      mediaType === "svg" ||
+      mediaType === "notebook";
     const selector: AnchorSelector =
       span && isTextual
         ? {
@@ -629,6 +658,14 @@ export function detailToCommentTarget(
 
   if (target.kind === "workspace_file") {
     const absPath = joinWorkspaceRelPath(workspaceRoot, target.path);
+    if (selector.kind === "notebook_cell") {
+      return {
+        scheme: "file",
+        fsPath: absPath,
+        cell: { index: selector.cell_index, id: selector.cell_id ?? undefined },
+        span: selector.lines,
+      };
+    }
     let span: LineSpan | null = null;
     if (selector.kind === "text_range") {
       span = selector.lines;

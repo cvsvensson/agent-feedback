@@ -153,6 +153,8 @@ export function formatThreadLocationLabel(
     }
     case "spatial_region":
       return sel.page ? `${displayPath} (p.${sel.page})` : displayPath;
+    case "notebook_cell":
+      return `${displayPath} cell ${sel.cell_index}:${formatLineSuffix(sel.lines)}`;
     case "whole_artifact":
       return displayPath;
   }

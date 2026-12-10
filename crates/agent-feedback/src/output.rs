@@ -302,6 +302,21 @@ fn print_selector_details(selector: &AnchorSelector) {
                 println!("Quote: {}", single_line_excerpt(&quote.exact));
             }
         }
+        AnchorSelector::NotebookCell {
+            cell_index,
+            cell_id,
+            lines,
+            quote,
+        } => {
+            match cell_id {
+                Some(id) => println!("Cell: index {cell_index} (id {})", escape_controls(id)),
+                None => println!("Cell: index {cell_index}"),
+            }
+            println!("Lines in cell: {}-{}", lines.start_line, lines.end_line);
+            if !quote.exact.is_empty() {
+                println!("Quote: {}", single_line_excerpt(&quote.exact));
+            }
+        }
         AnchorSelector::DiffRange {
             side,
             old_lines,
@@ -431,6 +446,7 @@ const fn selector_kind_label(kind: SelectorKind) -> &'static str {
         SelectorKind::MarkdownBlock => "markdown_block",
         SelectorKind::PdfText => "pdf_text",
         SelectorKind::SpatialRegion => "spatial_region",
+        SelectorKind::NotebookCell => "notebook_cell",
     }
 }
 

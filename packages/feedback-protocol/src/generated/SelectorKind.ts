@@ -3,4 +3,4 @@
 /**
  * Discriminant tag for filtering feedback threads by selector kind (`DESIGN.md §7.1`).
  */
-export type SelectorKind = "whole_artifact" | "text_range" | "diff_range" | "markdown_block" | "pdf_text" | "spatial_region";
+export type SelectorKind = "whole_artifact" | "text_range" | "diff_range" | "markdown_block" | "pdf_text" | "spatial_region" | "notebook_cell";

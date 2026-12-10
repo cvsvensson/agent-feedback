@@ -326,7 +326,7 @@ impl FeedbackService {
                     .head_oid(&self.canonical_workspace_root);
 
                 match media_type {
-                    MediaType::Text | MediaType::Markdown => {
+                    MediaType::Text | MediaType::Markdown | MediaType::Notebook => {
                         let content = String::from_utf8(bytes).map_err(|_| {
                             DomainError::validation_field(
                                 "path",

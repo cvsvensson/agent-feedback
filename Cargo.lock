@@ -767,6 +767,7 @@ dependencies = [
  "feedback-resolvers",
  "lopdf",
  "pretty_assertions",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
@@ -799,6 +800,8 @@ dependencies = [
  "pretty_assertions",
  "pulldown-cmark",
  "regex",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

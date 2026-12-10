@@ -3,4 +3,4 @@
 /**
  * Artifact media classification used by viewers, resolvers, and anchor validation.
  */
-export type MediaType = "text" | "markdown" | "pdf" | "raster_image" | "svg";
+export type MediaType = "text" | "markdown" | "pdf" | "raster_image" | "svg" | "notebook";

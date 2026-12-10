@@ -5,6 +5,7 @@ import {
   detailToCommentTarget,
   lineSpanToRange,
   normalizeToWorkspaceRelativePath,
+  notebookCellAnchor,
   parseGitUriQuery,
   quoteEditorText,
   rangeToLineSpan,
@@ -372,5 +373,40 @@ test("detailToCommentTarget tracks shifted lines and skips spatial/pdf selectors
     scheme: "file",
     fsPath: "/repo/src/main.rs",
     span: { start_line: 20, end_line: 22 },
+  });
+});
+
+test("a notebook cell comment maps to the cell it was re-anchored to", () => {
+  const quote = { exact: "x = 1", prefix: "", suffix: "" };
+  const anchor = notebookCellAnchor("nb.ipynb", { index: 0, id: "a1" }, { start_line: 2, end_line: 2 }, quote);
+  const detail: FeedbackDetail = {
+    etag: "a".repeat(64),
+    item: {
+      schema_version: 1,
+      id: "00000000-0000-4000-8000-000000000001",
+      status: "open",
+      anchor,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      comments: [],
+    },
+    resolution: {
+      status: { kind: "shifted" },
+      confidence: "deterministic",
+      resolved_selector: {
+        kind: "notebook_cell",
+        cell_index: 3,
+        cell_id: "a1",
+        lines: { start_line: 4, end_line: 4 },
+        quote,
+      },
+    },
+  };
+
+  assert.deepEqual(detailToCommentTarget(detail, "/repo"), {
+    scheme: "file",
+    fsPath: "/repo/nb.ipynb",
+    cell: { index: 3, id: "a1" },
+    span: { start_line: 4, end_line: 4 },
   });
 });

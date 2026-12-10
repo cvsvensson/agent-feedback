@@ -256,6 +256,71 @@ fn reanchor_text_range_exact_shifted_modified_and_detached() {
     assert!(res_detached.resolved_selector.is_none());
 }
 
+fn notebook(cells: &[(Option<&str>, &str)]) -> String {
+    let cells: Vec<serde_json::Value> = cells
+        .iter()
+        .map(|(id, source)| {
+            let mut cell = serde_json::json!({
+                "cell_type": "code", "metadata": {}, "outputs": [], "execution_count": null,
+                "source": source.split_inclusive('\n').collect::<Vec<_>>(),
+            });
+            if let Some(id) = id {
+                cell["id"] = serde_json::json!(id);
+            }
+            cell
+        })
+        .collect();
+    serde_json::json!({ "cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5 })
+        .to_string()
+}
+
+#[test]
+fn reanchor_notebook_cell_follows_the_cell_when_cells_move() {
+    let dir = TempDir::new().unwrap();
+    let file_path = dir.path().join("nb.ipynb");
+    let target_cell = "import numpy as np\nx = np.zeros(3)\nprint(x)\n";
+    let span = LineSpan::new(2, 2);
+    let quote = extract_text_quote(target_cell, &span, DEFAULT_QUOTE_CONTEXT_CHARS).unwrap();
+    let selector = |cell_index: u32, cell_id: Option<&str>| AnchorSelector::NotebookCell {
+        cell_index,
+        cell_id: cell_id.map(str::to_string),
+        lines: span,
+        quote: quote.clone(),
+    };
+    let item_with = |cell_id: Option<&str>| {
+        make_item(
+            ArtifactTarget::WorkspaceFile {
+                path: SafeRelativePath::new("nb.ipynb").unwrap(),
+                media_type: MediaType::Notebook,
+                sha256: Some(Sha256Hex::hash_bytes(b"older notebook")),
+                git_head_oid: None,
+            },
+            selector(0, cell_id),
+        )
+    };
+
+    // A cell inserted above, with the same quote in another cell: the id picks the cell.
+    fs::write(
+        &file_path,
+        notebook(&[(Some("new"), "x = np.zeros(3)\n"), (Some("c1"), target_cell)]),
+    )
+    .unwrap();
+    let res = reanchor(dir.path(), &item_with(Some("c1")), &mut HashMap::new());
+    assert_eq!(res.status, AnchorDriftStatus::Shifted);
+    assert_eq!(res.resolved_selector, Some(selector(1, Some("c1"))));
+
+    // Without ids, the one cell holding the quote is taken.
+    fs::write(&file_path, notebook(&[(None, "# setup\n"), (None, target_cell)])).unwrap();
+    let res = reanchor(dir.path(), &item_with(None), &mut HashMap::new());
+    assert_eq!(res.status, AnchorDriftStatus::Shifted);
+    assert_eq!(res.resolved_selector, Some(selector(1, None)));
+
+    // The commented text deleted from every cell.
+    fs::write(&file_path, notebook(&[(Some("c1"), "print('other')\n")])).unwrap();
+    let res = reanchor(dir.path(), &item_with(Some("c1")), &mut HashMap::new());
+    assert_eq!(res.status, AnchorDriftStatus::Detached);
+}
+
 #[test]
 fn reanchor_markdown_block_shifts_ordinal_and_source_lines() {
     let dir = TempDir::new().unwrap();

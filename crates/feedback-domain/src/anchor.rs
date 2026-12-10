@@ -18,6 +18,8 @@ pub enum MediaType {
     Pdf,
     RasterImage,
     Svg,
+    /// Jupyter notebook (`.ipynb`).
+    Notebook,
 }
 
 impl MediaType {
@@ -26,7 +28,7 @@ impl MediaType {
     }
 
     pub const fn is_textual(self) -> bool {
-        matches!(self, Self::Text | Self::Markdown | Self::Svg)
+        matches!(self, Self::Text | Self::Markdown | Self::Svg | Self::Notebook)
     }
 
     /// The media type a file extension (any case) names; `None` for other extensions, whose
@@ -34,6 +36,7 @@ impl MediaType {
     pub fn from_extension(ext: &str) -> Option<Self> {
         match ext.to_ascii_lowercase().as_str() {
             "md" | "qmd" | "mdx" => Some(Self::Markdown),
+            "ipynb" => Some(Self::Notebook),
             "pdf" => Some(Self::Pdf),
             "svg" => Some(Self::Svg),
             "png" | "jpg" | "jpeg" | "gif" | "webp" => Some(Self::RasterImage),
@@ -358,6 +361,7 @@ pub enum SelectorKind {
     MarkdownBlock,
     PdfText,
     SpatialRegion,
+    NotebookCell,
 }
 
 /// Where inside an artifact a feedback thread is anchored (`DESIGN.md §3.3`).
@@ -422,6 +426,16 @@ pub enum AnchorSelector {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         outline_path: Vec<String>,
     },
+
+    /// Lines of one Jupyter notebook cell's source. `lines` count from the cell's first line;
+    /// `cell_index` is 0-based and `cell_id` is the nbformat cell id, when the notebook has one.
+    NotebookCell {
+        cell_index: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_id: Option<String>,
+        lines: LineSpan,
+        quote: TextQuote,
+    },
 }
 
 impl AnchorSelector {
@@ -433,6 +447,7 @@ impl AnchorSelector {
             Self::MarkdownBlock { .. } => SelectorKind::MarkdownBlock,
             Self::PdfText { .. } => SelectorKind::PdfText,
             Self::SpatialRegion { .. } => SelectorKind::SpatialRegion,
+            Self::NotebookCell { .. } => SelectorKind::NotebookCell,
         }
     }
 
@@ -441,12 +456,14 @@ impl AnchorSelector {
             Self::TextRange { quote, .. }
             | Self::DiffRange { quote, .. }
             | Self::MarkdownBlock { quote, .. }
-            | Self::PdfText { quote, .. } => Some(quote),
+            | Self::PdfText { quote, .. }
+            | Self::NotebookCell { quote, .. } => Some(quote),
             Self::WholeArtifact | Self::SpatialRegion { .. } => None,
         }
     }
 
-    /// The anchored lines of a text selector (the new side of a diff, if any).
+    /// The anchored lines of the artifact file for a text selector (the new side of a diff, if
+    /// any). `None` for a notebook cell, whose lines count from the cell's start.
     pub fn lines(&self) -> Option<LineSpan> {
         match self {
             Self::TextRange { lines, .. } => Some(*lines),
@@ -456,7 +473,10 @@ impl AnchorSelector {
                 ..
             } => new_lines.or(*old_lines),
             Self::MarkdownBlock { source_lines, .. } => *source_lines,
-            Self::WholeArtifact | Self::PdfText { .. } | Self::SpatialRegion { .. } => None,
+            Self::WholeArtifact
+            | Self::PdfText { .. }
+            | Self::SpatialRegion { .. }
+            | Self::NotebookCell { .. } => None,
         }
     }
 
@@ -701,6 +721,24 @@ impl ArtifactAnchor {
                     blob.validate()?;
                 }
                 Ok(())
+            }
+
+            AnchorSelector::NotebookCell { cell_id, lines, .. } => {
+                if media_type != MediaType::Notebook
+                    || matches!(self.target, ArtifactTarget::GitDiffEntry { .. })
+                {
+                    return Err(ValidationError::field(
+                        "selector",
+                        "NotebookCell selector requires a WorkspaceFile with MediaType::Notebook",
+                    ));
+                }
+                if cell_id.as_deref().is_some_and(|id| id.trim().is_empty()) {
+                    return Err(ValidationError::field(
+                        "selector.cell_id",
+                        "cell_id must not be empty when present",
+                    ));
+                }
+                lines.validate()
             }
         }
     }

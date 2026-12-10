@@ -26,6 +26,10 @@ Open this folder with File → Open Folder… in a new VS Code window. Re-run `c
 - Open in Agent Feedback: `1 open` (box on the pink bar) and `1 to review` (box on the y-axis, dashed outline in its own colour).
 - Right-click → Add Feedback Comment on Region…, drag a box: a comment box opens.
 
+## sample.ipynb
+- Open it (the notebook editor). In the second cell, select `peak = max(...)`, right-click → Add Feedback Comment: a comment box opens in that cell. Save: the sidebar lists `sample.ipynb cell 1:5`.
+- Close and reopen the notebook: the comment is shown in the same cell again.
+
 ## Stepping
 - Press Alt+]: the first open comment opens (sample.py lines 21–23), its header shows `1/9 · Agent Feedback`. Alt+] and Alt+[ move through the 9 open comments in the order they were written, opening the PDF and image viewers as needed.
 

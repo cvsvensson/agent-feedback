@@ -225,6 +225,8 @@ pub enum CliSelectorKind {
     PdfText,
     #[value(alias = "spatial-region")]
     SpatialRegion,
+    #[value(alias = "notebook-cell")]
+    NotebookCell,
 }
 
 impl From<CliSelectorKind> for SelectorKind {
@@ -236,6 +238,7 @@ impl From<CliSelectorKind> for SelectorKind {
             CliSelectorKind::MarkdownBlock => Self::MarkdownBlock,
             CliSelectorKind::PdfText => Self::PdfText,
             CliSelectorKind::SpatialRegion => Self::SpatialRegion,
+            CliSelectorKind::NotebookCell => Self::NotebookCell,
         }
     }
 }

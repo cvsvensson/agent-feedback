@@ -16,6 +16,7 @@ import type {
 } from "@agent-feedback/protocol";
 import {
   commentAuthorName,
+  effectiveSelector,
   incomingNote,
   originTag,
 } from "@agent-feedback/protocol";
@@ -35,8 +36,10 @@ import { RpcClientError } from "./rpc-client";
 import type { WorkspaceSession } from "./session";
 import {
   type DiffTabContext,
+  type NotebookCellRef,
   detailToCommentTarget,
   lineSpanToRange,
+  notebookCellAnchor,
   quoteEditorText,
   rangeToLineSpan,
   uriAndRangeToAnchor,
@@ -128,11 +131,60 @@ function toVsCodeComments(detail: FeedbackDetail): vscode.Comment[] {
   });
 }
 
+/** The open notebook cell whose text document has `uri`, if `uri` is a cell's. */
+function notebookCellOf(uri: vscode.Uri): vscode.NotebookCell | undefined {
+  if (uri.scheme !== "vscode-notebook-cell") {
+    return undefined;
+  }
+  const key = uri.toString();
+  for (const notebook of vscode.workspace.notebookDocuments) {
+    const cell = notebook.getCells().find((c) => c.document.uri.toString() === key);
+    if (cell) {
+      return cell;
+    }
+  }
+  return undefined;
+}
+
+/** The file a document belongs to: its notebook for a notebook cell, else its own URI. */
+function fileUriOf(uri: vscode.Uri): vscode.Uri {
+  return notebookCellOf(uri)?.notebook.uri ?? uri;
+}
+
+function cellRefOf(cell: vscode.NotebookCell): NotebookCellRef {
+  // VS Code's ipynb serializer keeps the nbformat cell id in `metadata.id`.
+  const id: unknown = cell.metadata?.id;
+  return {
+    index: cell.index,
+    id: typeof id === "string" && id.trim() ? id : undefined,
+  };
+}
+
+/** The cell `ref` names in the notebook at `fsPath`, if it is open: by id, else by index. */
+export function findNotebookCell(
+  fsPath: string,
+  ref: NotebookCellRef
+): vscode.NotebookCell | undefined {
+  const key = vscode.Uri.file(fsPath).toString();
+  const notebook = vscode.workspace.notebookDocuments.find(
+    (nb) => nb.uri.toString() === key
+  );
+  if (!notebook) {
+    return undefined;
+  }
+  const cells = notebook.getCells();
+  const byId = ref.id ? cells.find((c) => cellRefOf(c).id === ref.id) : undefined;
+  return byId ?? cells[ref.index];
+}
+
 function targetUriFromThreadTarget(
   target: ReturnType<typeof detailToCommentTarget>
 ): vscode.Uri | null {
   if (!target) {
     return null;
+  }
+  if (target.cell) {
+    return findNotebookCell(target.fsPath, target.cell)?.document.uri ?? null;
   }
   if (target.scheme === "file") {
     return vscode.Uri.file(target.fsPath);
@@ -243,7 +295,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       this.controller,
       vscode.workspace.onDidOpenTextDocument((doc) => {
         this.refineThreadRangesForDocument(doc);
-      })
+      }),
+      vscode.workspace.onDidOpenNotebookDocument(() => this.syncNotebookThreads()),
+      vscode.workspace.onDidCloseNotebookDocument(() => this.syncNotebookThreads())
     );
   }
 
@@ -679,7 +733,8 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       return;
     }
 
-    const session = this.options.resolveSessionForUri(editor.document.uri);
+    const fileUri = fileUriOf(editor.document.uri);
+    const session = this.options.resolveSessionForUri(fileUri);
     if (!session) {
       void vscode.window.showWarningMessage(
         "Open a workspace folder before adding Agent Feedback comments."
@@ -687,10 +742,7 @@ export class FeedbackCommentsManager implements vscode.Disposable {
       return;
     }
 
-    const relPath = uriToWorkspaceRelativePath(
-      editor.document.uri,
-      session.workspaceRoot
-    );
+    const relPath = uriToWorkspaceRelativePath(fileUri, session.workspaceRoot);
     if (!relPath) {
       void vscode.window.showWarningMessage(
         "Agent Feedback comments are only supported on workspace files."
@@ -748,7 +800,9 @@ export class FeedbackCommentsManager implements vscode.Disposable {
         : null;
     }
 
-    const session = this.options.resolveSessionForUri(reply.thread.uri);
+    const session = this.options.resolveSessionForUri(
+      fileUriOf(reply.thread.uri)
+    );
     if (!session) {
       void vscode.window.showWarningMessage(
         "Cannot create Agent Feedback comment outside an active workspace folder."
@@ -1049,17 +1103,15 @@ export class FeedbackCommentsManager implements vscode.Disposable {
   private provideCommentingRanges(
     document: vscode.TextDocument
   ): vscode.Range[] {
-    if (document.uri.scheme !== "file" && document.uri.scheme !== "git") {
+    const fileUri = fileUriOf(document.uri);
+    if (fileUri.scheme !== "file" && fileUri.scheme !== "git") {
       return [];
     }
-    const session = this.options.resolveSessionForUri(document.uri);
+    const session = this.options.resolveSessionForUri(fileUri);
     if (!session) {
       return [];
     }
-    const relPath = uriToWorkspaceRelativePath(
-      document.uri,
-      session.workspaceRoot
-    );
+    const relPath = uriToWorkspaceRelativePath(fileUri, session.workspaceRoot);
     if (!relPath) {
       return [];
     }
@@ -1130,14 +1182,21 @@ export class FeedbackCommentsManager implements vscode.Disposable {
           ? await this.findKnownDiff(session, thread.uri)
           : undefined;
 
-      const anchor = uriAndRangeToAnchor({
-        uri: thread.uri,
-        workspaceRoot: session.workspaceRoot,
-        range: rangeLike,
-        documentText: doc.getText(),
-        diffContext,
-        knownDiff,
-      });
+      const cell = notebookCellOf(thread.uri);
+      const notebookPath = cell
+        ? uriToWorkspaceRelativePath(cell.notebook.uri, session.workspaceRoot)
+        : null;
+      const anchor =
+        cell && notebookPath
+          ? notebookCellAnchor(notebookPath, cellRefOf(cell), span, quote)
+          : uriAndRangeToAnchor({
+              uri: thread.uri,
+              workspaceRoot: session.workspaceRoot,
+              range: rangeLike,
+              documentText: doc.getText(),
+              diffContext,
+              knownDiff,
+            });
 
       if (!anchor) {
         throw new Error(
@@ -1232,20 +1291,18 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     const target = hidden
       ? null
       : detailToCommentTarget(detail, session.workspaceRoot);
-    const existing = this.threadsByKey.get(key);
-
-    if (!target) {
-      if (existing) {
-        existing.thread.dispose();
-        this.threadsByKey.delete(key);
-      }
-      this.refreshThreadLabels();
-      this.options.onThreadsUpdated?.();
-      return;
-    }
-
+    let existing = this.threadsByKey.get(key);
     const uri = targetUriFromThreadTarget(target);
-    if (!uri) {
+
+    // A notebook cell's URI changes when its notebook is reopened, and a thread can move
+    // between cells, so a cell thread whose URI no longer matches is created afresh.
+    const onCell = !!target?.cell || existing?.thread.uri.scheme === "vscode-notebook-cell";
+    if (existing && (!target || (onCell && existing.thread.uri.toString() !== uri?.toString()))) {
+      existing.thread.dispose();
+      this.threadsByKey.delete(key);
+      existing = undefined;
+    }
+    if (!target || !uri) {
       this.refreshThreadLabels();
       this.options.onThreadsUpdated?.();
       return;
@@ -1350,6 +1407,15 @@ export class FeedbackCommentsManager implements vscode.Disposable {
     if (this.detailsByKey.delete(key) || entry) {
       this.refreshThreadLabels();
       this.options.onThreadsUpdated?.();
+    }
+  }
+
+  /** Shows the threads on cells of open notebooks, and drops those of closed ones. */
+  private syncNotebookThreads(): void {
+    for (const record of this.detailsByKey.values()) {
+      if (effectiveSelector(record.detail).kind === "notebook_cell") {
+        this.upsertThread(record.session, record.detail, false);
+      }
     }
   }
 

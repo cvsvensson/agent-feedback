@@ -9,6 +9,7 @@ import {
 import {
   type FeedbackCommentsManager,
   type ManagedThreadRecord,
+  findNotebookCell,
 } from "./comments";
 import {
   buildFeedbackTreeGroups,
@@ -332,6 +333,23 @@ export async function revealFeedbackThread(
           { openIfClosed: true, revealIfOpen: true }
         );
       }
+      return;
+    }
+
+    if (commentTarget.cell) {
+      const notebook = await vscode.workspace.openNotebookDocument(
+        vscode.Uri.file(commentTarget.fsPath)
+      );
+      const editor = await vscode.window.showNotebookDocument(notebook, {
+        preserveFocus: false,
+      });
+      const cell = findNotebookCell(commentTarget.fsPath, commentTarget.cell);
+      if (cell) {
+        const cells = new vscode.NotebookRange(cell.index, cell.index + 1);
+        editor.selection = cells;
+        editor.revealRange(cells, vscode.NotebookEditorRevealType.InCenterIfOutsideViewport);
+      }
+      commentsManager.expandThread(session, detail.item.id);
       return;
     }
 

@@ -191,6 +191,8 @@ export function inferMediaTypeFromPath(path: string): MediaType {
     case "qmd":
     case "mdx":
       return "markdown";
+    case "ipynb":
+      return "notebook";
     case "pdf":
       return "pdf";
     case "svg":

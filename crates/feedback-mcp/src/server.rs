@@ -58,7 +58,7 @@ pub struct ListFeedbackParams {
     pub path: Option<String>,
 
     /// Filter by anchor selector kind (`whole_artifact`, `text_range`, `diff_range`,
-    /// `markdown_block`, `pdf_text`, `spatial_region`).
+    /// `markdown_block`, `pdf_text`, `spatial_region`, `notebook_cell`).
     #[serde(default)]
     pub kind: Option<SelectorKind>,
 

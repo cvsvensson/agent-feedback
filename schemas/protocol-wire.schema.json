@@ -427,6 +427,39 @@
             "geometry",
             "viewport"
           ]
+        },
+        {
+          "description": "Lines of one Jupyter notebook cell's source. `lines` count from the cell's first line;\n`cell_index` is 0-based and `cell_id` is the nbformat cell id, when the notebook has one.",
+          "type": "object",
+          "properties": {
+            "cell_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cell_index": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "notebook_cell"
+            },
+            "lines": {
+              "$ref": "#/$defs/LineSpan"
+            },
+            "quote": {
+              "$ref": "#/$defs/TextQuote"
+            }
+          },
+          "required": [
+            "kind",
+            "cell_index",
+            "lines",
+            "quote"
+          ]
         }
       ]
     },
@@ -1440,13 +1473,22 @@
     },
     "MediaType": {
       "description": "Artifact media classification used by viewers, resolvers, and anchor validation.",
-      "type": "string",
-      "enum": [
-        "text",
-        "markdown",
-        "pdf",
-        "raster_image",
-        "svg"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "text",
+            "markdown",
+            "pdf",
+            "raster_image",
+            "svg"
+          ]
+        },
+        {
+          "description": "Jupyter notebook (`.ipynb`).",
+          "type": "string",
+          "const": "notebook"
+        }
       ]
     },
     "MessageId": {
@@ -1598,7 +1640,8 @@
         "diff_range",
         "markdown_block",
         "pdf_text",
-        "spatial_region"
+        "spatial_region",
+        "notebook_cell"
       ]
     },
     "Sha256Hex": {

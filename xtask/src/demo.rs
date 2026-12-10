@@ -20,8 +20,9 @@ use crate::build::workspace_root;
 
 const CHECKLIST: &str = include_str!("demo_checklist.md");
 const KEPT_NOTE: &str = "Which compiled artifacts? Name them here.";
-const COPIED_FIXTURES: [&str; 6] = [
+const COPIED_FIXTURES: [&str; 7] = [
     "sample.py",
+    "sample.ipynb",
     "sample.md",
     "sample.png",
     "sample.pdf",

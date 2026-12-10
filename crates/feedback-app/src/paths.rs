@@ -165,6 +165,7 @@ pub fn mime_type_for_path(path: impl AsRef<Path>, media_type: Option<MediaType>)
         Some(MediaType::Svg) => "image/svg+xml",
         Some(MediaType::Markdown) => "text/markdown; charset=utf-8",
         Some(MediaType::Text) => "text/plain; charset=utf-8",
+        Some(MediaType::Notebook) => "application/x-ipynb+json",
         Some(MediaType::RasterImage) | None => "application/octet-stream",
     }
 }
