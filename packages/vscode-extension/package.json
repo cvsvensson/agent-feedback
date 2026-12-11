@@ -49,11 +49,7 @@
       },
       {
         "command": "agentFeedback.submitComment",
-        "title": "Save Comment"
-      },
-      {
-        "command": "agentFeedback.submitAndCopyComment",
-        "title": "Save & Copy"
+        "title": "Save"
       },
       {
         "command": "agentFeedback.cancelComment",
@@ -144,6 +140,12 @@
         "title": "Copy Open Feedback Instructions",
         "category": "Agent Feedback",
         "icon": "$(clippy)"
+      },
+      {
+        "command": "agentFeedback.copyFileOpenForAgent",
+        "title": "Copy Open Feedback in File",
+        "category": "Agent Feedback",
+        "icon": "$(clippy)"
       }
     ],
     "viewsContainers": {
@@ -172,6 +174,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "agentFeedback.copyFileOpenForAgent",
+          "when": "agentFeedback.activeFileHasOpenComments && activeCustomEditorId != agentFeedback.pdfViewer && activeCustomEditorId != agentFeedback.imageViewer && activeWebviewPanelId != agentFeedback.markdownPreview",
+          "group": "navigation@0"
+        },
         {
           "command": "agentFeedback.openInAgentFeedback",
           "when": "(editorLangId == markdown || resourceExtname =~ /\\.(md|qmd|mdx)$/i) && activeWebviewPanelId != agentFeedback.markdownPreview",
@@ -276,14 +283,9 @@
           "group": "inline@1"
         },
         {
-          "command": "agentFeedback.submitAndCopyComment",
-          "when": "commentController == agent-feedback",
-          "group": "inline@2"
-        },
-        {
           "command": "agentFeedback.cancelComment",
           "when": "commentController == agent-feedback && commentThread != open && commentThread != review && commentThread != reviewChange && commentThread != resolved && commentThread != incoming",
-          "group": "inline@3"
+          "group": "inline@2"
         }
       ],
       "comments/commentThread/title": [
@@ -349,10 +351,6 @@
         },
         {
           "command": "agentFeedback.submitComment",
-          "when": "false"
-        },
-        {
-          "command": "agentFeedback.submitAndCopyComment",
           "when": "false"
         },
         {

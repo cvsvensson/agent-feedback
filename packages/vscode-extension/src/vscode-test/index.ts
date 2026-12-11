@@ -408,7 +408,7 @@ const checks: Check[] = [
   {
     name: "Add Feedback Comment in sample.py",
     checklist:
-      "sample.py: Add Feedback Comment opens an empty comment box; Save & Copy adds an open comment, copies it alone, and creates no file in the folder",
+      "sample.py: Add Feedback Comment opens an empty comment box; Save adds an open comment, Copy Instructions copies it alone, and creates no file in the folder",
     async run(api) {
       const before = counts(api);
       const statusBefore = gitStatus();
@@ -424,18 +424,20 @@ const checks: Check[] = [
       assert.equal(draft.thread.collapsibleState, vscode.CommentThreadCollapsibleState.Expanded);
 
       const reply: vscode.CommentReply = { thread: draft.thread, text: "Test comment from the VS Code tests" };
-      const clipboard = await vscode.env.clipboard.readText();
-      let copied: string;
-      try {
-        await vscode.commands.executeCommand("agentFeedback.submitAndCopyComment", reply);
-        copied = await vscode.env.clipboard.readText();
-      } finally {
-        await vscode.env.clipboard.writeText(clipboard);
-      }
+      await vscode.commands.executeCommand("agentFeedback.submitComment", reply);
       await waitFor("the new comment in Open", () => counts(api).open === before.open + 1);
       const saved = api.editorThreads().find((t) => t.thread === draft.thread);
       assert.ok(saved?.id, "the draft thread did not become a saved thread");
       assert.equal(sectionOf(api, saved.id), "open");
+
+      const clipboard = await vscode.env.clipboard.readText();
+      let copied: string;
+      try {
+        await vscode.commands.executeCommand("agentFeedback.copyThreadInstructions", draft.thread);
+        copied = await vscode.env.clipboard.readText();
+      } finally {
+        await vscode.env.clipboard.writeText(clipboard);
+      }
       assert.ok(
         copied.startsWith("Feedback from the user on workspace `demo-workspace`") &&
           copied.includes(`[${saved.id.slice(0, 8)}]`) &&

@@ -63,6 +63,7 @@ export interface WebviewEditorsOptions {
     threadId: ThreadId | null
   ) => void;
   onShowChange?: (session: WorkspaceSession, threadId: ThreadId) => Promise<void>;
+  onCopyFilePrompt?: (session: WorkspaceSession, target: ArtifactTarget) => Promise<void>;
   onLog: (line: string) => void;
 }
 
@@ -281,6 +282,9 @@ async function mountArtifactWebview(
         copyToClipboard: async (text) => {
           await vscode.env.clipboard.writeText(text);
         },
+        copyFilePrompt: options.onCopyFilePrompt
+          ? (target) => options.onCopyFilePrompt!(session, target)
+          : undefined,
         showInformationMessage: (msg) => {
           void vscode.window.showInformationMessage(msg);
         },

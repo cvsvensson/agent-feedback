@@ -436,7 +436,7 @@ test("Markdown Raw view preserves scroll and renders the Save / Save & Copy comp
     const scrollHost = miniContainer.querySelector(".af-code-scroll")!;
     scrollHost.scrollTop = 240;
 
-    // Click line 16 gutter -> opens calm composer (`[Cancel]`, `[Save]`, `[Save & Copy]`) without Esc micro-text
+    // Click line 16 gutter -> opens calm composer (`[Cancel]`, `[Save]`) without Esc micro-text
     const line16Row = miniContainer.querySelector('[data-line="16"]')!;
     const gutter16 = line16Row.querySelector(".af-code-gutter")!;
     for (const fn of gutter16.listeners.get("mousedown") ?? []) {
@@ -452,13 +452,13 @@ test("Markdown Raw view preserves scroll and renders the Save / Save & Copy comp
     const btnLabels = composer.querySelectorAll("button").map((b) => b.textContent);
     assert.ok(btnLabels.includes("Cancel"));
     assert.ok(btnLabels.includes("Save"));
-    assert.ok(btnLabels.includes("Save & Copy"));
+    assert.equal(btnLabels.includes("Save & Copy"), false);
 
     await new Promise((r) => setTimeout(r, 5));
     const ta = composer.querySelector(".af-inline-textarea")!;
     assert.deepEqual(ta.focusCalls[0], { preventScroll: true });
 
-    // Typing and pressing Ctrl+Shift+Enter submits with copyPrompt: true and closes composer
+    // Typing and pressing Ctrl+Enter submits and closes composer
     ta.value = "Use checked_sub here";
     for (const fn of ta.listeners.get("input") ?? []) {
       fn({ target: ta });
@@ -467,12 +467,12 @@ test("Markdown Raw view preserves scroll and renders the Save / Save & Copy comp
       fn({
         key: "Enter",
         ctrlKey: true,
-        shiftKey: true,
+        shiftKey: false,
         preventDefault: () => {},
       });
     }
     await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(submitted, [{ body: "Use checked_sub here", copyPrompt: true }]);
+    assert.deepEqual(submitted, [{ body: "Use checked_sub here", copyPrompt: undefined }]);
     assert.equal(miniContainer.querySelector(".af-inline-composer"), null);
 
     // Right-click on line 20 without text selection opens "Add Feedback Comment" + "Add Feedback Comment on Whole File"
@@ -690,7 +690,7 @@ test("MarkdownViewer prevents XSS, renders flat hairlines, hides Reply on resolv
     assert.deepEqual(resolvedIds, [mdThread.item.id]);
     assert.deepEqual(deletedIds, [mdThread.item.id]);
 
-    // Select resolved rawTextThread -> hides [Reply], shows [Reopen] & [Reopen & Copy], and Ctrl+Enter calls onReopenThread!
+    // Select resolved rawTextThread -> hides [Reply], shows [Reopen] (no Reopen & Copy), and Ctrl+Enter calls onReopenThread!
     const mdCallbacks2: ViewerCallbacks = {
       onSelectThread: () => {},
       onStartDraftAnchor: (d) => drafts.push(d),
@@ -728,7 +728,7 @@ test("MarkdownViewer prevents XSS, renders flat hairlines, hides Reply on resolv
       .map((b) => b.textContent);
     assert.equal(resolvedBtnTexts.includes("Reply"), false);
     assert.ok(resolvedBtnTexts.includes("Reopen"));
-    assert.ok(resolvedBtnTexts.includes("Reopen & Copy"));
+    assert.equal(resolvedBtnTexts.includes("Reopen & Copy"), false);
 
     const replyTa = resolvedCard.querySelector(".af-inline-reply-input")!;
     replyTa.value = "Still clipped";
@@ -742,16 +742,6 @@ test("MarkdownViewer prevents XSS, renders flat hairlines, hides Reply on resolv
     assert.deepEqual(reopenedCalls, [
       { id: rawTextThread.item.id, reply: "Still clipped" },
     ]);
-
-    // Reopen & Copy button reopens and triggers onCopyThreadPrompt
-    const reopenAndCopyBtn = resolvedCard
-      .querySelectorAll("button")
-      .find((b) => b.textContent === "Reopen & Copy")!;
-    for (const fn of reopenAndCopyBtn.listeners.get("click") ?? []) {
-      fn({});
-    }
-    await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(copiedThreadIds, [rawTextThread.item.id]);
 
     assert.equal(miniContainer.querySelectorAll("script").length, 0);
     for (const a of miniContainer.querySelectorAll("a")) {

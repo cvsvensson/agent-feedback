@@ -8,7 +8,10 @@ import type {
   ViewerProps,
   ViewerRegistry,
 } from "@agent-feedback/protocol";
-import { formatThreadPromptForAgent } from "@agent-feedback/protocol";
+import {
+  formatMultiWorkspaceOpenPromptForAgent,
+  formatThreadPromptForAgent,
+} from "@agent-feedback/protocol";
 import {
   type DocumentServerInfo,
   type DocumentViewerState,
@@ -83,6 +86,20 @@ export function mountApp(
     },
   }) as HTMLButtonElement;
 
+  const copyFileBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "af-strip-copy-btn hidden",
+      title: "Copy open comments in this file for your agent",
+      onClick: () => {
+        void copyFileOpenPrompts();
+      },
+    },
+    createIcon("copy", 12),
+    el("span", {}, "Copy file")
+  ) as HTMLButtonElement;
+
   const reviewCountBtn = el("button", {
     type: "button",
     className: "af-strip-open-btn af-strip-review-btn hidden",
@@ -122,6 +139,7 @@ export function mountApp(
     el(
       "div",
       { className: "af-top-strip-right" },
+      copyFileBtn,
       openCountBtn,
       reviewCountBtn,
       incomingCountBtn,
@@ -168,6 +186,30 @@ export function mountApp(
       toastTimer = null;
       statusToast.classList.add("hidden");
     }, 1500);
+  }
+
+  async function copyFileOpenPrompts(): Promise<void> {
+    const snap = store.getSnapshot();
+    if (!snap.target) return;
+    if (transport.copyFilePrompt) {
+      transport.copyFilePrompt(snap.target);
+      showStatusToast("Copied file comments \u2713");
+      return;
+    }
+
+    const details = store
+      .getAllTargetThreads()
+      .filter((d) => d.item.status === "open" && !d.item.incoming);
+    if (details.length === 0) return;
+    const promptText = formatMultiWorkspaceOpenPromptForAgent([
+      {
+        workspaceName: snap.workspaceName,
+        workspaceRoot: snap.workspaceRoot,
+        details,
+      },
+    ]);
+    await copyTextToClipboard(promptText);
+    showStatusToast("Copied file comments \u2713");
   }
 
   async function copyPromptForThread(
@@ -309,6 +351,7 @@ export function mountApp(
     const accepted = counts.resolved - counts.awaiting_review;
     setCountButton(incomingCountBtn, incoming, `${incoming} incoming`);
     setCountButton(openCountBtn, counts.open, `${counts.open} open`);
+    copyFileBtn.classList.toggle("hidden", counts.open === 0);
     setCountButton(
       reviewCountBtn,
       counts.awaiting_review,

@@ -567,7 +567,7 @@ test("a To review walkthrough reaches threads that come up for review after it b
   assert.equal(s3.target?.detail.item.id, r4.item.id);
 });
 
-test("vscode-extension package.json contributes clipboard-first menus, Save & Copy, and stepping buttons/keybindings", () => {
+test("vscode-extension package.json contributes clipboard-first menus, Save-only composer, and stepping buttons/keybindings", () => {
   const pkgPath = path.resolve("package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
     contributes: {
@@ -622,20 +622,35 @@ test("vscode-extension package.json contributes clipboard-first menus, Save & Co
     )
   );
 
-  // Native composer Save & Copy beside Save Comment
+  // Editor title bar Copy Open in File button when the active file has open comments
+  assert.ok(
+    pkg.contributes.menus["editor/title"]?.some(
+      (m) =>
+        m.command === "agentFeedback.copyFileOpenForAgent" &&
+        m.when?.includes("agentFeedback.activeFileHasOpenComments")
+    )
+  );
+
+  // Native composer Save + Cancel (no Save & Copy)
   assert.ok(
     pkg.contributes.menus["comments/commentThread/context"]?.some(
       (m) =>
-        m.command === "agentFeedback.submitAndCopyComment" &&
+        m.command === "agentFeedback.submitComment" &&
         m.when === "commentController == agent-feedback" &&
-        m.group === "inline@2"
+        m.group === "inline@1"
     )
+  );
+  assert.equal(
+    pkg.contributes.menus["comments/commentThread/context"]?.some(
+      (m) => m.command === "agentFeedback.submitAndCopyComment"
+    ),
+    false
   );
   assert.ok(
     pkg.contributes.menus["comments/commentThread/context"]?.some(
       (m) =>
         m.command === "agentFeedback.cancelComment" &&
-        m.group === "inline@3"
+        m.group === "inline@2"
     )
   );
 

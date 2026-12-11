@@ -1,4 +1,5 @@
 import type {
+  ArtifactTarget,
   FeedbackDetail,
   HostToWebviewMessage,
   SourceHint,
@@ -26,6 +27,7 @@ export interface WebviewBridgeContext {
   binaryPath: string | null;
   postMessage: (message: HostToWebviewMessage) => void;
   copyToClipboard: (text: string) => Promise<void>;
+  copyFilePrompt?: (target: ArtifactTarget) => Promise<void>;
   showInformationMessage: (message: string) => void;
   getThreadDetail: (threadId: ThreadId) => Promise<FeedbackDetail | null>;
   onStepThread: (direction: StepDirection, currentThreadId: ThreadId) => Promise<void>;
@@ -129,6 +131,11 @@ export async function handleWebviewBridgeMessage(
       ctx.showInformationMessage(
         "Copied comment instructions — paste into your agent"
       );
+      return;
+    }
+
+    case "clipboard.copyFilePrompt": {
+      await ctx.copyFilePrompt?.(msg.target);
       return;
     }
 

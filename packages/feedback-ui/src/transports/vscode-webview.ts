@@ -507,6 +507,10 @@ export class VsCodeWebviewTransport implements FeedbackTransport {
     this.post({ type: "clipboard.copyThreadPrompt", threadId });
   }
 
+  copyFilePrompt(target: ArtifactTarget): void {
+    this.post({ type: "clipboard.copyFilePrompt", target });
+  }
+
   showChange(threadId: ThreadId): void {
     this.post({ type: "review.showChange", threadId });
   }

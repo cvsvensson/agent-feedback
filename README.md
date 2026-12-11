@@ -19,7 +19,7 @@ In WSL, open the WSL window first and install the Linux `.vsix` from there. The 
 
 - **Code and diffs:** click the `+` in the gutter, right-click **Add Feedback Comment**, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
 - **PDFs, images and Markdown:** open the file with **Open in Agent Feedback** (editor title bar or Explorer context menu), then select text, a block or a region.
-- **Hand off:** click **Copy N open** in the status bar (or **Save & Copy** when writing a comment) and paste the prompt into your agent. The prompt tells the agent how to reply to and resolve each comment.
+- **Hand off:** click **Copy N open** in the status bar for all open comments across the workspace, **Copy file** (or the clipboard icon in the editor title bar) for the current file, or **Copy** on a single comment, then paste the prompt into your agent. The prompt tells the agent how to reply to and resolve each comment.
 
 Comments can be replied to, resolved, reopened and deleted from the editor. Comments are kept outside the repository, per user; see [Building and storage](docs/building.md#where-comments-are-stored).
 

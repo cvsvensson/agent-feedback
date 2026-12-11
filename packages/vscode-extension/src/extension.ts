@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type {
+  ArtifactTarget,
   FeedbackDetail,
   HostEvent,
   ShowChangeResponse,
@@ -30,7 +31,7 @@ import {
   openFeedbackThreadNode,
   revealFeedbackThread,
 } from "./tree-view";
-import { parseGitUriQuery } from "./uri-anchor";
+import { parseGitUriQuery, uriToWorkspaceRelativePath } from "./uri-anchor";
 import {
   registerWebviewEditors,
   type WebviewEditorsController,
@@ -117,6 +118,13 @@ export function activate(
         "agentFeedback.hasComments",
         false
       );
+      void vscode.commands.executeCommand(
+        "setContext",
+        "agentFeedback.hasOpenComments",
+        false
+      );
+      statusBar.backgroundColor = undefined;
+      statusBar.color = undefined;
       statusBar.hide();
       return;
     }
@@ -141,10 +149,17 @@ export function activate(
       "agentFeedback.hasComments",
       open + resolved + incoming > 0
     );
+    void vscode.commands.executeCommand(
+      "setContext",
+      "agentFeedback.hasOpenComments",
+      open > 0
+    );
 
     if (missingBinary) {
       statusBar.text = "$(warning) Agent Feedback";
       statusBar.command = "agentFeedback.threadsView.focus";
+      statusBar.backgroundColor = undefined;
+      statusBar.color = undefined;
       statusBar.tooltip =
         "agent-feedback binary not found. Set agentFeedback.binaryPath to an absolute path in user settings, or install agent-feedback on PATH." +
         buildNote;
@@ -158,6 +173,12 @@ export function activate(
     if (open > 0) {
       statusBar.text = `$(clippy) Copy ${open} open${reviewSuffix}${incomingSuffix}`;
       statusBar.command = "agentFeedback.copyOpenForAgent";
+      statusBar.backgroundColor = new vscode.ThemeColor(
+        "statusBarItem.prominentBackground"
+      );
+      statusBar.color = new vscode.ThemeColor(
+        "statusBarItem.prominentForeground"
+      );
       statusBar.tooltip = `${summary} Click to copy open feedback instructions for your agent.${buildNote}`;
     } else {
       statusBar.text =
@@ -167,6 +188,8 @@ export function activate(
             ? `$(mail) ${incoming} incoming`
             : "$(comment) 0 open";
       statusBar.command = "agentFeedback.threadsView.focus";
+      statusBar.backgroundColor = undefined;
+      statusBar.color = undefined;
       statusBar.tooltip = `${summary} Click to open the Feedback sidebar.${buildNote}`;
     }
     statusBar.show();
@@ -190,13 +213,66 @@ export function activate(
 
   const commentsManager = new FeedbackCommentsManager({
     resolveSessionForUri,
-    onCountsUpdated: updateStatusBar,
+    onCountsUpdated: () => {
+      updateStatusBar();
+      updateActiveFileContext();
+    },
     onThreadsUpdated: () => {
       treeProvider?.refresh();
       webviewEditors?.syncReviewStates();
+      updateActiveFileContext();
     },
     onLog: log,
   });
+
+  const targetMatchesRelPath = (
+    target: ArtifactTarget,
+    relPath: string
+  ): boolean => {
+    if (target.kind === "workspace_file") {
+      return target.path === relPath;
+    }
+    return target.new_path === relPath || target.old_path === relPath;
+  };
+
+  const resolveRelPathForUri = (
+    session: WorkspaceSession,
+    uri: vscode.Uri
+  ): string | null => {
+    if (uri.scheme === "git") {
+      const parsed = parseGitUriQuery(uri.query, uri.fsPath || uri.path);
+      if (parsed) {
+        return uriToWorkspaceRelativePath(
+          vscode.Uri.file(parsed.fsPath),
+          session.workspaceRoot
+        );
+      }
+    }
+    return uriToWorkspaceRelativePath(uri, session.workspaceRoot);
+  };
+
+  const updateActiveFileContext = (): void => {
+    const activeUri = getActiveResourceUri();
+    const session = activeUri ? resolveSessionForUri(activeUri) : undefined;
+    const relPath =
+      activeUri && session ? resolveRelPathForUri(session, activeUri) : null;
+    const hasOpen =
+      Boolean(session && relPath) &&
+      commentsManager
+        .getAllThreads()
+        .some(
+          (rec) =>
+            rec.session === session &&
+            rec.detail.item.status === "open" &&
+            !rec.detail.item.incoming &&
+            targetMatchesRelPath(rec.detail.item.anchor.target, relPath!)
+        );
+    void vscode.commands.executeCommand(
+      "setContext",
+      "agentFeedback.activeFileHasOpenComments",
+      hasOpen
+    );
+  };
 
   treeProvider = new FeedbackTreeDataProvider(() =>
     commentsManager.getAllThreads()
@@ -319,6 +395,11 @@ export function activate(
       });
     },
     onShowChange: showChange,
+    onCopyFilePrompt: async (session, target) => {
+      const relPath =
+        target.kind === "workspace_file" ? target.path : target.new_path;
+      await copyFileOpenForAgent(session, relPath);
+    },
     onLog: log,
   });
 
@@ -410,6 +491,34 @@ export function activate(
     if (choice !== "Delete") return;
     const skipped = await commentsManager.deleteThreadsPinned(threads);
     treeProvider?.setSkipped("group:resolved", skipped);
+  };
+
+  const copyFileOpenForAgent = async (
+    session: WorkspaceSession,
+    relPath: string
+  ): Promise<void> => {
+    const openDetails = await commentsManager.fetchOpenDetails(session);
+    const fileDetails = openDetails.filter((detail) =>
+      targetMatchesRelPath(detail.item.anchor.target, relPath)
+    );
+    if (fileDetails.length === 0) {
+      void vscode.window.showInformationMessage(
+        `No open feedback comments in ${relPath}.`
+      );
+      return;
+    }
+    const prompt = formatMultiWorkspaceOpenPromptForAgent([
+      {
+        workspaceName: session.workspaceName,
+        workspaceRoot: session.workspaceRoot,
+        binaryPath: session.rpc.getSpawnedBinaryPath(),
+        details: fileDetails,
+      },
+    ]);
+    await vscode.env.clipboard.writeText(prompt);
+    const notice = `Copied ${fileDetails.length} open comment(s) in ${relPath} — paste into your agent`;
+    vscode.window.setStatusBarMessage(notice, 2500);
+    void vscode.window.showInformationMessage(notice);
   };
 
   const getTargetSessions = (): WorkspaceSession[] => {
@@ -523,6 +632,12 @@ export function activate(
   }
 
   context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      updateActiveFileContext();
+    }),
+    vscode.window.tabGroups.onDidChangeTabs(() => {
+      updateActiveFileContext();
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders((ev) => {
       for (const removed of ev.removed) {
         stopSessionForFolder(removed);
@@ -546,20 +661,6 @@ export function activate(
     vscode.commands.registerCommand(
       "agentFeedback.submitComment",
       (reply: vscode.CommentReply) => commentsManager.submitComment(reply)
-    ),
-    vscode.commands.registerCommand(
-      "agentFeedback.submitAndCopyComment",
-      async (reply: vscode.CommentReply) => {
-        const saved = await commentsManager.submitComment(reply);
-        if (!saved) {
-          return;
-        }
-        await copySingleThreadPrompt(
-          saved.session,
-          saved.detail,
-          "Saved & copied — paste into your agent"
-        );
-      }
     ),
     vscode.commands.registerCommand(
       "agentFeedback.cancelComment",
@@ -715,6 +816,36 @@ export function activate(
         const notice = `Copied ${totalOpen} open comment(s) — paste into your agent`;
         vscode.window.setStatusBarMessage(notice, 2500);
         void vscode.window.showInformationMessage(notice);
+      }
+    ),
+    vscode.commands.registerCommand(
+      "agentFeedback.copyFileOpenForAgent",
+      async (resourceUri?: vscode.Uri) => {
+        const uri =
+          resourceUri instanceof vscode.Uri
+            ? resourceUri
+            : getActiveResourceUri();
+        if (!uri) {
+          void vscode.window.showInformationMessage(
+            "Open a workspace file to copy its open feedback comments."
+          );
+          return;
+        }
+        const session = resolveSessionForUri(uri);
+        if (!session) {
+          void vscode.window.showInformationMessage(
+            "Open a workspace folder to copy open Agent Feedback comments."
+          );
+          return;
+        }
+        const relPath = resolveRelPathForUri(session, uri);
+        if (!relPath) {
+          void vscode.window.showInformationMessage(
+            "This file is outside the active workspace."
+          );
+          return;
+        }
+        await copyFileOpenForAgent(session, relPath);
       }
     ),
     {

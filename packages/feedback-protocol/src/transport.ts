@@ -122,6 +122,8 @@ export interface FeedbackTransport {
   showChange?(id: ThreadId): void;
   /** Copies the thread's agent prompt through the host. */
   copyThreadPrompt?(id: ThreadId): void;
+  /** Copies the agent prompt for all open comments in this file through the host. */
+  copyFilePrompt?(target: ArtifactTarget): void;
   /** Opens a source hint in the host's editor. */
   openSourceHint?(hint: SourceHint): void;
   /** Steps in the host's review order; used while the host has reported a review state. */

@@ -1,4 +1,4 @@
-import type { HostEvent, SourceHint, ThreadId } from "./generated/index.js";
+import type { ArtifactTarget, HostEvent, SourceHint, ThreadId } from "./generated/index.js";
 
 export type StepDirection = "prev" | "next";
 
@@ -22,6 +22,7 @@ export type WebviewToHostMessage =
   | { type: "rpc.request"; id: string; method: string; params?: unknown }
   | { type: "editor.openSourceHint"; hint: SourceHint }
   | { type: "clipboard.copyThreadPrompt"; threadId: ThreadId }
+  | { type: "clipboard.copyFilePrompt"; target: ArtifactTarget }
   | { type: "review.showChange"; threadId: ThreadId }
   | { type: "review.stepThread"; direction: StepDirection; currentThreadId: ThreadId };
 

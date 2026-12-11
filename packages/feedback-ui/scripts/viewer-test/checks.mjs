@@ -135,13 +135,17 @@ async function shot(ctx, name) {
 }
 
 async function stripIs(ctx, expected) {
+  const want =
+    expected.some((label) => /^\d+ open$/.test(label)) && !expected.includes("Copy file")
+      ? ["Copy file", ...expected]
+      : expected;
   try {
-    await ctx.page.waitFor(`strip ${JSON.stringify(expected)}`, (want) =>
-      JSON.stringify(__t.strip()) === want,
-      JSON.stringify(expected)
+    await ctx.page.waitFor(`strip ${JSON.stringify(want)}`, (target) =>
+      JSON.stringify(__t.strip()) === target,
+      JSON.stringify(want)
     );
   } catch {
-    same(await ctx.page.eval(() => __t.strip()), expected, "top strip");
+    same(await ctx.page.eval(() => __t.strip()), want, "top strip");
   }
 }
 
@@ -1089,13 +1093,15 @@ export const checks = [
     }, "image region.");
     same(created.item.comments[0].body, "Viewer test: image region.", "the comment's text");
   }),
-  doc("sample.png", "Ctrl+Shift+Enter in the composer saves the region comment and copies the prompt for it", "DESIGN §6.2 Composer", async (ctx) => {
+  doc("sample.png", "Ctrl+Enter saves the region comment, and Copy file in the top strip copies all open comments in this file", "DESIGN §6.2 Composer", async (ctx) => {
     await ctx.page.eval(() => (window.__copied = []));
-    const body = "Viewer test: saved with Ctrl+Shift+Enter.";
-    const created = await regionByShortcut(ctx, "sample.png", IMAGE, IMAGE_SHORTCUT_REGION, body, CTRL | SHIFT);
+    const body = "Viewer test: saved with Ctrl+Enter.";
+    const created = await regionByShortcut(ctx, "sample.png", IMAGE, IMAGE_SHORTCUT_REGION, body, CTRL);
+    await clickButton(ctx, ".af-top-strip-right", "Copy file");
     const copied = await ctx.page.waitFor("a clipboard write", () => window.__copied[0]);
     expect(copied.startsWith("Feedback from the user on workspace"), `copied "${copied.slice(0, 80)}"`);
-    expect(copied.includes(body) && copied.includes(created.item.id.slice(0, 8)), "the prompt is not for the new comment");
+    expect(copied.includes(body) && copied.includes(created.item.id.slice(0, 8)), "the prompt is missing the new comment");
+    expect(!copied.includes("sample.pdf"), "Copy file should only include comments from sample.png");
   }),
   doc("sample.png", "Escape in an empty composer closes it and leaves nothing behind", "DESIGN §6.2 Composer", async (ctx) => {
     await escapeCancels(ctx, "sample.png", IMAGE, { x: 0.05, y: 0.4, w: 0.15, h: 0.1 });

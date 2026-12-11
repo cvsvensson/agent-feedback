@@ -43,7 +43,7 @@ export interface CommentComposerOptions {
 /**
  * Calm minimal comment composer:
  * - Floating mode includes a 26px top drag header (`:: New comment` + `×`).
- * - Single clean `<textarea>` + 1-row footer: `[Cancel]` on left, `[Save]` & `[Save & Copy]` on right.
+ * - Single clean `<textarea>` + 1-row footer: `[Cancel]` on left, `[Save]` on right.
  * - Zero severity dropdowns, zero tag inputs, zero "Esc cancels" micro-text.
  */
 export function renderCommentComposer(
@@ -69,7 +69,7 @@ export function renderCommentComposer(
     onKeyDown: (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        void handleSubmit(Boolean(e.shiftKey));
+        void handleSubmit();
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -93,26 +93,13 @@ export function renderCommentComposer(
     "button",
     {
       type: "button",
-      className: "af-btn af-btn-secondary af-btn-sm",
+      className: "af-btn af-btn-primary af-btn-sm",
       title: "Save comment (Ctrl+Enter)",
       onClick: () => {
-        void handleSubmit(false);
+        void handleSubmit();
       },
     },
     "Save"
-  ) as HTMLButtonElement;
-
-  const saveAndCopyBtn = el(
-    "button",
-    {
-      type: "button",
-      className: "af-btn af-btn-primary af-btn-sm",
-      title: "Save comment and copy agent prompt (Ctrl+Shift+Enter)",
-      onClick: () => {
-        void handleSubmit(true);
-      },
-    },
-    "Save & Copy"
   ) as HTMLButtonElement;
 
   const closeBtn = el(
@@ -163,7 +150,7 @@ export function renderCommentComposer(
       "div",
       { className: "af-inline-composer-actions" },
       cancelBtn,
-      el("div", { className: "af-btn-row" }, saveBtn, saveAndCopyBtn)
+      el("div", { className: "af-btn-row" }, saveBtn)
     )
   );
 
@@ -180,19 +167,17 @@ export function renderCommentComposer(
     bodyWrap
   );
 
-  async function handleSubmit(copyPrompt: boolean): Promise<void> {
+  async function handleSubmit(): Promise<void> {
     if (submitting || !body.trim()) return;
     submitting = true;
     saveBtn.disabled = true;
-    saveAndCopyBtn.disabled = true;
     try {
-      if (await opts.callbacks.onSubmitDraft?.(await opts.draft, body, { copyPrompt })) {
+      if (await opts.callbacks.onSubmitDraft?.(await opts.draft, body)) {
         opts.onSubmitted?.();
       }
     } finally {
       submitting = false;
       saveBtn.disabled = false;
-      saveAndCopyBtn.disabled = false;
     }
   }
 
@@ -262,7 +247,7 @@ export interface ThreadCardOptions {
  * - 3px colored left border (amber Open / green Resolved), zero [• Open] or count pills.
  * - 26px drag bar with `:: ‹ idx/total › ×` (for floating cards).
  * - Flat hairline-separated messages (`You:` / `Agent:` with exact timestamp tooltip).
- * - Resolved footer hides `Reply` and offers `[Reopen]`, `[Reopen & Copy]` and `[🗑]`; while the
+ * - Resolved footer hides `Reply` and offers `[Reopen]` and `[🗑]`; while the
  *   thread awaits review, `[Accept]` (and `[Show Change]` where the host has it) replace `[🗑]`.
  */
 export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
@@ -432,7 +417,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
           if (isResolved) {
-            void doReopen(Boolean(e.shiftKey));
+            void doReopen();
           } else {
             void doReply();
           }
@@ -457,7 +442,7 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
       }
     };
 
-    const doReopen = async (copyAfter: boolean) => {
+    const doReopen = async () => {
       if (busy || !callbacks.onReopenThread) return;
       busy = true;
       const note = replyText.trim() || undefined;
@@ -466,9 +451,6 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
         if (note) {
           replyText = "";
           opts.onReplyTextChange?.("");
-        }
-        if (copyAfter) {
-          await callbacks.onCopyThreadPrompt?.(item.id);
         }
       } finally {
         busy = false;
@@ -528,6 +510,25 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
           )
         );
       }
+      if (callbacks.onCopyThreadPrompt) {
+        const copyBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "af-btn af-btn-secondary af-btn-xs",
+            title: "Copy agent prompt for this comment",
+            onClick: async () => {
+              await callbacks.onCopyThreadPrompt!(item.id);
+              copyBtn.textContent = "Copied \u2713";
+              setTimeout(() => {
+                copyBtn.textContent = "Copy";
+              }, 1500);
+            },
+          },
+          "Copy"
+        ) as HTMLButtonElement;
+        actionButtons.push(copyBtn);
+      }
       if (callbacks.onResolveThread) {
         actionButtons.push(
           el(
@@ -547,25 +548,6 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
             "Resolve"
           )
         );
-      }
-      if (callbacks.onCopyThreadPrompt) {
-        const copyBtn = el(
-          "button",
-          {
-            type: "button",
-            className: "af-btn af-btn-secondary af-btn-xs",
-            title: "Copy agent prompt for this comment",
-            onClick: async () => {
-              await callbacks.onCopyThreadPrompt!(item.id);
-              copyBtn.textContent = "Copied \u2713";
-              setTimeout(() => {
-                copyBtn.textContent = "Copy";
-              }, 1500);
-            },
-          },
-          "Copy"
-        ) as HTMLButtonElement;
-        actionButtons.push(copyBtn);
       }
     } else {
       if (item.awaiting_review && item.baseline && callbacks.onShowChange) {
@@ -606,28 +588,12 @@ export function renderThreadCard(opts: ThreadCardOptions): HTMLElement {
               type: "button",
               className: "af-btn af-btn-secondary af-btn-xs",
               onClick: () => {
-                void doReopen(false);
+                void doReopen();
               },
             },
             "Reopen"
           )
         );
-        if (callbacks.onCopyThreadPrompt) {
-          actionButtons.push(
-            el(
-              "button",
-              {
-                type: "button",
-                className: "af-btn af-btn-primary af-btn-xs",
-                title: "Reopen thread and copy agent prompt",
-                onClick: () => {
-                  void doReopen(true);
-                },
-              },
-              "Reopen & Copy"
-            )
-          );
-        }
       }
     }
 
