@@ -8,7 +8,7 @@ You select something and write a comment. The extension copies all open comments
 
 ## Install
 
-1. Download the `.vsix` for your platform from the [latest release](https://github.com/cvsvensson/agent-feedback/releases/latest): `agent-feedback-win32-x64.vsix`, `agent-feedback-linux-x64.vsix`, `agent-feedback-darwin-arm64.vsix` (Apple Silicon) or `agent-feedback-darwin-x64.vsix` (Intel Mac).
+1. Download the `.vsix` for your platform from the [latest release](https://github.com/cvsvensson/agent-feedback/releases/latest): `agent-feedback-win32-x64.vsix`, `agent-feedback-linux-x64.vsix`, or `agent-feedback-darwin-arm64.vsix` (Apple Silicon).
 2. In VS Code, open the Extensions view, choose **`...` > Install from VSIX...** and select the file.
 
 That is all; the `.vsix` contains everything it needs. Only Windows has been tested. The other builds exist but are untested.
