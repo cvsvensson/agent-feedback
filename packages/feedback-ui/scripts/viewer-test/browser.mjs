@@ -105,6 +105,7 @@ export class Browser {
         "--disable-sync",
         "--disable-background-networking",
         "--disable-component-update",
+        "--disable-smooth-scrolling",
         `--window-size=${width},${height}`,
         "about:blank",
       ],
@@ -338,6 +339,7 @@ export class Page {
   }
 
   async wheel(x, y, deltaY, { modifiers = 0 } = {}) {
+    await this.mouse("mouseMoved", x, y, { modifiers });
     await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY, modifiers });
   }
 
